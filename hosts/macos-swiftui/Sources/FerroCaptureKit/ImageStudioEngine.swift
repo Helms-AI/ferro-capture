@@ -137,7 +137,7 @@ public enum ImageStudioRenderer {
     }
 
     // CIContext is documented thread-safe; reuse to avoid per-render GPU/CPU allocation.
-    private static let sharedCIContext = CIContext(options: [.cacheIntermediates: false])
+    nonisolated(unsafe) private static let sharedCIContext = CIContext(options: [.cacheIntermediates: false])
 
     public static func loadCGImage(fromPath path: String) -> CGImage? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
