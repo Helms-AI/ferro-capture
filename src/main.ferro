@@ -1,0 +1,341 @@
+// FerroCapture — Pure-Ferro 11-Screen MVU Core & SwiftUI IR Bridge (`ferro-capture-core`).
+// Compiled via the read-only external `ferro` compiler (`Helms-AI/ferro`).
+// Zero WebView, zero Node, zero vtables: emits audited @ferro/renderer@1 swiftui-ir over stdio NDJSON.
+namespace ferrocapture;
+
+pub struct AppState {
+    pub screen: str,
+    pub theme_id: str,
+    pub system_audio_on: bool,
+    pub mic_on: bool,
+    pub webcam_mode: str,
+    pub replay_seconds: str,
+    pub countdown_seconds: str,
+    pub hide_desktop_icons: bool,
+    pub ai_propose_mode: bool,
+    pub ai_offline_only: bool,
+    pub default_provider: str,
+    pub hotkey_preset: str,
+    pub mcp_auto_redact_pii: bool,
+    pub mcp_pulse_tray: bool,
+    pub mcp_allow_upload: bool,
+    pub mcp_allow_av: bool,
+    pub recording_active: bool,
+}
+
+pub fn AppState.initial() -> AppState {
+    AppState {
+        screen: "capture_hub",
+        theme_id: "ferro",
+        system_audio_on: true,
+        mic_on: true,
+        webcam_mode: "circle",
+        replay_seconds: "60",
+        countdown_seconds: "3",
+        hide_desktop_icons: true,
+        ai_propose_mode: true,
+        ai_offline_only: true,
+        default_provider: "local",
+        hotkey_preset: "ferro",
+        mcp_auto_redact_pii: true,
+        mcp_pulse_tray: true,
+        mcp_allow_upload: false,
+        mcp_allow_av: false,
+        recording_active: false,
+    }
+}
+
+priv fn pillar_for_screen(screen: str) -> str {
+    if screen == "capture_hub" { return "capture" }
+    if screen == "studio_image" || screen == "studio_video" { return "studio" }
+    if screen == "vault" { return "vault" }
+    if screen == "pipelines" { return "pipelines" }
+    if screen == "ai_studio" { return "ai" }
+    "settings"
+}
+
+priv fn title_for_screen(screen: str) -> str {
+    if screen == "capture_hub" { return "FerroCapture · Capture Hub" }
+    if screen == "studio_image" { return "FerroCapture · Image Studio" }
+    if screen == "studio_video" { return "FerroCapture · Video Studio" }
+    if screen == "vault" { return "FerroCapture · Local Vault" }
+    if screen == "pipelines" { return "FerroCapture · Pipelines" }
+    if screen == "ai_studio" { return "FerroCapture · AI Studio" }
+    if screen == "settings_hotkeys" { return "FerroCapture · Hotkeys & Tray" }
+    if screen == "settings_capture" { return "FerroCapture · Capture & Audio" }
+    if screen == "settings_storage" { return "FerroCapture · Storage Providers" }
+    if screen == "settings_appearance" { return "FerroCapture · Appearance" }
+    "FerroCapture · Advanced & CLI/MCP"
+}
+
+priv fn active_status_label(st_rec: bool, replay_secs: str) -> str {
+    if st_rec { return "Recording" }
+    let out: str = "Replay "
+    out.push(replay_secs)
+    out.push("s ready")
+    out
+}
+
+@noinline
+priv fn push_custom(mut dst: Vec<UiNode>, kind: str, id: str, slot: str, props: str, txt: str) {
+    let n: UiNode = UiNode.Custom {
+        kind: kind,
+        id: id,
+        slot: slot,
+        props_json: props,
+        fallback_html: "",
+        fallback_text: txt,
+    }
+    ui_push_node(mut dst, mut n)
+}
+
+@noinline
+priv fn push_picker_custom(mut dst: Vec<UiNode>, id: str, label: str, selected: str, action_id: str, segmented: bool, options_csv: str) {
+    let props: str = "{\"label\":\""
+    props.push(label)
+    props.push("\",\"selected\":\"")
+    props.push(selected)
+    props.push("\",\"action_id\":\"")
+    props.push(action_id)
+    props.push("\",\"segmented\":")
+    props.push(if segmented { "true" } else { "false" })
+    props.push(",\"options\":\"")
+    props.push(options_csv)
+    props.push("\"}")
+    push_custom(mut dst, "ferro_picker", id, "center", props, label)
+}
+
+@noinline
+priv fn build_screen_shell(mut st: AppState, mut shell: AppShellTemplate) {
+    shell.title = title_for_screen(st.screen)
+    shell.theme_id = st.theme_id
+    shell.split.sidebar_width = 0u32
+    shell.split.min_center_width = 860u32
+
+    let pillar: str = pillar_for_screen(st.screen)
+    let status_lbl: str = active_status_label(st.recording_active, st.replay_seconds)
+    let p_props: str = "{\"pillar\":\""
+    p_props.push(pillar)
+    p_props.push("\",\"screen\":\"")
+    p_props.push(st.screen)
+    p_props.push("\",\"theme\":\"")
+    p_props.push(st.theme_id)
+    p_props.push("\",\"recording\":")
+    p_props.push(if st.recording_active { "true" } else { "false" })
+    p_props.push(",\"status\":\"")
+    p_props.push(status_lbl)
+    p_props.push("\"}")
+    let tb_items: Vec<UiNode> = Vec.new()
+    push_custom(mut tb_items, "ferro_capture_topbar", "topbar", "header", p_props, "FerroCapture")
+    let tb_status: UiNode = UiNode.Badge(UiBadge { label: status_lbl, kind: BadgeKind.Status })
+    ui_push_node(mut tb_items, mut tb_status)
+    shell.toolbars.push(Toolbar { id: "tb_ferro_capture", items: tb_items })
+
+    if st.screen == "capture_hub" {
+        let props: str = "{\"system_audio\":"
+        props.push(if st.system_audio_on { "true" } else { "false" })
+        props.push(",\"mic\":")
+        props.push(if st.mic_on { "true" } else { "false" })
+        props.push(",\"webcam\":\"")
+        props.push(st.webcam_mode)
+        props.push("\",\"replay\":\"")
+        props.push(st.replay_seconds)
+        props.push("\",\"countdown\":\"")
+        props.push(st.countdown_seconds)
+        props.push("\",\"hide_icons\":")
+        props.push(if st.hide_desktop_icons { "true" } else { "false" })
+        props.push("}")
+        push_custom(mut shell.split.center, "capture_hub", "screen_capture_hub", "center", props, "Capture Hub")
+        let cta: UiNode = UiNode.Button(UiButton { id: "btn_new_capture", label: "New Capture", tone: ButtonTone.Primary, action_id: "new_capture", disabled: false })
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "studio_image" {
+        push_custom(mut shell.split.center, "image_studio", "screen_studio_image", "center", "{}", "Image Studio")
+        let cta: UiNode = UiNode.Button(UiButton { id: "btn_export_image", label: "Export & Copy", tone: ButtonTone.Primary, action_id: "export_image", disabled: false })
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "studio_video" {
+        push_custom(mut shell.split.center, "video_studio", "screen_studio_video", "center", "{}", "Video Studio")
+        let cta: UiNode = UiNode.Button(UiButton { id: "btn_export_video", label: "Export Video", tone: ButtonTone.Primary, action_id: "export_video", disabled: false })
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "vault" {
+        let v_props: str = "{\"default_provider\":\""
+        v_props.push(st.default_provider)
+        v_props.push("\"}")
+        push_custom(mut shell.split.center, "local_vault", "screen_vault", "center", v_props, "Local Vault")
+    } else if st.screen == "pipelines" {
+        push_custom(mut shell.split.center, "pipelines_view", "screen_pipelines", "center", "{}", "Pipelines")
+        let cta: UiNode = UiNode.Button(UiButton { id: "btn_new_pipeline", label: "New Pipeline", tone: ButtonTone.Primary, action_id: "new_pipeline", disabled: false })
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "ai_studio" {
+        let ai_mode: str = if st.ai_propose_mode { "propose" } else { "readonly" }
+        let props: str = "{\"mode\":\""
+        props.push(ai_mode)
+        props.push("\",\"offline_only\":")
+        props.push(if st.ai_offline_only { "true" } else { "false" })
+        props.push("}")
+        push_custom(mut shell.split.center, "ai_studio", "screen_ai_studio", "center", props, "AI Studio")
+        push_picker_custom(mut shell.split.center, "pk_ai_mode", "Execution Mode", ai_mode, "ai_mode", true, "readonly,propose")
+    } else if st.screen == "settings_hotkeys" {
+        let h_props: str = "{\"preset\":\""
+        h_props.push(st.hotkey_preset)
+        h_props.push("\"}")
+        push_custom(mut shell.split.center, "settings_hotkeys", "screen_settings_hotkeys", "center", h_props, "Hotkeys & Tray")
+        push_picker_custom(mut shell.split.center, "pk_hotkey_preset", "Keymap Preset", st.hotkey_preset, "hotkey_preset", false, "ferro,macos,cleanshot,sharex")
+    } else if st.screen == "settings_capture" {
+        push_custom(mut shell.split.center, "settings_capture", "screen_settings_capture", "center", "{}", "Capture & Audio")
+    } else if st.screen == "settings_storage" {
+        let s_props: str = "{\"default_provider\":\""
+        s_props.push(st.default_provider)
+        s_props.push("\"}")
+        push_custom(mut shell.split.center, "settings_storage", "screen_settings_storage", "center", s_props, "Storage Providers")
+    } else if st.screen == "settings_appearance" {
+        let t_props: str = "{\"theme\":\""
+        t_props.push(st.theme_id)
+        t_props.push("\"}")
+        push_custom(mut shell.split.center, "settings_appearance", "screen_settings_appearance", "center", t_props, "Appearance")
+        push_picker_custom(mut shell.split.center, "pk_theme", "Active Theme", st.theme_id, "switch_theme", false, "ferro,ferro-light,obsidian,paper,helms,high-contrast")
+    } else {
+        let mcp_props: str = "{\"auto_redact_pii\":"
+        mcp_props.push(if st.mcp_auto_redact_pii { "true" } else { "false" })
+        mcp_props.push(",\"pulse_tray\":")
+        mcp_props.push(if st.mcp_pulse_tray { "true" } else { "false" })
+        mcp_props.push(",\"allow_upload\":")
+        mcp_props.push(if st.mcp_allow_upload { "true" } else { "false" })
+        mcp_props.push(",\"allow_av\":")
+        mcp_props.push(if st.mcp_allow_av { "true" } else { "false" })
+        mcp_props.push("}")
+        push_custom(mut shell.split.center, "settings_mcp", "screen_settings_mcp", "center", mcp_props, "Advanced & CLI/MCP")
+    }
+}
+
+@noinline
+priv fn extract_json_str(json: str, field: str) -> str {
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    if pos >= json.len() { return "" }
+    let p: u64 = pos + key.len()
+    let n: u64 = json.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8) { p = p + 1u64 }
+    if p >= n || json.byte(p) != 34u8 { return "" }
+    p = p + 1u64
+    let out: str = ""
+    while p < n && json.byte(p) != 34u8 {
+        out.push_byte(json.byte(p))
+        p = p + 1u64
+    }
+    out
+}
+
+@noinline
+priv fn emit_ir_envelope(mut st: AppState) {
+    let tokens: ThemeTokens = audit_dummy_tokens()
+    resolve_theme_into(st.theme_id, mut tokens)
+    let shell: AppShellTemplate = AppShellTemplate {
+        title: "",
+        theme_id: "",
+        toolbars: Vec.new(),
+        split: SplitPane { sidebar_width: 0u32, min_center_width: 860u32, sidebar: Vec.new(), center: Vec.new() },
+        inspector: InspectorPanel { title: "", visible: false, sections: Vec.new() },
+        modal: ModalDialog { id: "", title: "", open: false, body: Vec.new(), actions: Vec.new() },
+        status_bar: Vec.new(),
+    }
+    build_screen_shell(mut st, mut shell)
+    let rep: UiAuditReport = audit_app_shell_mut(mut shell)
+    let ir_raw: str = render_shell_by_name("swiftui-ir", mut shell, mut tokens)
+    let ir_trim: str = ir_raw.trim()
+    let env: str = "{\"kind\":\"render_ir\",\"screen\":\""
+    env.push(st.screen)
+    env.push("\",\"pillar\":\"")
+    env.push(pillar_for_screen(st.screen))
+    env.push("\",\"theme\":\"")
+    env.push(st.theme_id)
+    env.push("\",\"audit_ok\":")
+    env.push(if rep.ok { "true" } else { "false" })
+    env.push(",\"ir\":")
+    env.push(ir_trim)
+    env.push("}\n")
+    std.sys.Stdio.write_out(env)
+}
+
+@noinline
+priv fn handle_cmd(mut st: AppState, line: str) -> bool {
+    let op: str = extract_json_str(line, "op")
+    if op == "close" || op == "quit" { return false }
+    if op == "nav" {
+        let sc: str = extract_json_str(line, "screen")
+        if sc.len() > 0u64 { st.screen = sc }
+    } else if op == "theme" {
+        let th: str = extract_json_str(line, "theme_id")
+        if th.len() > 0u64 { st.theme_id = th }
+    } else if op == "toggle" {
+        let tid: str = extract_json_str(line, "id")
+        if tid == "system_audio" { st.system_audio_on = !st.system_audio_on }
+        else if tid == "mic" { st.mic_on = !st.mic_on }
+        else if tid == "hide_desktop_icons" { st.hide_desktop_icons = !st.hide_desktop_icons }
+        else if tid == "ai_propose_mode" { st.ai_propose_mode = !st.ai_propose_mode }
+        else if tid == "ai_offline_only" { st.ai_offline_only = !st.ai_offline_only }
+        else if tid == "mcp_auto_redact_pii" { st.mcp_auto_redact_pii = !st.mcp_auto_redact_pii }
+        else if tid == "mcp_pulse_tray" { st.mcp_pulse_tray = !st.mcp_pulse_tray }
+        else if tid == "mcp_allow_upload" { st.mcp_allow_upload = !st.mcp_allow_upload }
+        else if tid == "mcp_allow_av" { st.mcp_allow_av = !st.mcp_allow_av }
+        else if tid == "recording_active" { st.recording_active = !st.recording_active }
+    } else if op == "select" {
+        let sid: str = extract_json_str(line, "id")
+        let sval: str = extract_json_str(line, "value")
+        if sid == "pk_theme" && sval.len() > 0u64 { st.theme_id = sval }
+        else if sid == "pk_ai_mode" && sval.len() > 0u64 { st.ai_propose_mode = (sval == "propose") }
+        else if sid == "pk_hotkey_preset" && sval.len() > 0u64 { st.hotkey_preset = sval }
+        else if sid == "pk_default_provider" && sval.len() > 0u64 { st.default_provider = sval }
+        else if sid == "pk_webcam_mode" && sval.len() > 0u64 { st.webcam_mode = sval }
+        else if sid == "pk_replay_seconds" && sval.len() > 0u64 { st.replay_seconds = sval }
+        else if sid == "pk_countdown_seconds" && sval.len() > 0u64 { st.countdown_seconds = sval }
+    } else if op == "action" {
+        let aid: str = extract_json_str(line, "id")
+        if aid == "toggle_record" { st.recording_active = !st.recording_active }
+    }
+    emit_ir_envelope(mut st)
+    true
+}
+
+@noinline
+priv fn arg_at(i: u64) -> str { std.sys.Env.raw_arg(i) }
+
+pub fn main() -> u8 {
+    let st: AppState = AppState.initial()
+    let stdio_mode: bool = false
+    let argc: u64 = std.sys.Env.raw_argc()
+    let i: u64 = 1u64
+    while i < argc {
+        let a: str = arg_at(i)
+        if a == "--stdio" {
+            stdio_mode = true
+            i = i + 1u64
+        } else if a == "--screen" && i + 1u64 < argc {
+            st.screen = arg_at(i + 1u64)
+            i = i + 2u64
+        } else if a == "--theme" && i + 1u64 < argc {
+            st.theme_id = arg_at(i + 1u64)
+            i = i + 2u64
+        } else {
+            i = i + 1u64
+        }
+    }
+
+    emit_ir_envelope(mut st)
+
+    if stdio_mode {
+        while true {
+            let line_opt: Option<str> = std.sys.Stdio.read_line()
+            match line_opt {
+                .Some(line) => {
+                    if line.trim().len() > 0u64 {
+                        if !handle_cmd(mut st, line) { break }
+                    }
+                },
+                .None => { break },
+            }
+        }
+    }
+    0u8
+}

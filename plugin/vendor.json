@@ -1,0 +1,19 @@
+{
+  "build": "sh ../scripts/bundle-macos.sh",
+  "test": "./runtime/ferro-capture --version",
+  "output": [
+    ".claude-plugin",
+    ".codex-plugin",
+    ".antigravity-plugin",
+    ".cursor-plugin",
+    "plugin.json",
+    ".mcp.json",
+    "mcp.json",
+    "mcp_config.json",
+    "mcp.windows.json",
+    "runtime/ferro-capture",
+    "runtime/ferro-capture-macos-arm64",
+    "skills",
+    "README.md"
+  ]
+}

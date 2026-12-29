@@ -1,0 +1,3788 @@
+<!doctype html>
+<html lang="en" data-theme="ferro">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FerroCapture — Interactive UI Mockups (Phase 3)</title>
+<style>
+  @font-face {
+    font-family: "Syne";
+    src: url("file:///Users/ryan/GitHub/ryanhelms/MangoDisk/ferro-app/macos-swiftui/Sources/FerroDisk/Resources/Syne-Bold.ttf") format("truetype");
+    font-weight: 700;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "IBM Plex Mono";
+    src: url("file:///Users/ryan/GitHub/ryanhelms/MangoDisk/ferro-app/macos-swiftui/Sources/FerroDisk/Resources/IBMPlexMono-Regular.ttf") format("truetype");
+    font-weight: 400;
+    font-display: swap;
+  }
+
+  /* =========================================================================
+     Official @ferro/theme@1 Palettes (verbatim from ferro-ui/src/ui/themes.ferro)
+     ========================================================================= */
+  :root,
+  [data-theme="ferro"] {
+    --bg-canvas: #0b0d12;
+    --bg-surface: #131720;
+    --bg-elevated: #1c212e;
+    --border-subtle: #272e3f;
+    --border-strong: #3e4860;
+    --text-primary: #f1f5f9;
+    --text-secondary: #a1adbf;
+    --text-muted: #7c879b;
+    --accent: #dc2626;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(220, 38, 38, 0.14);
+    --success: #34d399;
+    --success-soft: rgba(52, 211, 153, 0.12);
+    --warning: #fbbf24;
+    --warning-soft: rgba(251, 191, 36, 0.12);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.12);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 28px 80px rgba(0, 0, 0, 0.62), 0 0 0 1px #272e3f;
+    --desktop-bg: radial-gradient(circle at 22% 18%, #1d2536 0%, #0f131c 52%, #080a0f 100%);
+    --font-display: "Syne", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --is-light: 0;
+  }
+
+  [data-theme="ferro-light"] {
+    --bg-canvas: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-elevated: #f1f5f9;
+    --border-subtle: #e2e8f0;
+    --border-strong: #94a3b8;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --accent: #b91c1c;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(185, 28, 28, 0.10);
+    --success: #15803d;
+    --success-soft: rgba(21, 128, 61, 0.10);
+    --warning: #b45309;
+    --warning-soft: rgba(180, 83, 9, 0.10);
+    --danger: #b91c1c;
+    --danger-soft: rgba(185, 28, 28, 0.10);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 24px 64px rgba(15, 23, 42, 0.18), 0 0 0 1px #cbd5e1;
+    --desktop-bg: radial-gradient(circle at 22% 18%, #e2e8f0 0%, #cbd5e1 55%, #b8c4d4 100%);
+    --is-light: 1;
+  }
+
+  [data-theme="obsidian"] {
+    --bg-canvas: #0b0f17;
+    --bg-surface: #121826;
+    --bg-elevated: #1b2436;
+    --border-subtle: #243047;
+    --border-strong: #3b4c6e;
+    --text-primary: #e6edf3;
+    --text-secondary: #9fb0c8;
+    --text-muted: #7c8ea8;
+    --accent: #38bdf8;
+    --accent-fg: #08121f;
+    --accent-soft: rgba(56, 189, 248, 0.14);
+    --success: #34d399;
+    --success-soft: rgba(52, 211, 153, 0.12);
+    --warning: #fbbf24;
+    --warning-soft: rgba(251, 191, 36, 0.12);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.12);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px #243047;
+    --desktop-bg: radial-gradient(circle at 75% 20%, #15253a 0%, #0b0f17 65%);
+  }
+
+  [data-theme="paper"] {
+    --bg-canvas: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-elevated: #f1f5f9;
+    --border-subtle: #e2e8f0;
+    --border-strong: #94a3b8;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --accent: #1d4ed8;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(29, 78, 216, 0.10);
+    --success: #15803d;
+    --success-soft: rgba(21, 128, 61, 0.10);
+    --warning: #b45309;
+    --warning-soft: rgba(180, 83, 9, 0.10);
+    --danger: #b91c1c;
+    --danger-soft: rgba(185, 28, 28, 0.10);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 24px 64px rgba(15, 23, 42, 0.16), 0 0 0 1px #cbd5e1;
+    --desktop-bg: radial-gradient(circle at 22% 18%, #e2e8f0 0%, #dbe4f0 60%, #cbd5e1 100%);
+  }
+
+  [data-theme="helms"] {
+    --bg-canvas: #090d16;
+    --bg-surface: #111827;
+    --bg-elevated: #1c2538;
+    --border-subtle: #263248;
+    --border-strong: #3f5273;
+    --text-primary: #f1f5f9;
+    --text-secondary: #a5b4cf;
+    --text-muted: #7b8ba6;
+    --accent: #60a5fa;
+    --accent-fg: #07101f;
+    --accent-soft: rgba(96, 165, 250, 0.15);
+    --success: #22c55e;
+    --success-soft: rgba(34, 197, 94, 0.12);
+    --warning: #f59e0b;
+    --warning-soft: rgba(245, 158, 11, 0.12);
+    --danger: #ef4444;
+    --danger-soft: rgba(239, 68, 68, 0.12);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px #263248;
+    --desktop-bg: radial-gradient(circle at 20% 15%, #162441 0%, #090d16 65%);
+  }
+
+  [data-theme="high-contrast"] {
+    --bg-canvas: #000000;
+    --bg-surface: #0a0a0a;
+    --bg-elevated: #161616;
+    --border-subtle: #767676;
+    --border-strong: #ffffff;
+    --text-primary: #ffffff;
+    --text-secondary: #e5e5e5;
+    --text-muted: #cccccc;
+    --accent: #ffd400;
+    --accent-fg: #000000;
+    --accent-soft: rgba(255, 212, 0, 0.18);
+    --success: #4ade80;
+    --success-soft: rgba(74, 222, 128, 0.18);
+    --warning: #fde047;
+    --warning-soft: rgba(253, 224, 71, 0.18);
+    --danger: #ff6b6b;
+    --danger-soft: rgba(255, 107, 107, 0.18);
+    --r-sm: 2px;
+    --r-md: 4px;
+    --r-lg: 6px;
+    --shadow-win: 0 0 0 2px #ffffff;
+    --desktop-bg: #000000;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Outer switcher bar (hidden when ?embed=1) */
+  .prototype-bar {
+    height: 44px;
+    background: #06070a;
+    border-bottom: 1px solid #232836;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    gap: 12px;
+    color: #e2e8f0;
+    font-size: 12px;
+    z-index: 100;
+  }
+  body.embed .prototype-bar { display: none; }
+  .proto-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; }
+  .proto-tab {
+    background: transparent;
+    border: 1px solid transparent;
+    color: #94a3b8;
+    padding: 5px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    font: 500 12px var(--font-sans);
+    white-space: nowrap;
+  }
+  .proto-tab:hover { color: #f8fafc; background: #131720; }
+  .proto-tab.active { color: #f8fafc; background: #1c212e; border-color: #3e4860; }
+  .proto-themes { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .proto-theme-label { color: #7c879b; font: 400 11px var(--font-mono); }
+  .proto-theme-btn {
+    padding: 4px 8px;
+    font: 500 11px var(--font-sans);
+    border-radius: 4px;
+    border: 1px solid #272e3f;
+    background: #131720;
+    color: #cbd5e1;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .proto-theme-btn.active { border-color: #f8fafc; color: #f8fafc; background: #272e3f; }
+
+  .stage {
+    position: relative;
+    width: 100%;
+    height: calc(100vh - 44px);
+    overflow: hidden;
+    background: var(--desktop-bg);
+  }
+  body.embed .stage { height: 100vh; }
+
+  .screen {
+    display: none;
+    width: 100%;
+    height: 100%;
+    position: relative;
+  }
+  .screen.active { display: flex; flex-direction: column; }
+
+  /* Shared Typography & Tokens */
+  .mono { font-family: var(--font-mono); }
+  .display { font-family: var(--font-display); }
+  .muted { color: var(--text-muted); }
+  .sec-text { color: var(--text-secondary); }
+
+  /* Shared Buttons (strict single primary CTA discipline) */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--r-sm);
+    font: 500 12.5px var(--font-sans);
+    cursor: pointer;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    white-space: nowrap;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  .btn:hover { background: var(--bg-elevated); border-color: var(--border-strong); }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+  .btn-primary:hover { filter: brightness(1.08); background: var(--accent); border-color: var(--accent); }
+  .btn-quiet {
+    background: transparent;
+    border-color: var(--border-subtle);
+    color: var(--text-secondary);
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  .btn-quiet:hover { color: var(--text-primary); background: var(--bg-elevated); }
+  .btn-icon {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+  .btn-sm { height: 26px; padding: 0 10px; font-size: 12px; }
+
+  /* Passive metadata vs interactive button: NO shared border/fill */
+  .status-dot-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .dot-success { background: var(--success); }
+  .dot-accent { background: var(--accent); }
+  .dot-warning { background: var(--warning); }
+  .dot-muted { background: var(--text-muted); }
+
+  /* Plain passive category tag (flat tint, no button border) */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    font: 500 10.5px var(--font-mono);
+    color: var(--text-secondary);
+    background: var(--bg-elevated);
+    padding: 2px 6px;
+    border-radius: var(--r-sm);
+    white-space: nowrap;
+  }
+
+  /* Custom Themed Form Controls */
+  .field-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    margin-bottom: 5px;
+  }
+  .input, .select-trigger {
+    width: 100%;
+    height: 30px;
+    padding: 0 10px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    color: var(--text-primary);
+    font: 400 12px var(--font-sans);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .input::placeholder { color: var(--text-muted); }
+  .select-trigger .chev { color: var(--text-muted); font-size: 11px; margin-left: 8px; }
+
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+  .switch {
+    width: 32px;
+    height: 18px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    position: relative;
+    flex-shrink: 0;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+  }
+  .switch.on {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .switch.on::after {
+    left: 16px;
+    background: var(--accent-fg);
+  }
+
+  .slider-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .slider-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .slider-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    position: relative;
+  }
+  .slider-fill {
+    position: absolute;
+    left: -1px;
+    top: -1px;
+    bottom: -1px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .slider-thumb {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--text-primary);
+    border: 2px solid var(--accent);
+  }
+
+  .segmented {
+    display: inline-flex;
+    padding: 2px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    gap: 2px;
+  }
+  .seg-item {
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    border-radius: calc(var(--r-sm) - 1px);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg-item.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+
+  /* =========================================================================
+     FerroDisk-Style Unified Frameless App Shell
+     ========================================================================= */
+  .app-frame {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-canvas);
+    overflow: hidden;
+  }
+  .app-frame.windowed {
+    margin: 22px 28px;
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-win);
+    border: 1px solid var(--border-subtle);
+  }
+  .topbar {
+    height: 50px;
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 0 14px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    gap: 12px;
+  }
+  .tb-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .traffic-lights {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-right: 6px;
+  }
+  .tl { width: 11px; height: 11px; border-radius: 50%; }
+  .tl-r { background: #ff5f57; }
+  .tl-y { background: #febc2e; }
+  .tl-g { background: #28c840; }
+  .brand-mark {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .brand-mark img {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    object-fit: cover;
+  }
+  .brand-word {
+    font: 700 13.5px var(--font-display);
+    letter-spacing: 1.1px;
+    color: var(--text-primary);
+  }
+  .brand-word span { color: var(--accent); }
+
+  .pillars {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+  }
+  .pillar {
+    padding: 5px 14px;
+    font: 500 12.5px var(--font-sans);
+    color: var(--text-secondary);
+    border-radius: calc(var(--r-sm) - 1px);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .pillar.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+
+  .tb-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    min-width: 0;
+  }
+  .vault-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font: 400 11.5px var(--font-mono);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  /* =========================================================================
+     Screen 1: Menu-Bar HUD, Quick-Access Shelf & Pin-to-Screen
+     ========================================================================= */
+  .macos-menubar {
+    height: 28px;
+    background: rgba(11, 13, 18, 0.88);
+    backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    font-size: 12.5px;
+    color: #f1f5f9;
+    flex-shrink: 0;
+  }
+  .mb-left, .mb-right { display: flex; align-items: center; gap: 16px; }
+  .mb-tray-active {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.14);
+    font: 400 11px var(--font-mono);
+  }
+  .desktop-canvas {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 680px 420px at 78% 22%, rgba(220, 38, 38, 0.11), transparent 70%),
+      radial-gradient(ellipse 760px 500px at 18% 78%, rgba(56, 72, 110, 0.24), transparent 70%),
+      var(--desktop-bg);
+  }
+  .desktop-subtle-grid {
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+    background-size: 48px 48px;
+    pointer-events: none;
+  }
+  /* Full-Feature System Tray Menu (CleanShot X / Snagit / ShareX caliber) */
+  .tray-menu {
+    position: absolute;
+    top: 8px;
+    right: 24px;
+    width: 320px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    box-shadow: 0 26px 64px rgba(0, 0, 0, 0.66);
+    overflow: hidden;
+  }
+  .tray-open-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .tray-open-btn {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .tray-open-btn img {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    flex-shrink: 0;
+  }
+  .tray-open-title {
+    font: 600 12.5px var(--font-sans);
+    color: var(--text-primary);
+    line-height: 1.2;
+  }
+  .tray-open-sub {
+    font: 400 10.5px var(--font-mono);
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .tray-section {
+    padding: 6px 6px 5px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .tray-sec-lbl {
+    font: 600 9.5px var(--font-sans);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    padding: 2px 8px 4px;
+  }
+  .tray-item {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: var(--r-sm);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .tray-item.active {
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+  .tray-item.hover {
+    background: var(--bg-elevated);
+  }
+  .tray-item-l {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .tray-ico {
+    width: 14px;
+    height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+  .tray-item.active .tray-ico { color: var(--accent-fg); }
+  .tray-key {
+    font: 500 11px var(--font-sans);
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  .tray-item.active .tray-key { color: rgba(255, 255, 255, 0.9); }
+  .tray-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 10px;
+    background: var(--bg-canvas);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .tray-foot-btn {
+    padding: 3px 6px;
+    border-radius: var(--r-sm);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .tray-foot-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
+
+  /* Screen 8: Global Hotkeys Manager */
+  .tray-pref-strip {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 11px 16px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+    align-items: center;
+  }
+  .hk-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .hk-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+    align-content: start;
+  }
+  .hk-panel {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .hk-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 14px;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border-subtle);
+    font: 600 12px var(--font-sans);
+    color: var(--text-primary);
+  }
+  .hk-row {
+    height: 36px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+  }
+  .hk-row:last-child { border-bottom: none; }
+  .hk-action {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--text-primary);
+  }
+  .hk-keycap {
+    min-width: 96px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: var(--r-sm);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font: 500 11.5px var(--font-sans);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+  }
+  .hk-keycap.recording {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text-primary);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  /* Signature FerroDisk ◆ AI Top-Bar Button */
+  .ai-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r-sm);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    font: 700 11.5px var(--font-display);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .ai-btn .diamond { color: var(--accent); font-size: 10px; }
+  .ai-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .ai-btn.active .diamond { color: var(--accent-fg); }
+
+  /* Surface 09: ◆ AI Studio (FerroDisk-style ACP Workspace) */
+  .ai-workspace {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    padding: 18px 28px 16px;
+    gap: 14px;
+  }
+  .ai-thread {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 1080px;
+    width: 100%;
+    margin: 0 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .ai-context-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+  }
+  .ctx-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    font: 400 11px var(--font-mono);
+    color: var(--text-secondary);
+  }
+  .ai-msg-user {
+    align-self: flex-end;
+    max-width: 68%;
+    padding: 10px 14px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-primary);
+  }
+  .ai-msg-agent {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 14px 16px;
+  }
+  .ai-trace-strip {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 7px 10px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    font: 400 11px var(--font-mono);
+    color: var(--text-secondary);
+  }
+  .ai-proposal-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .prop-card {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .prop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .prop-title { font: 600 13px var(--font-sans); color: var(--text-primary); }
+  .prop-diff {
+    font: 400 11px/1.5 var(--font-mono);
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: 8px 10px;
+  }
+  .prop-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+  .ai-composer {
+    max-width: 1080px;
+    width: 100%;
+    margin: 0 auto;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .ai-chip-row { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+
+  /* Surface 10: Live Privacy Masking & Quick Ask AI */
+  .rec-float-bar {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    height: 38px;
+    padding: 0 10px 0 14px;
+    background: rgba(19, 23, 32, 0.96);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+  .live-stage-win {
+    position: absolute;
+    top: 76px;
+    left: 64px;
+    width: 900px;
+    height: 500px;
+    background: #121722;
+    border: 1px solid #2b354b;
+    border-radius: 10px;
+    box-shadow: 0 28px 70px rgba(0,0,0,0.58);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .live-blur-mask {
+    border-radius: 6px;
+    padding: 10px 14px;
+    background: repeating-linear-gradient(135deg, rgba(30,41,59,0.92) 0 10px, rgba(51,65,85,0.92) 10px 20px);
+    border: 1.5px solid #34d399;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font: 500 11px var(--font-mono);
+    color: #e2e8f0;
+    backdrop-filter: blur(12px);
+  }
+  .live-toast-masked {
+    position: absolute;
+    top: 14px;
+    right: 20px;
+    width: 310px;
+    background: rgba(19, 23, 32, 0.96);
+    border: 1.5px solid #34d399;
+    border-radius: 10px;
+    padding: 12px 14px;
+    box-shadow: 0 18px 42px rgba(0,0,0,0.6);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ask-ai-float {
+    position: absolute;
+    left: 28px;
+    bottom: 24px;
+    width: 560px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    box-shadow: 0 26px 68px rgba(0,0,0,0.64);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ask-ai-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  /* Surface 11: Settings — Advanced & CLI/MCP Universal Plugin */
+  .mcp-top-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 14px 16px;
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+    gap: 18px;
+  }
+  .code-preview {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: 10px 12px;
+    font: 400 10.5px/1.5 var(--font-mono);
+    color: var(--text-secondary);
+    overflow: hidden;
+    white-space: pre;
+  }
+  .gates-grid {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 12px 16px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 28px;
+  }
+  .audit-table {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    overflow: hidden;
+  }
+  .audit-row {
+    display: grid;
+    grid-template-columns: 78px 118px 190px 1fr 130px;
+    align-items: center;
+    gap: 12px;
+    height: 36px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 12px;
+  }
+  .audit-row.head {
+    height: 30px;
+    background: var(--bg-elevated);
+    font: 600 10.5px var(--font-sans);
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+  }
+  .audit-row:last-child { border-bottom: none; }
+
+  .hk-foot-note {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-muted);
+    padding: 2px 2px 0;
+  }
+  .hud-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .hud-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  .hud-tile {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    text-align: center;
+  }
+  .hud-tile.hot {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .hud-tile .lbl { font-size: 11.5px; font-weight: 600; }
+  .hud-tile .key { font: 500 10.5px var(--font-sans); color: var(--text-muted); letter-spacing: 0.04em; }
+  .hud-tile.hot .key { color: rgba(255,255,255,0.88); }
+  .hud-dest {
+    margin: 0 14px 12px;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .hud-recents {
+    border-top: 1px solid var(--border-subtle);
+    padding: 10px 14px 12px;
+  }
+  .hud-recent-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+  .hud-recent-row:last-child { border-bottom: none; }
+  .thumb-mini {
+    width: 44px;
+    height: 30px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font: 500 9px var(--font-mono);
+    color: var(--text-secondary);
+  }
+
+  /* Quick-Access Floating Shelf (bottom-left) */
+  .quick-shelf {
+    position: absolute;
+    left: 24px;
+    bottom: 24px;
+    width: 344px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.58);
+    overflow: hidden;
+  }
+  .shelf-preview {
+    height: 158px;
+    margin: 10px 10px 0;
+    border-radius: var(--r-md);
+    background: linear-gradient(135deg, #1b2436 0%, #0f172a 100%);
+    border: 1px solid var(--border-subtle);
+    position: relative;
+    overflow: hidden;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .shelf-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px 6px;
+    font-size: 11.5px;
+  }
+  .shelf-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px 12px;
+  }
+
+  /* Floating Pin-to-Screen window */
+  .pin-window {
+    position: absolute;
+    top: 72px;
+    left: 72px;
+    width: 472px;
+    background: var(--bg-surface);
+    border: 1.5px solid var(--border-strong);
+    border-radius: var(--r-md);
+    box-shadow: 0 26px 70px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+    opacity: 0.96;
+  }
+  .pin-bar {
+    height: 30px;
+    padding: 0 10px;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+  }
+  .pin-body {
+    padding: 16px;
+    background: #0d121b;
+    font: 400 12px/1.65 var(--font-mono);
+    color: #cbd5e1;
+  }
+  .ocr-hl {
+    background: rgba(220, 38, 38, 0.22);
+    border-bottom: 1.5px solid #dc2626;
+    color: #ffffff;
+    padding: 0 2px;
+    border-radius: 2px;
+  }
+  .surface-caption {
+    position: absolute;
+    bottom: 24px;
+    right: 368px;
+    text-align: right;
+    color: var(--text-muted);
+    font: 400 11px/1.5 var(--font-mono);
+  }
+
+  /* =========================================================================
+     Screen 2: Fullscreen Crosshair, Smart Window Picker & 8x Pixel Loupe
+     ========================================================================= */
+  .capture-bg-app {
+    position: absolute;
+    inset: 28px 0 0 0;
+    padding: 46px 56px;
+    background:
+      radial-gradient(circle at 30% 30%, #1c2434 0%, #0f141e 65%);
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  .mock-app-under {
+    width: 1140px;
+    height: 670px;
+    background: #141923;
+    border: 1px solid #2b3447;
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+  }
+  .mock-app-head {
+    height: 44px;
+    background: #1a2130;
+    border-bottom: 1px solid #2b3447;
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+    gap: 10px;
+    color: #94a3b8;
+    font-size: 12px;
+  }
+  .mock-app-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 220px 1fr;
+  }
+  .mock-app-side {
+    background: #111620;
+    border-right: 1px solid #263042;
+    padding: 18px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .skel-line { height: 10px; border-radius: 4px; background: #263042; }
+  .mock-app-main { padding: 26px 32px; display: flex; flex-direction: column; gap: 18px; }
+  .dim-mask {
+    position: absolute;
+    background: rgba(5, 7, 11, 0.62);
+    pointer-events: none;
+  }
+  .crosshair-v, .crosshair-h {
+    position: absolute;
+    background: rgba(220, 38, 38, 0.45);
+    pointer-events: none;
+  }
+  .crosshair-v { width: 1px; top: 28px; bottom: 0; }
+  .crosshair-h { height: 1px; left: 0; right: 0; }
+  .sel-rect {
+    position: absolute;
+    border: 1.5px solid #dc2626;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35) inset;
+  }
+  .handle {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    background: #ffffff;
+    border: 1.5px solid #dc2626;
+    border-radius: 1px;
+  }
+  .coord-hud {
+    position: absolute;
+    background: rgba(11, 13, 18, 0.94);
+    border: 1px solid #3e4860;
+    border-radius: 4px;
+    padding: 4px 10px;
+    font: 400 11.5px var(--font-mono);
+    color: #f1f5f9;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  }
+  .loupe-card {
+    position: absolute;
+    width: 174px;
+    background: rgba(11, 13, 18, 0.96);
+    border: 1px solid #3e4860;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.65);
+  }
+  .loupe-grid {
+    height: 118px;
+    display: grid;
+    grid-template-columns: repeat(11, 1fr);
+    grid-template-rows: repeat(7, 1fr);
+    background: #141923;
+    position: relative;
+  }
+  .loupe-cell { border-right: 1px solid rgba(255,255,255,0.06); border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .loupe-center {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 18px;
+    height: 18px;
+    transform: translate(-50%, -50%);
+    border: 2px solid #dc2626;
+    box-shadow: 0 0 0 1px #ffffff;
+  }
+  .loupe-readout {
+    padding: 8px 10px;
+    font: 400 10.5px/1.45 var(--font-mono);
+    color: #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .capture-dock {
+    position: absolute;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    height: 44px;
+    padding: 0 8px;
+    background: rgba(19, 23, 32, 0.96);
+    border: 1px solid #3e4860;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.65);
+  }
+
+  /* =========================================================================
+     Screen 3: Main Window — Capture Hub
+     ========================================================================= */
+  .hub-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 22px 28px 18px;
+    gap: 18px;
+    overflow: hidden;
+  }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .section-title {
+    font: 700 15px var(--font-display);
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+  }
+  .section-sub { font-size: 12px; color: var(--text-muted); }
+  .mode-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+  .mode-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease;
+  }
+  .mode-card:hover { border-color: var(--border-strong); background: var(--bg-elevated); }
+  .mode-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .mode-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--r-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-primary);
+  }
+  .mode-icon.accent {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .mode-name { font-size: 14px; font-weight: 600; color: var(--text-primary); margin-bottom: 4px; }
+  .mode-desc { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
+  .mode-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+    font: 500 11.5px var(--font-sans);
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+  }
+  .mode-foot .mono-tag { font-family: var(--font-mono); font-weight: 400; font-size: 11px; }
+  .readiness-bar {
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 12px 16px;
+    display: grid;
+    grid-template-columns: repeat(5, auto) 1fr;
+    align-items: center;
+    gap: 22px;
+  }
+  .ready-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  /* =========================================================================
+     Screen 4 & 5: Studio Layouts (Image & Video)
+     ========================================================================= */
+  .studio-subbar {
+    height: 44px;
+    flex-shrink: 0;
+    background: var(--bg-canvas);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .studio-work {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .tool-rail {
+    width: 52px;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border-right: 1px solid var(--border-subtle);
+    padding: 12px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .tool-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--r-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .tool-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .canvas-well {
+    flex: 1;
+    min-width: 480px;
+    background: var(--bg-canvas);
+    background-image:
+      radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px);
+    background-size: 18px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+    overflow: hidden;
+    position: relative;
+  }
+  .beautified-frame {
+    width: 720px;
+    max-width: 100%;
+    aspect-ratio: 16 / 9.8;
+    border-radius: 12px;
+    padding: 36px 42px;
+    background: linear-gradient(135deg, #273047 0%, #151b29 45%, #3a1922 100%);
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255,255,255,0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+  .shot-card {
+    width: 100%;
+    height: 100%;
+    background: #10151f;
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.12);
+    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .shot-card-bar {
+    height: 28px;
+    background: #19202e;
+    border-bottom: 1px solid #283247;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font: 400 10.5px var(--font-mono);
+    color: #94a3b8;
+  }
+  .shot-card-content {
+    flex: 1;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 12px;
+    color: #e2e8f0;
+  }
+  .step-badge {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #dc2626;
+    color: #ffffff;
+    font: 700 12px var(--font-mono);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(220, 38, 38, 0.55), 0 0 0 2px #ffffff;
+  }
+  .redact-block {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 3px;
+    background: repeating-linear-gradient(
+      90deg,
+      #334155 0 6px,
+      #475569 6px 12px,
+      #1e293b 12px 18px
+    );
+    color: transparent;
+    letter-spacing: 2px;
+    border: 1px solid rgba(251, 191, 36, 0.65);
+    user-select: none;
+  }
+  .inspector {
+    width: 284px;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border-left: 1px solid var(--border-subtle);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    overflow: hidden;
+  }
+  .insp-title {
+    font: 700 13px var(--font-display);
+    color: var(--text-primary);
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .swatch-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .swatch {
+    height: 28px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border-subtle);
+    cursor: pointer;
+  }
+  .swatch.active { box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 3.5px var(--accent); }
+  .insp-footer {
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  /* Video Studio Timeline */
+  .timeline-dock {
+    height: 214px;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+  }
+  .tl-toolbar {
+    height: 36px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .tl-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 152px 1fr;
+    overflow: hidden;
+  }
+  .tl-labels {
+    border-right: 1px solid var(--border-subtle);
+    background: var(--bg-canvas);
+    display: flex;
+    flex-direction: column;
+  }
+  .tl-label-row {
+    height: 44px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .tl-tracks {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg-canvas);
+  }
+  .tl-track-row {
+    height: 44px;
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    position: relative;
+  }
+  .clip-bar {
+    height: 28px;
+    border-radius: 4px;
+    background: #1d283d;
+    border: 1px solid #3e4e70;
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    font: 400 10.5px var(--font-mono);
+    color: #e2e8f0;
+    position: relative;
+  }
+  .zoom-pill {
+    height: 24px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    padding: 0 8px;
+    font: 500 10.5px var(--font-mono);
+    position: absolute;
+  }
+  .wave-bar {
+    height: 26px;
+    border-radius: 4px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    padding: 0 8px;
+    overflow: hidden;
+  }
+  .wb { flex: 1; max-width: 3px; border-radius: 2px; background: var(--text-muted); opacity: 0.72; }
+  .wb.sys { background: #60a5fa; }
+  .wb.mic { background: #34d399; }
+  .playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 41%;
+    width: 2px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  .playhead::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -5px;
+    width: 12px;
+    height: 8px;
+    background: var(--accent);
+    border-radius: 1px;
+  }
+  .webcam-bubble {
+    position: absolute;
+    right: 22px;
+    bottom: 18px;
+    width: 88px;
+    height: 88px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 42% 34%, #475569 0%, #1e293b 62%, #0f172a 100%);
+    border: 2.5px solid rgba(255,255,255,0.85);
+    box-shadow: 0 14px 32px rgba(0,0,0,0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  /* =========================================================================
+     Screen 6: Vault & Post-Capture Pipelines
+     ========================================================================= */
+  .vault-toolbar {
+    height: 48px;
+    flex-shrink: 0;
+    padding: 0 22px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-canvas);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .vault-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 18px 22px 16px;
+    gap: 16px;
+    overflow: hidden;
+  }
+  .vault-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+  .v-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .v-thumb {
+    flex: 1;
+    min-height: 118px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border-subtle);
+    position: relative;
+    overflow: hidden;
+  }
+  .mini-ui {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    opacity: 0.78;
+  }
+  .mini-bar { height: 5px; border-radius: 2px; background: rgba(241, 245, 249, 0.24); }
+  .mini-bar.acc { background: rgba(220, 38, 38, 0.72); }
+  .mini-bar.ok { background: rgba(52, 211, 153, 0.58); }
+  .mini-box {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .mini-tile {
+    flex: 1;
+    height: 26px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .mini-play {
+    position: absolute;
+    top: 44%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: rgba(11, 13, 18, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #f1f5f9;
+    font-size: 11px;
+    padding-left: 2px;
+  }
+  .v-meta {
+    padding: 10px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .v-name {
+    font: 500 12px var(--font-mono);
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .v-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pipeline-strip {
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .pipe-flow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+  .pipe-step {
+    padding: 7px 12px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+  .pipe-step.active { border-color: var(--accent); background: var(--accent-soft); }
+  .pipe-arrow { color: var(--text-muted); font-size: 13px; flex-shrink: 0; }
+
+  /* =========================================================================
+     Screen 7: Settings — Storage Providers (@ferro/storage@1)
+     ========================================================================= */
+  .settings-layout {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 224px 1fr;
+    overflow: hidden;
+  }
+  .settings-nav {
+    background: var(--bg-surface);
+    border-right: 1px solid var(--border-subtle);
+    padding: 16px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .snav-item {
+    padding: 8px 12px;
+    border-radius: var(--r-sm);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .snav-item.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .settings-content {
+    padding: 20px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow: hidden;
+  }
+  .provider-list {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .prov-row {
+    display: grid;
+    grid-template-columns: 36px 210px 1fr 140px 108px;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .prov-row:last-child { border-bottom: none; }
+  .prov-ico {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--r-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font: 700 11px var(--font-mono);
+    color: var(--text-primary);
+  }
+  .prov-name { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+  .prov-sub { font: 400 11px var(--font-mono); color: var(--text-muted); margin-top: 2px; }
+  .prov-note { font-size: 12px; color: var(--text-secondary); }
+  .oauth-adv {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 14px 16px;
+    display: grid;
+    grid-template-columns: 1fr 220px 200px;
+    gap: 16px;
+    align-items: end;
+  }
+</style>
+</head>
+<body>
+
+  <!-- Interactive Browser Switcher (hidden when ?embed=1 for clean screenshots) -->
+  <div class="prototype-bar">
+    <div class="proto-tabs" id="screenTabs">
+      <button class="proto-tab" data-screen="hud-and-overlays">1 · Tray Menu &amp; Shelf</button>
+      <button class="proto-tab" data-screen="region-capture">2 · Region &amp; Loupe</button>
+      <button class="proto-tab" data-screen="capture-hub">3 · Capture Hub</button>
+      <button class="proto-tab" data-screen="image-studio">4 · Image Studio</button>
+      <button class="proto-tab" data-screen="video-studio">5 · Video Studio</button>
+      <button class="proto-tab" data-screen="vault-and-pipelines">6 · Vault &amp; Pipelines</button>
+      <button class="proto-tab" data-screen="storage-settings">7 · Storage Providers</button>
+      <button class="proto-tab" data-screen="hotkeys-settings">8 · Global Hotkeys</button>
+      <button class="proto-tab" data-screen="ai-studio">9 · AI Studio</button>
+      <button class="proto-tab" data-screen="live-capture-ai">10 · Live Privacy</button>
+      <button class="proto-tab" data-screen="mcp-cli-settings">11 · CLI &amp; MCP</button>
+    </div>
+    <div class="proto-themes" id="themeBtns">
+      <span class="proto-theme-label">@ferro/theme@1:</span>
+      <button class="proto-theme-btn" data-theme="ferro">Ferro</button>
+      <button class="proto-theme-btn" data-theme="ferro-light">Ferro Light</button>
+      <button class="proto-theme-btn" data-theme="obsidian">Obsidian</button>
+      <button class="proto-theme-btn" data-theme="paper">Paper</button>
+      <button class="proto-theme-btn" data-theme="helms">Helms</button>
+      <button class="proto-theme-btn" data-theme="high-contrast">AAA</button>
+    </div>
+  </div>
+
+  <main class="stage">
+
+    <!-- ===================================================================
+         1. HUD, QUICK-ACCESS SHELF & PIN-TO-SCREEN
+         =================================================================== -->
+    <section class="screen" id="screen-hud-and-overlays">
+      <div class="macos-menubar">
+        <div class="mb-left">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" opacity="0.9"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="12" r="3"/></svg>
+          <span style="font-weight:600">Finder</span>
+          <span style="opacity:.8">File</span>
+          <span style="opacity:.8">Edit</span>
+          <span style="opacity:.8">View</span>
+          <span style="opacity:.8">Window</span>
+        </div>
+        <div class="mb-right">
+          <span class="mb-tray-active">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 8V5a2 2 0 0 1 2-2h3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M9.5 17V7h6.25M9.5 12h4.75"/>
+              <circle cx="19" cy="5" r="2.8" fill="#dc2626" stroke="none"/>
+            </svg>
+            00:42
+          </span>
+          <span style="opacity:.85">Wi-Fi</span>
+          <span style="opacity:.85">94%</span>
+          <span style="opacity:.9">Tue 11:32 AM</span>
+        </div>
+      </div>
+
+      <div class="desktop-canvas">
+        <div class="desktop-subtle-grid"></div>
+
+        <!-- Pinned Window with Live OCR -->
+        <div class="pin-window">
+          <div class="pin-bar">
+            <span class="status-dot-label"><span class="dot dot-accent"></span>Pinned · OCR Active</span>
+            <span class="mono muted">85% · ⌘⌥P</span>
+          </div>
+          <div class="pin-body">
+            <div><span class="muted">$</span> ferro build --plugger plugger.lock \</div>
+            <div>&nbsp;&nbsp;--target macos-arm64 src/main.ferro -o .build/ferro-capture-core</div>
+            <div style="margin-top:8px"><span class="ocr-hl">✓ compiled .build/ferro-capture-core (94 KB) in 0.41s</span></div>
+            <div style="margin-top:4px"><span class="muted">SHA-256:</span> 8f4c19a2…d019e7</div>
+          </div>
+        </div>
+
+        <!-- Full-Feature System Tray Menu (Every Feature + Open Main App) -->
+        <div class="tray-menu">
+          <div class="tray-open-row">
+            <div class="tray-open-btn">
+              <img src="../branding/ferro-capture-icon-512.png" alt="FerroCapture" />
+              <div>
+                <div class="tray-open-title">Open FerroCapture</div>
+                <div class="tray-open-sub">Replay 60s · Ready</div>
+              </div>
+            </div>
+            <span class="tray-key">⌘⌥F</span>
+          </div>
+
+          <div class="tray-section">
+            <div class="tray-sec-lbl">Capture Still</div>
+            <div class="tray-item active">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></span>Capture Region</span>
+              <span class="tray-key">⇧⌘4</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg></span>Smart Window</span>
+              <span class="tray-key">⇧⌘W</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg></span>Fullscreen / Display</span>
+              <span class="tray-key">⇧⌘3</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="m9 11 3 3 3-3M9 7h6"/></svg></span>Scrolling 2D Capture</span>
+              <span class="tray-key">⇧⌘S</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7"/><path d="M4 4v5h5"/></svg></span>Repeat Last Region</span>
+              <span class="tray-key">⇧⌘L</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg></span>Self-Timer Capture</span>
+              <span class="tray-key">3s / 5s ▸</span>
+            </div>
+          </div>
+
+          <div class="tray-section">
+            <div class="tray-sec-lbl">Video &amp; Motion</div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="m17 10 4-2v8l-4-2z"/></svg></span>Record Video 4K</span>
+              <span class="tray-key">⇧⌘5</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4V8z"/></svg></span>Record GIF / WebP</span>
+              <span class="tray-key">⇧⌘G</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></span>Save Rolling Replay (60s)</span>
+              <span class="tray-key">⇧⌘R</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></span>Pause / Resume Recording</span>
+              <span class="tray-key">⇧⌘Space</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg></span>Presenter Draw &amp; Laser</span>
+              <span class="tray-key">⇧⌘D</span>
+            </div>
+          </div>
+
+          <div class="tray-section">
+            <div class="tray-sec-lbl">Tools &amp; Utilities</div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.2 6.8L22 12l-6.8 3.2L12 22l-3.2-6.8L2 12l6.8-3.2z"/></svg></span>Ask AI About Region</span>
+              <span class="tray-key">⇧⌘A</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V5h2M18 5h2v2M20 17v2h-2M6 19H4v-2"/><path d="M8 10h8M8 14h5"/></svg></span>Grab Text (Offline OCR)</span>
+              <span class="tray-key">⇧⌘O</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg></span>Decode QR / Barcode</span>
+              <span class="tray-key">⇧⌘Q</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1h.5V4h-9v2H8a1 1 0 0 1 1 1z"/></svg></span>Pin Clipboard to Screen</span>
+              <span class="tray-key">⌘⌥P</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20 20 4M14 4h6v6M4 14v6h6"/></svg></span>Ruler &amp; Color Picker</span>
+              <span class="tray-key">⇧⌘P</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg></span>Hide Desktop Icons</span>
+              <span class="tray-key" style="color:var(--success)">On · ⇧⌘H</span>
+            </div>
+          </div>
+
+          <div class="tray-section">
+            <div class="tray-sec-lbl">Destinations &amp; Recents</div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>Save Target</span>
+              <span class="tray-key">OneDrive ▸</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></span>Recent Captures</span>
+              <span class="tray-key">3 items ▸</span>
+            </div>
+            <div class="tray-item">
+              <span class="tray-item-l"><span class="tray-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="12" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 11l8-4M8 13l8 4"/></svg></span>Run Pipeline</span>
+              <span class="tray-key">▸</span>
+            </div>
+          </div>
+
+          <div class="tray-footer">
+            <span class="tray-foot-btn">Vault <span class="tray-key">⇧⌘V</span></span>
+            <span class="tray-foot-btn">Settings <span class="tray-key">⌘,</span></span>
+            <span class="tray-foot-btn">Quit <span class="tray-key">⌘Q</span></span>
+          </div>
+        </div>
+
+        <!-- Quick-Access Floating Shelf -->
+        <div class="quick-shelf">
+          <div class="shelf-preview">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span class="mono" style="font-size:10px;color:#94a3b8">helms-ai/ferro-capture</span>
+              <span class="tag">PNG</span>
+            </div>
+            <div>
+              <div style="font:600 13px var(--font-sans);color:#f8fafc">Storage Providers Ready</div>
+              <div class="mono" style="font-size:10.5px;color:#94a3b8;margin-top:4px">9 built-in · 0 proprietary hosting</div>
+            </div>
+            <div style="height:6px;width:62%;border-radius:3px;background:#dc2626;opacity:.85"></div>
+          </div>
+          <div class="shelf-meta">
+            <span class="mono" style="color:var(--text-primary)">region_142_96.png</span>
+            <span class="muted">Drag to share · 284 KB</span>
+          </div>
+          <div class="shelf-actions">
+            <button class="btn btn-sm" style="flex:1">Copy</button>
+            <button class="btn btn-sm" style="flex:1">Pin</button>
+            <button class="btn btn-sm" style="flex:1">Annotate</button>
+            <button class="btn btn-sm" title="Send to provider">Upload ▾</button>
+          </div>
+        </div>
+
+        <div class="surface-caption">
+          <div>SURFACE 01 · FULL SYSTEM TRAY MENU, SHELF &amp; PIN</div>
+          <div>Open main app + every capture, video, tool &amp; pipeline from the tray</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         2. REGION CAPTURE, CROSSHAIR & 8x PIXEL LOUPE
+         =================================================================== -->
+    <section class="screen" id="screen-region-capture">
+      <div class="macos-menubar">
+        <div class="mb-left"><span style="font-weight:600">FerroCapture</span><span style="opacity:.8">Region Selection Active</span></div>
+        <div class="mb-right"><span class="mono" style="opacity:.85">Press Space for Window · Esc to Cancel</span></div>
+      </div>
+
+      <!-- Underlying mock application -->
+      <div class="capture-bg-app">
+        <div class="mock-app-under">
+          <div class="mock-app-head">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <span class="mono">ferro-capture — ARCHITECTURE.md</span>
+          </div>
+          <div class="mock-app-body">
+            <div class="mock-app-side">
+              <div class="skel-line" style="width:70%;background:#334155"></div>
+              <div class="skel-line" style="width:88%"></div>
+              <div class="skel-line" style="width:54%"></div>
+              <div class="skel-line" style="width:82%"></div>
+              <div style="height:12px"></div>
+              <div class="skel-line" style="width:60%;background:#334155"></div>
+              <div class="skel-line" style="width:76%"></div>
+              <div class="skel-line" style="width:68%"></div>
+            </div>
+            <div class="mock-app-main">
+              <div style="font:700 22px var(--font-display);color:#f1f5f9">Cross-Platform Capture Pipeline</div>
+              <div style="font-size:13.5px;line-height:1.6;color:#94a3b8;max-width:680px">
+                Native OS capture engines stream zero-copy frames straight into hardware encoders (<span class="mono" style="color:#e2e8f0">VideoToolbox</span>, <span class="mono" style="color:#e2e8f0">Media Foundation</span>, <span class="mono" style="color:#e2e8f0">VAAPI</span>) while <span class="mono" style="color:#e2e8f0">ferro</span> coordinates MVU state, post-capture pipelines, and OAuth provider routing.
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:8px">
+                <div style="background:#1c212e;border:1px solid #2e374b;border-radius:8px;padding:16px">
+                  <div class="mono" style="font-size:11px;color:#94a3b8">IDLE RAM</div>
+                  <div class="mono" style="font-size:24px;color:#34d399;margin-top:6px">34 MB</div>
+                </div>
+                <div style="background:#1c212e;border:1px solid #2e374b;border-radius:8px;padding:16px">
+                  <div class="mono" style="font-size:11px;color:#94a3b8">OVERLAY LATENCY</div>
+                  <div class="mono" style="font-size:24px;color:#f1f5f9;margin-top:6px">38 ms</div>
+                </div>
+                <div style="background:#1c212e;border:1px solid #2e374b;border-radius:8px;padding:16px">
+                  <div class="mono" style="font-size:11px;color:#94a3b8">CORE BINARY</div>
+                  <div class="mono" style="font-size:24px;color:#f1f5f9;margin-top:6px">94 KB</div>
+                </div>
+              </div>
+              <div style="flex:1;background:#0d111a;border:1px solid #263042;border-radius:8px;padding:16px;font:400 12px/1.6 var(--font-mono);color:#94a3b8">
+                <div><span style="color:#34d399">fn</span> <span style="color:#f1f5f9">dispatch_capture</span>(req: CaptureRequest) -&gt; Result&lt;VaultEntry, CaptureError&gt; {</div>
+                <div>&nbsp;&nbsp;<span style="color:#60a5fa">let</span> redacted = pipeline.run_pii_guard(req)?;</div>
+                <div>&nbsp;&nbsp;<span style="color:#60a5fa">let</span> entry = vault.commit_local(redacted)?;</div>
+                <div>&nbsp;&nbsp;storage_router.enqueue(entry.destination, entry.id)</div>
+                <div>}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4-side dim mask leaving main content pane crisp at left:276 top:118 width:920 height:540 -->
+      <div class="dim-mask" style="top:28px;left:0;right:0;height:90px"></div>
+      <div class="dim-mask" style="top:658px;left:0;right:0;bottom:0"></div>
+      <div class="dim-mask" style="top:118px;left:0;width:276px;height:540px"></div>
+      <div class="dim-mask" style="top:118px;left:1196px;right:0;height:540px"></div>
+
+      <!-- Crosshair guides aligned to bottom-right cursor -->
+      <div class="crosshair-v" style="left:1196px"></div>
+      <div class="crosshair-h" style="top:658px"></div>
+
+      <!-- Selection Marquee -->
+      <div class="sel-rect" style="left:276px;top:118px;width:920px;height:540px">
+        <div class="handle" style="left:-4px;top:-4px"></div>
+        <div class="handle" style="left:50%;top:-4px;transform:translateX(-50%)"></div>
+        <div class="handle" style="right:-4px;top:-4px"></div>
+        <div class="handle" style="left:-4px;top:50%;transform:translateY(-50%)"></div>
+        <div class="handle" style="right:-4px;top:50%;transform:translateY(-50%)"></div>
+        <div class="handle" style="left:-4px;bottom:-4px"></div>
+        <div class="handle" style="left:50%;bottom:-4px;transform:translateX(-50%)"></div>
+        <div class="handle" style="right:-4px;bottom:-4px"></div>
+      </div>
+
+      <!-- Coordinate HUD -->
+      <div class="coord-hud" style="left:276px;top:82px">
+        <span>x: 276, y: 90</span>
+        <span style="color:#7c879b">·</span>
+        <span style="color:#f8fafc;font-weight:600">920 × 540</span>
+        <span style="color:#7c879b">·</span>
+        <span style="color:#a1adbf">1.7:1 · Smart Snap</span>
+      </div>
+
+      <!-- 8x Pixel Magnifier Loupe -->
+      <div class="loupe-card" style="left:1218px;top:466px">
+        <div class="loupe-grid" id="loupeGrid">
+          <div class="loupe-center"></div>
+        </div>
+        <div class="loupe-readout">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="display:inline-flex;align-items:center;gap:5px"><span style="width:9px;height:9px;border-radius:2px;background:#1c212e;border:1px solid #94a3b8"></span>#1c212e</span>
+            <span class="muted">8×</span>
+          </div>
+          <div class="muted">rgb(28, 33, 46)</div>
+          <div class="muted">press C to copy color</div>
+        </div>
+      </div>
+
+      <!-- Non-occluding bottom capture action dock -->
+      <div class="capture-dock">
+        <button class="btn btn-primary btn-sm">Capture</button>
+        <button class="btn btn-sm">Record</button>
+        <button class="btn btn-sm">GIF</button>
+        <button class="btn btn-sm">Scrolling</button>
+        <button class="btn btn-sm">OCR</button>
+        <button class="btn btn-sm">Pin</button>
+        <span style="width:1px;height:20px;background:#3e4860;margin:0 2px"></span>
+        <button class="btn btn-quiet">Cancel</button>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         3. MAIN WINDOW — CAPTURE HUB (FerroDisk-Style Shell)
+         =================================================================== -->
+    <section class="screen" id="screen-capture-hub">
+      <div class="app-frame">
+        <header class="topbar">
+          <div class="tb-left">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <div class="brand-mark">
+              <img src="../branding/ferro-capture-icon-512.png" alt="FerroCapture" />
+              <div class="brand-word">FERRO<span>CAPTURE</span></div>
+            </div>
+          </div>
+          <nav class="pillars">
+            <div class="pillar active">Capture</div>
+            <div class="pillar">Studio</div>
+            <div class="pillar">Vault</div>
+            <div class="pillar">Pipelines</div>
+          </nav>
+          <div class="tb-right">
+            <span class="vault-meta"><span class="dot dot-success"></span>Local · 428 GB free</span>
+            <button class="ai-btn" title="AI Studio"><span class="diamond">◆</span>AI</button>
+            <button class="btn btn-primary btn-sm">New Capture</button>
+            <button class="btn btn-icon" title="Settings">⚙</button>
+          </div>
+        </header>
+
+        <div class="hub-body">
+          <div class="section-head">
+            <div>
+              <div class="section-title">Capture Modes</div>
+              <div class="section-sub">Launch any still, scrolling, video, or developer precision tool locally.</div>
+            </div>
+            <span class="mono muted" style="font-size:11.5px">ferro-capture-core · macOS ScreenCaptureKit + Vision</span>
+          </div>
+
+          <div class="mode-grid">
+            <div class="mode-card">
+              <div class="mode-card-top">
+                <div class="mode-icon accent">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>
+                </div>
+                <span class="tag">Still</span>
+              </div>
+              <div>
+                <div class="mode-name">Region Capture</div>
+                <div class="mode-desc">Free area selection with 8× pixel loupe, live coordinate HUD, and smart edge snapping.</div>
+              </div>
+              <div class="mode-foot"><span>⇧⌘4</span><span>PNG / WebP</span></div>
+            </div>
+
+            <div class="mode-card">
+              <div class="mode-card-top">
+                <div class="mode-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+                </div>
+                <span class="tag">Still</span>
+              </div>
+              <div>
+                <div class="mode-name">Smart Window</div>
+                <div class="mode-desc">Auto-detect windows or UI controls with optional shadow preservation and transparent alpha.</div>
+              </div>
+              <div class="mode-foot"><span>⇧⌘W</span><span>Alpha OK</span></div>
+            </div>
+
+            <div class="mode-card">
+              <div class="mode-card-top">
+                <div class="mode-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+                </div>
+                <span class="tag">Still</span>
+              </div>
+              <div>
+                <div class="mode-name">Fullscreen / Display</div>
+                <div class="mode-desc">Active monitor or all displays with optional desktop-icon auto-hide and clean wallpaper.</div>
+              </div>
+              <div class="mode-foot"><span>⇧⌘3</span><span>Retina 2×</span></div>
+            </div>
+
+            <div class="mode-card">
+              <div class="mode-card-top">
+                <div class="mode-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="m9 11 3 3 3-3M9 7h6"/></svg>
+                </div>
+                <span class="tag">Stitch</span>
+              </div>
+              <div>
+                <div class="mode-name">Scrolling 2D Capture</div>
+                <div class="mode-desc">Auto-scroll or manually stitch vertical, horizontal, and panoramic web pages or logs.</div>
+              </div>
+              <div class="mode-foot"><span>⇧⌘S</span><span>Vertical / 2D</span></div>
+            </div>
+
+            <div class="mode-card">
+              <div class="mode-card-top">
+                <div class="mode-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="m17 10 4-2v8l-4-2z"/></svg>
+                </div>
+                <span class="tag">Video</span>
+              </div>
+              <div>
+                <div class="mode-name">Video 4K 60fps</div>
+                <div class="mode-desc">Hardware VideoToolbox recording with separate system/mic tracks and cursor telemetry.</div>
+              </div>
+              <div class="mode-foot"><span>⇧⌘5</span><span>H.264 / HEVC</span></div>
+            </div>
+
+            <div class="mode-card">
+              <div class="mode-card-top">
+                <div class="mode-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4V8z"/></svg>
+                </div>
+                <span class="tag">Motion</span>
+              </div>
+              <div>
+                <div class="mode-name">GIF / Animated WebP</div>
+                <div class="mode-desc">Smart palette quantization with file-size presets for GitHub (10 MB), Discord, and Slack.</div>
+              </div>
+              <div class="mode-foot"><span>⇧⌘G</span><span>GIF / WebP</span></div>
+            </div>
+
+            <div class="mode-card">
+              <div class="mode-card-top">
+                <div class="mode-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                </div>
+                <span class="tag">Buffer</span>
+              </div>
+              <div>
+                <div class="mode-name">Rolling Replay Buffer</div>
+                <div class="mode-desc">OBS-style ring buffer keeping the last 60s in memory so you can save bugs retroactively.</div>
+              </div>
+              <div class="mode-foot"><span>⇧⌘R</span><span>60s active</span></div>
+            </div>
+
+            <div class="mode-card">
+              <div class="mode-card-top">
+                <div class="mode-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V5h2M18 5h2v2M20 17v2h-2M6 19H4v-2"/><path d="M8 10h8M8 14h5"/></svg>
+                </div>
+                <span class="tag">Offline</span>
+              </div>
+              <div>
+                <div class="mode-name">Direct OCR &amp; QR</div>
+                <div class="mode-desc">Extract text or decode QR/barcodes directly to clipboard using on-device Apple Vision.</div>
+              </div>
+              <div class="mode-foot"><span>⇧⌘O</span><span>0 network</span></div>
+            </div>
+
+            <div class="mode-card">
+              <div class="mode-card-top">
+                <div class="mode-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20 20 4M14 4h6v6M4 14v6h6"/></svg>
+                </div>
+                <span class="tag">Tool</span>
+              </div>
+              <div>
+                <div class="mode-name">Ruler &amp; Eyedropper</div>
+                <div class="mode-desc">Measure pixel distances with edge snapping and copy HEX, RGB, HSL, or OKLCH values.</div>
+              </div>
+              <div class="mode-foot"><span>⇧⌘P</span><span>OKLCH ready</span></div>
+            </div>
+          </div>
+
+          <div class="readiness-bar">
+            <div class="ready-group">
+              <span>System Audio</span>
+              <span class="switch on"></span>
+            </div>
+            <div class="ready-group">
+              <span>Microphone</span>
+              <span class="switch on"></span>
+            </div>
+            <div class="ready-group">
+              <span>Webcam Bubble</span>
+              <div class="select-trigger" style="width:128px;height:26px">Circle<span class="chev">▾</span></div>
+            </div>
+            <div class="ready-group">
+              <span>Replay Ring</span>
+              <div class="select-trigger" style="width:88px;height:26px">60 s<span class="chev">▾</span></div>
+            </div>
+            <div class="ready-group">
+              <span>Countdown</span>
+              <div class="select-trigger" style="width:76px;height:26px">3 s<span class="chev">▾</span></div>
+            </div>
+            <div style="text-align:right;font-size:11px" class="mono muted">
+              Hide desktop icons: <span style="color:var(--text-primary)">On</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         4. MAIN WINDOW — IMAGE STUDIO (Annotator & Beautifier)
+         =================================================================== -->
+    <section class="screen" id="screen-image-studio">
+      <div class="app-frame">
+        <header class="topbar">
+          <div class="tb-left">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <div class="brand-mark">
+              <img src="../branding/ferro-capture-icon-512.png" alt="FerroCapture" />
+              <div class="brand-word">FERRO<span>CAPTURE</span></div>
+            </div>
+          </div>
+          <nav class="pillars">
+            <div class="pillar">Capture</div>
+            <div class="pillar active">Studio</div>
+            <div class="pillar">Vault</div>
+            <div class="pillar">Pipelines</div>
+          </nav>
+          <div class="tb-right">
+            <span class="vault-meta">api_keys_settings.png · 1280 × 760</span>
+            <button class="ai-btn" title="AI Studio"><span class="diamond">◆</span>AI</button>
+            <button class="btn btn-icon" title="Settings">⚙</button>
+          </div>
+        </header>
+
+        <div class="studio-subbar">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="segmented">
+              <span class="seg-item active">Image</span>
+              <span class="seg-item">Video</span>
+            </div>
+            <span class="muted" style="font-size:12px">4 vector layers · non-destructive</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button class="btn btn-quiet">Undo</button>
+            <button class="btn btn-quiet">Redo</button>
+            <button class="btn btn-quiet">Demo Sanitize</button>
+            <button class="btn btn-quiet">AI Annotate</button>
+            <button class="btn btn-quiet">Auto-Redact Secrets</button>
+            <span class="mono muted" style="font-size:11.5px;margin-left:6px">100%</span>
+          </div>
+        </div>
+
+        <div class="studio-work">
+          <!-- Vertical Tool Rail -->
+          <aside class="tool-rail">
+            <button class="tool-btn" title="Select"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 4 7 16 2.5-6.5L20 11z"/></svg></button>
+            <button class="tool-btn active" title="Arrow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19 19 5M10 5h9v9"/></svg></button>
+            <button class="tool-btn" title="Step Numbers"><span class="mono" style="font-weight:700;font-size:13px">1</span></button>
+            <button class="tool-btn" title="Rectangle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
+            <button class="tool-btn" title="Text"><span style="font-weight:700;font-size:14px">T</span></button>
+            <button class="tool-btn" title="Blur / Redact"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/></svg></button>
+            <button class="tool-btn" title="Spotlight"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></button>
+            <button class="tool-btn" title="Crop"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2"/></svg></button>
+            <button class="tool-btn" title="Magic Erase"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21 10-10-4-4L3 17l4 4zM14 7l3-3 4 4-3 3"/></svg></button>
+          </aside>
+
+          <!-- Centered Beautified Canvas -->
+          <div class="canvas-well">
+            <div class="beautified-frame">
+              <div class="shot-card">
+                <div class="shot-card-bar">
+                  <div class="traffic-lights"><span class="tl tl-r" style="width:9px;height:9px"></span><span class="tl tl-y" style="width:9px;height:9px"></span><span class="tl tl-g" style="width:9px;height:9px"></span></div>
+                  <span>Storage Credentials — Preview</span>
+                  <span>PKCE S256</span>
+                </div>
+                <div class="shot-card-content">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+                    <span style="display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:14px">
+                      <span class="step-badge" style="position:static;width:22px;height:22px;font-size:11px;flex-shrink:0">1</span>
+                      OneDrive &amp; R2 Upload Pipeline
+                    </span>
+                    <span class="status-dot-label" style="color:#34d399"><span class="dot dot-success"></span>Keychain protected</span>
+                  </div>
+                  <div style="background:#171e2c;border:1px solid #2b354b;border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:8px;font-family:var(--font-mono);font-size:11.5px">
+                    <div style="display:flex;justify-content:space-between"><span style="color:#94a3b8">Endpoint</span><span>https://r2.example.dev/captures</span></div>
+                    <div style="display:flex;justify-content:space-between;align-items:center">
+                      <span style="color:#94a3b8">Access Token</span>
+                      <span style="display:inline-flex;align-items:center;gap:8px">
+                        <span class="step-badge" style="position:static;width:20px;height:20px;font-size:10.5px;flex-shrink:0">2</span>
+                        <span class="redact-block">sk-live-9482716450</span>
+                      </span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between"><span style="color:#94a3b8">Default Folder</span><span>/Apps/FerroCapture</span></div>
+                  </div>
+                  <div style="display:flex;gap:10px;margin-top:4px">
+                    <div style="flex:1;background:#171e2c;border:1px solid #2b354b;border-radius:6px;padding:10px">
+                      <div style="color:#94a3b8;font-size:10.5px">Auto-Redact</div>
+                      <div style="color:#f8fafc;font-weight:600;margin-top:2px">1 secret masked</div>
+                    </div>
+                    <div style="flex:1;background:#171e2c;border:1px solid #2b354b;border-radius:6px;padding:10px;display:flex;align-items:center;justify-content:space-between">
+                      <div>
+                        <div style="color:#94a3b8;font-size:10.5px">Upload Target</div>
+                        <div style="color:#f8fafc;font-weight:600;margin-top:2px">Local + OneDrive</div>
+                      </div>
+                      <span class="step-badge" style="position:static;width:20px;height:20px;font-size:10.5px;flex-shrink:0">3</span>
+                    </div>
+                  </div>
+                </div>
+                <!-- Non-destructive vector SVG arrow -->
+                <svg style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none" viewBox="0 0 636 368">
+                  <defs>
+                    <marker id="arrHead" markerWidth="8" markerHeight="8" refX="6.5" refY="3.5" orient="auto">
+                      <polygon points="0 0, 7.5 3.5, 0 7" fill="#dc2626"/>
+                    </marker>
+                  </defs>
+                  <path d="M 384 268 Q 456 266 492 228" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrHead)"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- Docked Right Inspector (persistent labels) -->
+          <aside class="inspector">
+            <div class="insp-title">Beautifier &amp; Export</div>
+
+            <div>
+              <span class="field-label">Backdrop</span>
+              <div class="swatch-row">
+                <div class="swatch active" style="background:linear-gradient(135deg,#273047,#3a1922)"></div>
+                <div class="swatch" style="background:linear-gradient(135deg,#0f172a,#1e3a8a)"></div>
+                <div class="swatch" style="background:linear-gradient(135deg,#1f2937,#0f172a)"></div>
+                <div class="swatch" style="background:linear-gradient(135deg,#e2e8f0,#94a3b8)"></div>
+                <div class="swatch" style="background:#0b0d12"></div>
+              </div>
+            </div>
+
+            <div class="slider-wrap">
+              <div class="slider-head"><span class="field-label" style="margin:0">Padding</span><span class="mono muted" style="font-size:11px">40 px</span></div>
+              <div class="slider-track"><div class="slider-fill" style="width:48%"></div><div class="slider-thumb" style="left:48%"></div></div>
+            </div>
+
+            <div class="slider-wrap">
+              <div class="slider-head"><span class="field-label" style="margin:0">Corner Radius</span><span class="mono muted" style="font-size:11px">12 px</span></div>
+              <div class="slider-track"><div class="slider-fill" style="width:38%"></div><div class="slider-thumb" style="left:38%"></div></div>
+            </div>
+
+            <div class="slider-wrap">
+              <div class="slider-head"><span class="field-label" style="margin:0">Drop Shadow</span><span class="mono muted" style="font-size:11px">65%</span></div>
+              <div class="slider-track"><div class="slider-fill" style="width:65%"></div><div class="slider-thumb" style="left:65%"></div></div>
+            </div>
+
+            <div>
+              <span class="field-label">Aspect Ratio</span>
+              <div class="select-trigger">16 : 9 · Landscape<span class="chev">▾</span></div>
+            </div>
+
+            <div>
+              <span class="field-label">Format &amp; Scale</span>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                <div class="select-trigger">PNG<span class="chev">▾</span></div>
+                <div class="select-trigger">2×<span class="chev">▾</span></div>
+              </div>
+            </div>
+
+            <div class="switch-row">
+              <span>Window frame chrome</span>
+              <span class="switch on"></span>
+            </div>
+
+            <div class="insp-footer">
+              <button class="btn btn-primary" style="width:100%">Export &amp; Copy</button>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                <button class="btn btn-sm">OneDrive</button>
+                <button class="btn btn-sm">Google Drive</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         5. MAIN WINDOW — VIDEO STUDIO (Auto-Zoom & Timeline)
+         =================================================================== -->
+    <section class="screen" id="screen-video-studio">
+      <div class="app-frame">
+        <header class="topbar">
+          <div class="tb-left">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <div class="brand-mark">
+              <img src="../branding/ferro-capture-icon-512.png" alt="FerroCapture" />
+              <div class="brand-word">FERRO<span>CAPTURE</span></div>
+            </div>
+          </div>
+          <nav class="pillars">
+            <div class="pillar">Capture</div>
+            <div class="pillar active">Studio</div>
+            <div class="pillar">Vault</div>
+            <div class="pillar">Pipelines</div>
+          </nav>
+          <div class="tb-right">
+            <span class="vault-meta">product_walkthrough.mp4 · 00:42 / 01:36</span>
+            <button class="ai-btn" title="AI Studio"><span class="diamond">◆</span>AI</button>
+            <button class="btn btn-icon" title="Settings">⚙</button>
+          </div>
+        </header>
+
+        <div class="studio-subbar">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="segmented">
+              <span class="seg-item">Image</span>
+              <span class="seg-item active">Video</span>
+            </div>
+            <span class="mono muted" style="font-size:11.5px">3840 × 2160 · 60fps · H.264</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button class="btn btn-quiet">Reframe 9:16</button>
+            <button class="btn btn-quiet">Build SOP</button>
+            <button class="btn btn-quiet">Generate Captions</button>
+            <button class="btn btn-quiet">Remove Silence</button>
+          </div>
+        </div>
+
+        <div class="studio-work">
+          <!-- Main Video Preview + Right Inspector -->
+          <div style="flex:1;display:flex;flex-direction:column;min-width:0;min-height:0">
+            <div class="canvas-well" style="padding:18px 28px">
+              <div class="beautified-frame" style="width:660px;padding:24px 30px;aspect-ratio:16/9">
+                <div class="shot-card">
+                  <div class="shot-card-bar">
+                    <span>FerroCapture — Live Walkthrough</span>
+                    <span style="color:#34d399">Auto-Zoom 1.6×</span>
+                  </div>
+                  <div class="shot-card-content" style="justify-content:center;gap:14px;position:relative">
+                    <!-- Focus Zoom Box -->
+                    <div style="border:1.5px dashed #dc2626;border-radius:8px;padding:14px;background:rgba(220,38,38,0.06);width:78%;position:relative">
+                      <div style="font-weight:600;color:#f8fafc;margin-bottom:4px">Connect Google Drive (OAuth 2.0 PKCE)</div>
+                      <div class="mono" style="font-size:11px;color:#94a3b8">scope: drive.file · callback: 127.0.0.1</div>
+                      <!-- Click Ripple + Cursor -->
+                      <div style="position:absolute;right:24px;bottom:14px;width:28px;height:28px;border-radius:50%;border:2px solid #dc2626;background:rgba(220,38,38,0.22)"></div>
+                      <svg style="position:absolute;right:14px;bottom:-2px" width="20" height="20" viewBox="0 0 24 24" fill="#ffffff" stroke="#0b0d12" stroke-width="1.5"><path d="m4 3 7 17 2.5-6.5L20 11z"/></svg>
+                    </div>
+                    <!-- Smooth cursor path SVG -->
+                    <svg style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none" viewBox="0 0 580 260">
+                      <path d="M 90 195 C 180 215, 290 140, 412 132" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="2" stroke-dasharray="4 5"/>
+                    </svg>
+                    <!-- Webcam Bubble -->
+                    <div class="webcam-bubble">
+                      <svg width="46" height="46" viewBox="0 0 24 24" fill="#cbd5e1" opacity="0.85"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Non-Destructive Multi-Track Timeline -->
+            <div class="timeline-dock">
+              <div class="tl-toolbar">
+                <div style="display:flex;align-items:center;gap:8px">
+                  <button class="btn btn-quiet">▶ Play</button>
+                  <button class="btn btn-quiet">Split</button>
+                  <button class="btn btn-quiet">Speed 1.0× ▾</button>
+                  <button class="btn btn-quiet">Add Zoom</button>
+                </div>
+                <span class="mono muted" style="font-size:11.5px">00:42.18 / 01:36.00</span>
+              </div>
+              <div class="tl-body">
+                <div class="tl-labels">
+                  <div class="tl-label-row"><span>Video Clip</span><span class="mono muted">4K</span></div>
+                  <div class="tl-label-row"><span>Auto-Zoom</span><span class="mono muted">3</span></div>
+                  <div class="tl-label-row"><span>System Audio</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="muted"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></div>
+                  <div class="tl-label-row"><span>Microphone</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="muted"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></div>
+                </div>
+                <div class="tl-tracks">
+                  <div class="tl-track-row">
+                    <div class="clip-bar" style="width:43%">Take 1 · Intro &amp; HUD (0:00–0:44)</div>
+                    <div class="clip-bar" style="width:52%">Take 2 · OAuth Flow (0:44–1:36)</div>
+                  </div>
+                  <div class="tl-track-row">
+                    <div class="zoom-pill" style="left:12%;width:15%">1.4×</div>
+                    <div class="zoom-pill" style="left:36%;width:19%">1.6× Click</div>
+                    <div class="zoom-pill" style="left:69%;width:16%">1.5×</div>
+                  </div>
+                  <div class="tl-track-row">
+                    <div class="wave-bar" style="width:96%" id="sysWave"></div>
+                  </div>
+                  <div class="tl-track-row">
+                    <div class="wave-bar" style="width:96%" id="micWave"></div>
+                  </div>
+                  <div class="playhead"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Video Inspector -->
+          <aside class="inspector">
+            <div class="insp-title">Auto-Polish &amp; Export</div>
+
+            <div class="switch-row">
+              <span>Auto-zoom on click</span>
+              <span class="switch on"></span>
+            </div>
+            <div class="switch-row">
+              <span>Motion blur</span>
+              <span class="switch on"></span>
+            </div>
+            <div class="switch-row">
+              <span>Click ripples &amp; keys HUD</span>
+              <span class="switch"></span>
+            </div>
+
+            <div class="slider-wrap">
+              <div class="slider-head"><span class="field-label" style="margin:0">Cursor Smoothing</span><span class="mono muted" style="font-size:11px">78%</span></div>
+              <div class="slider-track"><div class="slider-fill" style="width:78%"></div><div class="slider-thumb" style="left:78%"></div></div>
+            </div>
+
+            <div>
+              <span class="field-label">Webcam Layout</span>
+              <div class="select-trigger">Circle · Bottom Right<span class="chev">▾</span></div>
+            </div>
+
+            <div>
+              <span class="field-label">Export Format</span>
+              <div class="select-trigger">MP4 · H.264 Hardware<span class="chev">▾</span></div>
+            </div>
+
+            <div>
+              <span class="field-label">Size Target</span>
+              <div class="select-trigger">GitHub ≤ 10 MB<span class="chev">▾</span></div>
+            </div>
+
+            <div class="insp-footer">
+              <button class="btn btn-primary" style="width:100%">Export Video</button>
+              <button class="btn btn-sm" style="width:100%">Export Captions (.srt)</button>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         6. MAIN WINDOW — VAULT & POST-CAPTURE PIPELINES
+         =================================================================== -->
+    <section class="screen" id="screen-vault-and-pipelines">
+      <div class="app-frame">
+        <header class="topbar">
+          <div class="tb-left">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <div class="brand-mark">
+              <img src="../branding/ferro-capture-icon-512.png" alt="FerroCapture" />
+              <div class="brand-word">FERRO<span>CAPTURE</span></div>
+            </div>
+          </div>
+          <nav class="pillars">
+            <div class="pillar">Capture</div>
+            <div class="pillar">Studio</div>
+            <div class="pillar active">Vault</div>
+            <div class="pillar">Pipelines</div>
+          </nav>
+          <div class="tb-right">
+            <span class="vault-meta">1,248 items · 6.4 GB local</span>
+            <button class="ai-btn" title="AI Studio"><span class="diamond">◆</span>AI</button>
+            <button class="btn btn-icon" title="Settings">⚙</button>
+          </div>
+        </header>
+
+        <div class="vault-toolbar">
+          <div style="display:flex;align-items:center;gap:10px;flex:1;max-width:680px">
+            <input class="input" style="max-width:340px" placeholder="Search captures, apps, or OCR text…" />
+            <div class="select-trigger" style="width:124px">All types<span class="chev">▾</span></div>
+            <div class="select-trigger" style="width:140px">All providers<span class="chev">▾</span></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <span class="status-dot-label"><span class="dot dot-warning"></span>1 upload queued · 0 failed</span>
+            <button class="btn btn-primary btn-sm">New Pipeline</button>
+          </div>
+        </div>
+
+        <div class="vault-body">
+          <div class="vault-grid">
+            <!-- Each card: strictly 1 status indicator + 1 category tag max -->
+            <div class="v-card">
+              <div class="v-thumb" style="background:linear-gradient(135deg,#1d263b,#3b1a23)">
+                <div class="mini-ui"><div class="mini-bar" style="width:48%"></div><div class="mini-bar acc" style="width:74%"></div><div class="mini-box"><div class="mini-tile"></div><div class="mini-tile"></div></div></div>
+                <span class="mono muted" style="font-size:10.5px">1280 × 760 · 284 KB</span>
+              </div>
+              <div class="v-meta">
+                <div class="v-name">api_keys_settings.png</div>
+                <div class="v-row">
+                  <span class="status-dot-label"><span class="dot dot-success"></span>OneDrive</span>
+                  <span class="tag">PNG</span>
+                </div>
+                <div class="v-row" style="margin-top:2px">
+                  <button class="btn btn-quiet">Edit</button>
+                  <button class="btn btn-quiet">Copy Link</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-thumb" style="background:linear-gradient(135deg,#13213c,#1a2438)">
+                <div class="mini-ui"><div class="mini-bar" style="width:62%"></div><div class="mini-bar" style="width:38%"></div></div>
+                <div class="mini-play">▶</div>
+                <span class="mono muted" style="font-size:10.5px">3840 × 2160 · 01:36</span>
+              </div>
+              <div class="v-meta">
+                <div class="v-name">product_walkthrough.mp4</div>
+                <div class="v-row">
+                  <span class="status-dot-label"><span class="dot dot-success"></span>Google Drive</span>
+                  <span class="tag">MP4</span>
+                </div>
+                <div class="v-row" style="margin-top:2px">
+                  <button class="btn btn-quiet">Edit</button>
+                  <button class="btn btn-quiet">Copy Link</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-thumb" style="background:linear-gradient(135deg,#1e293b,#143a2c)">
+                <div class="mini-ui"><div class="mini-bar" style="width:82%"></div><div class="mini-bar ok" style="width:55%"></div><div class="mini-bar" style="width:90%"></div><div class="mini-bar" style="width:68%"></div><div class="mini-bar" style="width:76%"></div></div>
+                <span class="mono muted" style="font-size:10.5px">1440 × 4120 · 1.2 MB</span>
+              </div>
+              <div class="v-meta">
+                <div class="v-name">docs_scroll_capture.png</div>
+                <div class="v-row">
+                  <span class="status-dot-label"><span class="dot dot-muted"></span>Local Only</span>
+                  <span class="tag">Scroll</span>
+                </div>
+                <div class="v-row" style="margin-top:2px">
+                  <button class="btn btn-quiet">Open</button>
+                  <button class="btn btn-quiet">Upload ▾</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-thumb" style="background:linear-gradient(135deg,#1a1f2c,#2e2040)">
+                <div class="mini-ui"><div class="mini-bar" style="width:54%"></div><div class="mini-bar" style="width:72%"></div></div>
+                <div class="mini-play">▶</div>
+                <span class="mono muted" style="font-size:10.5px">960 × 540 · 4.1 MB</span>
+              </div>
+              <div class="v-meta">
+                <div class="v-name">replay_crash_repro.gif</div>
+                <div class="v-row">
+                  <span class="status-dot-label"><span class="dot dot-warning"></span>Queued</span>
+                  <span class="tag">GIF</span>
+                </div>
+                <div class="v-row" style="margin-top:2px">
+                  <button class="btn btn-quiet">Edit</button>
+                  <button class="btn btn-quiet">Retry</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-thumb" style="background:linear-gradient(135deg,#1c212e,#2c3548)">
+                <div class="mini-ui"><div class="mini-bar" style="width:88%"></div><div class="mini-bar acc" style="width:66%"></div><div class="mini-bar" style="width:58%"></div><div class="mini-bar" style="width:78%"></div></div>
+                <span class="mono muted" style="font-size:10.5px">940 × 412 · 118 KB</span>
+              </div>
+              <div class="v-meta">
+                <div class="v-name">xcode_build_error.png</div>
+                <div class="v-row">
+                  <span class="status-dot-label"><span class="dot dot-muted"></span>Local Only</span>
+                  <span class="tag">OCR</span>
+                </div>
+                <div class="v-row" style="margin-top:2px">
+                  <button class="btn btn-quiet">Copy Text</button>
+                  <button class="btn btn-quiet">Pin</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-thumb" style="background:linear-gradient(135deg,#1b2436,#27364f)">
+                <div class="mini-ui"><div class="mini-bar" style="width:42%"></div><div class="mini-box"><div class="mini-tile" style="height:40px"></div></div></div>
+                <span class="mono muted" style="font-size:10.5px">1600 × 900 · 520 KB</span>
+              </div>
+              <div class="v-meta">
+                <div class="v-name">release_hero_frame.webp</div>
+                <div class="v-row">
+                  <span class="status-dot-label"><span class="dot dot-success"></span>Dropbox</span>
+                  <span class="tag">WebP</span>
+                </div>
+                <div class="v-row" style="margin-top:2px">
+                  <button class="btn btn-quiet">Edit</button>
+                  <button class="btn btn-quiet">Copy Link</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-thumb" style="background:linear-gradient(135deg,#19202e,#322436)">
+                <div class="mini-ui"><div class="mini-box"><div class="mini-tile"></div><div class="mini-tile"></div><div class="mini-tile"></div></div><div class="mini-box"><div class="mini-tile"></div><div class="mini-tile"></div><div class="mini-tile"></div></div></div>
+                <span class="mono muted" style="font-size:10.5px">1200 × 800 · 340 KB</span>
+              </div>
+              <div class="v-meta">
+                <div class="v-name">theme_matrix_check.png</div>
+                <div class="v-row">
+                  <span class="status-dot-label"><span class="dot dot-success"></span>Google Photos</span>
+                  <span class="tag">PNG</span>
+                </div>
+                <div class="v-row" style="margin-top:2px">
+                  <button class="btn btn-quiet">Open</button>
+                  <button class="btn btn-quiet">Pin</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-thumb" style="background:linear-gradient(135deg,#161f2e,#25363f)">
+                <div class="mini-ui"><div class="mini-bar ok" style="width:46%"></div><div class="mini-bar" style="width:80%"></div></div>
+                <div class="mini-play">▶</div>
+                <span class="mono muted" style="font-size:10.5px">1920 × 1080 · 18.4 MB</span>
+              </div>
+              <div class="v-meta">
+                <div class="v-name">scroll_stitch_demo.mp4</div>
+                <div class="v-row">
+                  <span class="status-dot-label"><span class="dot dot-success"></span>R2 / S3</span>
+                  <span class="tag">MP4</span>
+                </div>
+                <div class="v-row" style="margin-top:2px">
+                  <button class="btn btn-quiet">Edit</button>
+                  <button class="btn btn-quiet">Copy Link</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Post-Capture Pipeline Strip -->
+          <div class="pipeline-strip">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div style="display:flex;align-items:center;gap:10px">
+                <span style="font:700 13px var(--font-display)">Active Pipeline: Share Safe Capture</span>
+                <span class="status-dot-label"><span class="dot dot-success"></span>Enabled</span>
+              </div>
+              <button class="btn btn-quiet">Configure Steps</button>
+            </div>
+            <div class="pipe-flow">
+              <div class="pipe-step active">1. Capture Region</div>
+              <span class="pipe-arrow">→</span>
+              <div class="pipe-step">2. Auto-Redact Secrets</div>
+              <span class="pipe-arrow">→</span>
+              <div class="pipe-step">3. Save Local Vault</div>
+              <span class="pipe-arrow">→</span>
+              <div class="pipe-step">4. Upload to OneDrive</div>
+              <span class="pipe-arrow">→</span>
+              <div class="pipe-step">5. Copy Share Link</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         7. SETTINGS — STORAGE PROVIDERS (@ferro/storage@1)
+         =================================================================== -->
+    <section class="screen" id="screen-storage-settings">
+      <div class="app-frame">
+        <header class="topbar">
+          <div class="tb-left">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <div class="brand-mark">
+              <img src="../branding/ferro-capture-icon-512.png" alt="FerroCapture" />
+              <div class="brand-word">FERRO<span>CAPTURE</span></div>
+            </div>
+          </div>
+          <nav class="pillars">
+            <div class="pillar">Capture</div>
+            <div class="pillar">Studio</div>
+            <div class="pillar">Vault</div>
+            <div class="pillar">Pipelines</div>
+          </nav>
+          <div class="tb-right">
+            <span class="vault-meta">@ferro/storage@1 · 9 built-in</span>
+            <button class="ai-btn" title="AI Studio"><span class="diamond">◆</span>AI</button>
+            <button class="btn btn-sm">Done</button>
+          </div>
+        </header>
+
+        <div class="settings-layout">
+          <aside class="settings-nav">
+            <div class="snav-item">General &amp; Hotkeys</div>
+            <div class="snav-item">Capture &amp; Audio</div>
+            <div class="snav-item active">Storage Providers</div>
+            <div class="snav-item">Appearance (6 Themes)</div>
+            <div class="snav-item">Advanced &amp; CLI/MCP</div>
+          </aside>
+
+          <div class="settings-content">
+            <div class="section-head">
+              <div>
+                <div class="section-title">Storage Providers</div>
+                <div class="section-sub">All 9 providers ship enabled out of the box. Sign in via OAuth 2.0 PKCE—zero FerroCapture hosting or accounts.</div>
+              </div>
+              <button class="btn btn-primary btn-sm">Test Default</button>
+            </div>
+
+            <div class="provider-list">
+              <div class="prov-row">
+                <div class="prov-ico">FS</div>
+                <div><div class="prov-name">Local Folder</div><div class="prov-sub">~/Pictures/FerroCapture</div></div>
+                <div class="prov-note">Offline SQLite vault with filename templates &amp; retention rules.</div>
+                <span class="status-dot-label"><span class="dot dot-success"></span>Active · Default</span>
+                <button class="btn btn-quiet">Choose Folder</button>
+              </div>
+              <div class="prov-row">
+                <div class="prov-ico">GD</div>
+                <div><div class="prov-name">Google Drive</div><div class="prov-sub">/FerroCapture</div></div>
+                <div class="prov-note">Least-privilege <span class="mono">drive.file</span> scope with instant share links.</div>
+                <span class="status-dot-label"><span class="dot dot-success"></span>Connected</span>
+                <button class="btn btn-quiet">Manage</button>
+              </div>
+              <div class="prov-row">
+                <div class="prov-ico">GP</div>
+                <div><div class="prov-name">Google Photos</div><div class="prov-sub">FerroCapture album</div></div>
+                <div class="prov-note">App-album upload (<span class="mono">appendonly</span>); opens in Google Photos to share.</div>
+                <span class="status-dot-label"><span class="dot dot-muted"></span>Ready</span>
+                <button class="btn btn-sm">Sign In</button>
+              </div>
+              <div class="prov-row">
+                <div class="prov-ico">OD</div>
+                <div><div class="prov-name">Microsoft OneDrive</div><div class="prov-sub">/Apps/FerroCapture</div></div>
+                <div class="prov-note">Personal Microsoft accounts &amp; M365 Work/School tenants.</div>
+                <span class="status-dot-label"><span class="dot dot-success"></span>Connected</span>
+                <button class="btn btn-quiet">Manage</button>
+              </div>
+              <div class="prov-row">
+                <div class="prov-ico">DB</div>
+                <div><div class="prov-name">Dropbox</div><div class="prov-sub">/Apps/FerroCapture</div></div>
+                <div class="prov-note">Scoped app folder upload with optional shared link copy.</div>
+                <span class="status-dot-label"><span class="dot dot-muted"></span>Ready</span>
+                <button class="btn btn-sm">Sign In</button>
+              </div>
+              <div class="prov-row">
+                <div class="prov-ico">BX</div>
+                <div><div class="prov-name">Box</div><div class="prov-sub">/FerroCapture</div></div>
+                <div class="prov-note">Personal &amp; enterprise Box folders via OAuth 2.0 PKCE.</div>
+                <span class="status-dot-label"><span class="dot dot-muted"></span>Ready</span>
+                <button class="btn btn-sm">Sign In</button>
+              </div>
+              <div class="prov-row">
+                <div class="prov-ico">iC</div>
+                <div><div class="prov-name">Apple iCloud Drive / Photos</div><div class="prov-sub">iCloud Drive/FerroCapture</div></div>
+                <div class="prov-note">Native macOS sync with zero extra sign-in required.</div>
+                <span class="status-dot-label"><span class="dot dot-success"></span>Active · Native</span>
+                <button class="btn btn-quiet">Folder</button>
+              </div>
+              <div class="prov-row">
+                <div class="prov-ico">NC</div>
+                <div><div class="prov-name">Nextcloud / WebDAV</div><div class="prov-sub">Custom server URL</div></div>
+                <div class="prov-note">Self-hosted OAuth or app password with OCS share links.</div>
+                <span class="status-dot-label"><span class="dot dot-muted"></span>Ready</span>
+                <button class="btn btn-sm">Configure</button>
+              </div>
+              <div class="prov-row">
+                <div class="prov-ico">S3</div>
+                <div><div class="prov-name">S3-Compatible BYO</div><div class="prov-sub">AWS S3 · R2 · B2 · MinIO</div></div>
+                <div class="prov-note">Bucket upload with custom CDN base URL for instant links.</div>
+                <span class="status-dot-label"><span class="dot dot-muted"></span>Ready</span>
+                <button class="btn btn-sm">Configure</button>
+              </div>
+            </div>
+
+            <!-- Advanced OAuth Client ID Override -->
+            <div class="oauth-adv">
+              <div>
+                <label class="field-label" for="customClientId">Custom OAuth Client ID Override (Optional)</label>
+                <input id="customClientId" class="input mono" placeholder="Use bundled client ID…" />
+              </div>
+              <div>
+                <span class="field-label">Provider Override</span>
+                <div class="select-trigger">Google Drive<span class="chev">▾</span></div>
+              </div>
+              <div>
+                <span class="field-label">Token Storage</span>
+                <div class="input" style="color:var(--success);font-size:11.5px;border-color:var(--border-subtle);background:var(--bg-elevated)">
+                  macOS Keychain · Protected
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         8. SETTINGS — GENERAL & GLOBAL HOTKEYS (@ferro/hotkeys@1)
+         =================================================================== -->
+    <section class="screen" id="screen-hotkeys-settings">
+      <div class="app-frame">
+        <header class="topbar">
+          <div class="tb-left">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <div class="brand-mark">
+              <img src="../branding/ferro-capture-icon-512.png" alt="FerroCapture" />
+              <div class="brand-word">FERRO<span>CAPTURE</span></div>
+            </div>
+          </div>
+          <nav class="pillars">
+            <div class="pillar">Capture</div>
+            <div class="pillar">Studio</div>
+            <div class="pillar">Vault</div>
+            <div class="pillar">Pipelines</div>
+          </nav>
+          <div class="tb-right">
+            <span class="vault-meta">@ferro/hotkeys@1 · 23 actions</span>
+            <button class="ai-btn" title="AI Studio"><span class="diamond">◆</span>AI</button>
+            <button class="btn btn-sm">Done</button>
+          </div>
+        </header>
+
+        <div class="settings-layout">
+          <aside class="settings-nav">
+            <div class="snav-item active">General &amp; Hotkeys</div>
+            <div class="snav-item">Capture &amp; Audio</div>
+            <div class="snav-item">Storage Providers</div>
+            <div class="snav-item">Appearance (6 Themes)</div>
+            <div class="snav-item">Advanced &amp; CLI/MCP</div>
+          </aside>
+
+          <div class="settings-content">
+            <div class="section-head">
+              <div>
+                <div class="section-title">Global Hotkeys &amp; System Tray</div>
+                <div class="section-sub">Every capture mode, video control, tool, window, and custom pipeline supports a global shortcut with live conflict checks.</div>
+              </div>
+              <button class="btn btn-primary btn-sm">Save Profile</button>
+            </div>
+
+            <div class="tray-pref-strip">
+              <div class="switch-row">
+                <span>Launch at login</span>
+                <span class="switch on"></span>
+              </div>
+              <div class="switch-row">
+                <span>Keep running in system tray</span>
+                <span class="switch on"></span>
+              </div>
+              <div class="switch-row">
+                <span>Show shortcuts in tray menu</span>
+                <span class="switch on"></span>
+              </div>
+            </div>
+
+            <div class="hk-toolbar">
+              <div style="display:flex;align-items:center;gap:10px;flex:1">
+                <input class="input" style="max-width:300px" placeholder="Filter actions or shortcuts…" />
+                <div class="select-trigger" style="width:190px">Preset: Ferro Default<span class="chev">▾</span></div>
+                <button class="btn btn-quiet">Reset Defaults</button>
+              </div>
+              <span class="status-dot-label"><span class="dot dot-success"></span>0 shortcut conflicts</span>
+            </div>
+
+            <div class="hk-grid">
+              <!-- Still Capture -->
+              <div class="hk-panel">
+                <div class="hk-panel-head">
+                  <span>Still Capture</span>
+                  <span class="mono muted" style="font-size:11px">6 bindings</span>
+                </div>
+                <div class="hk-row"><span class="hk-action">Capture Region</span><span class="hk-keycap">⇧⌘4</span></div>
+                <div class="hk-row"><span class="hk-action">Smart Window</span><span class="hk-keycap">⇧⌘W</span></div>
+                <div class="hk-row"><span class="hk-action">Fullscreen / Display</span><span class="hk-keycap">⇧⌘3</span></div>
+                <div class="hk-row"><span class="hk-action">Scrolling 2D Capture</span><span class="hk-keycap">⇧⌘S</span></div>
+                <div class="hk-row"><span class="hk-action">Repeat Last Region</span><span class="hk-keycap">⇧⌘L</span></div>
+                <div class="hk-row"><span class="hk-action">Self-Timer Capture</span><span class="hk-keycap">⇧⌘T</span></div>
+              </div>
+
+              <!-- Video & Replay -->
+              <div class="hk-panel">
+                <div class="hk-panel-head">
+                  <span>Video &amp; Replay</span>
+                  <span class="mono muted" style="font-size:11px">6 bindings</span>
+                </div>
+                <div class="hk-row"><span class="hk-action">Record Video 4K</span><span class="hk-keycap">⇧⌘5</span></div>
+                <div class="hk-row"><span class="hk-action">Record GIF / WebP</span><span class="hk-keycap">⇧⌘G</span></div>
+                <div class="hk-row"><span class="hk-action">Save Rolling Replay</span><span class="hk-keycap">⇧⌘R</span></div>
+                <div class="hk-row"><span class="hk-action">Pause / Resume Recording</span><span class="hk-keycap">⇧⌘Space</span></div>
+                <div class="hk-row"><span class="hk-action">Presenter Draw &amp; Laser</span><span class="hk-keycap">⇧⌘D</span></div>
+                <div class="hk-row"><span class="hk-action">Toggle Microphone</span><span class="hk-keycap">⇧⌘M</span></div>
+              </div>
+
+              <!-- Tools, OCR & Pins -->
+              <div class="hk-panel">
+                <div class="hk-panel-head">
+                  <span>Tools, OCR &amp; Pins</span>
+                  <span class="mono muted" style="font-size:11px">6 bindings</span>
+                </div>
+                <div class="hk-row"><span class="hk-action">Ask AI About Region</span><span class="hk-keycap">⇧⌘A</span></div>
+                <div class="hk-row"><span class="hk-action">Grab Text (Offline OCR)</span><span class="hk-keycap">⇧⌘O</span></div>
+                <div class="hk-row"><span class="hk-action">Decode QR / Barcode</span><span class="hk-keycap">⇧⌘Q</span></div>
+                <div class="hk-row"><span class="hk-action">Pin Clipboard to Screen</span><span class="hk-keycap">⌘⌥P</span></div>
+                <div class="hk-row"><span class="hk-action">Ruler &amp; Color Picker</span><span class="hk-keycap">⇧⌘P</span></div>
+                <div class="hk-row"><span class="hk-action">Hide Desktop Icons</span><span class="hk-keycap">⇧⌘H</span></div>
+              </div>
+
+              <!-- App, Vault & Pipelines -->
+              <div class="hk-panel">
+                <div class="hk-panel-head">
+                  <span>App, Vault &amp; Pipelines</span>
+                  <span class="mono muted" style="font-size:11px">5 bindings</span>
+                </div>
+                <div class="hk-row"><span class="hk-action">Open FerroCapture</span><span class="hk-keycap">⌘⌥F</span></div>
+                <div class="hk-row"><span class="hk-action">Open Local Vault</span><span class="hk-keycap">⇧⌘V</span></div>
+                <div class="hk-row"><span class="hk-action">Quick-Upload Last Capture</span><span class="hk-keycap">⇧⌘U</span></div>
+                <div class="hk-row">
+                  <span class="hk-action">Pipeline: Share Safe Capture</span>
+                  <span class="hk-keycap recording">Press keys… (⇧⌘1)</span>
+                </div>
+                <div class="hk-row"><span class="hk-action">Open Preferences</span><span class="hk-keycap">⌘,</span></div>
+              </div>
+            </div>
+
+            <div class="hk-foot-note">
+              <span>Available presets: <span class="mono" style="color:var(--text-secondary)">Ferro Default · macOS Native · CleanShot · ShareX</span></span>
+              <span class="mono">Click any keycap to rebind · Esc cancels</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         9. ◆ AI STUDIO (FerroDisk-Style 4-Transport ACP Workspace)
+         =================================================================== -->
+    <section class="screen" id="screen-ai-studio">
+      <div class="app-frame">
+        <header class="topbar">
+          <div class="tb-left">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <div class="brand-mark">
+              <img src="../branding/ferro-capture-icon-512.png" alt="FerroCapture" />
+              <div class="brand-word">FERRO<span>CAPTURE</span></div>
+            </div>
+          </div>
+          <nav class="pillars">
+            <div class="pillar">Capture</div>
+            <div class="pillar">Studio</div>
+            <div class="pillar">Vault</div>
+            <div class="pillar">Pipelines</div>
+          </nav>
+          <div class="tb-right">
+            <span class="vault-meta">FerroCaptureAcp · Streaming</span>
+            <button class="ai-btn active" title="AI Studio"><span class="diamond">◆</span>AI</button>
+            <button class="btn btn-icon" title="Settings">⚙</button>
+          </div>
+        </header>
+
+        <div class="studio-subbar">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="select-trigger" style="width:236px;height:28px">Ollama · qwen2.5vl (Local)<span class="chev">▾</span></div>
+            <div class="segmented">
+              <span class="seg-item">Read-Only</span>
+              <span class="seg-item active">Propose</span>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <span class="status-dot-label"><span class="dot dot-success"></span>Privacy Shield: 100% Offline</span>
+            <span class="mono muted" style="font-size:11px">ACP · Claude · Codex · Ollama</span>
+          </div>
+        </div>
+
+        <div class="ai-workspace">
+          <div class="ai-thread">
+            <div class="ai-context-row">
+              <span class="muted" style="font-weight:600">Attached context:</span>
+              <span class="ctx-chip">api_keys_settings.png · 1280×760</span>
+              <span class="ctx-chip">product_walkthrough.mp4 · 01:36</span>
+              <span class="ctx-chip">Local Vision OCR + 14 clicks</span>
+            </div>
+
+            <div class="ai-msg-user">
+              Sanitize real customer names and secrets in the screenshot for our docs, then turn the walkthrough video into a clean step-by-step SOP guide.
+            </div>
+
+            <div class="ai-msg-agent">
+              <div class="ai-trace-strip">
+                <span>▸ Reasoning (1.4s · local)</span>
+                <span style="color:var(--success)">✓ redact_scan_pii (3 hits)</span>
+                <span style="color:var(--success)">✓ studio_sanitize_demo</span>
+                <span style="color:var(--success)">✓ video_generate_sop (5 steps)</span>
+              </div>
+
+              <div style="font-size:13px;line-height:1.5;color:var(--text-primary)">
+                I found <strong>1 live API key</strong> and <strong>2 customer identifiers</strong> in <span class="mono">api_keys_settings.png</span>, and mapped <strong>5 click keyframes</strong> from <span class="mono">product_walkthrough.mp4</span> into an illustrated walkthrough. Review both approval-gated proposals below before applying.
+              </div>
+
+              <div class="ai-proposal-grid">
+                <div class="prop-card">
+                  <div class="prop-head">
+                    <span class="prop-title">Proposal · Demo Data Sanitizer</span>
+                    <span class="tag">FERRO_PROPOSAL</span>
+                  </div>
+                  <div class="prop-diff">
+                    <div>- Acme BioLabs Inc → Northwind Demo Co</div>
+                    <div>- ryan@acme-ops.io → alex@example.dev</div>
+                    <div>- sk-live-94827…   → [matched-bg blur]</div>
+                  </div>
+                  <div class="prop-actions">
+                    <button class="btn btn-primary btn-sm">Approve &amp; Apply</button>
+                    <button class="btn btn-quiet">Preview Diff</button>
+                  </div>
+                </div>
+
+                <div class="prop-card">
+                  <div class="prop-head">
+                    <span class="prop-title">Proposal · 5-Step SOP Guide</span>
+                    <span class="tag">Markdown + PNG</span>
+                  </div>
+                  <div class="prop-diff">
+                    <div>1. Open Storage Providers (00:08)</div>
+                    <div>2. Click Sign In on OneDrive (00:22)</div>
+                    <div>3. Confirm PKCE browser prompt (00:44)</div>
+                    <div>4–5. Verify /Apps/FerroCapture &amp; share</div>
+                  </div>
+                  <div class="prop-actions">
+                    <button class="btn btn-sm">Export Markdown</button>
+                    <button class="btn btn-quiet">Preview Guide</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ai-composer">
+            <div class="ai-chip-row">
+              <button class="btn btn-quiet">Bug Report</button>
+              <button class="btn btn-quiet">Design X-Ray</button>
+              <button class="btn btn-quiet">Stacktrace Pack</button>
+              <button class="btn btn-quiet">Before / After</button>
+              <button class="btn btn-quiet">Build Pipeline</button>
+              <span style="flex:1"></span>
+              <span class="mono muted" style="font-size:10.5px">0 bytes sent to cloud</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <input class="input" placeholder="Ask AI about this capture…" />
+              <button class="btn btn-sm" style="height:30px;padding:0 14px">Send</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         10. LIVE PRIVACY MASKING & QUICK ASK AI OVERLAY (⇧⌘A)
+         =================================================================== -->
+    <section class="screen" id="screen-live-capture-ai">
+      <div class="macos-menubar">
+        <div class="mb-left">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" opacity="0.9"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="12" r="3"/></svg>
+          <span style="font-weight:600">FerroCapture</span>
+          <span style="opacity:.8">Recording Display 1</span>
+        </div>
+        <div class="mb-right">
+          <span class="mb-tray-active">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 8V5a2 2 0 0 1 2-2h3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M9.5 17V7h6.25M9.5 12h4.75"/>
+              <circle cx="19" cy="5" r="2.8" fill="#dc2626" stroke="none"/>
+            </svg>
+            00:18
+          </span>
+          <span style="opacity:.85">Wi-Fi</span>
+          <span style="opacity:.9">Tue 12:18 PM</span>
+        </div>
+      </div>
+
+      <div class="desktop-canvas">
+        <div class="desktop-subtle-grid"></div>
+
+        <!-- Compact Floating Recording Bar -->
+        <div class="rec-float-bar">
+          <span class="status-dot-label" style="color:var(--text-primary)"><span class="dot dot-accent"></span><span class="mono">00:18</span></span>
+          <span style="width:1px;height:18px;background:var(--border-subtle)"></span>
+          <span class="status-dot-label" style="color:var(--success)"><span class="dot dot-success"></span>Live Privacy: 2 masked</span>
+          <span style="width:1px;height:18px;background:var(--border-subtle)"></span>
+          <button class="btn btn-quiet">Pause</button>
+          <button class="btn btn-quiet">Bookmark</button>
+          <button class="btn btn-sm" style="border-color:var(--accent);color:var(--accent)">Stop</button>
+        </div>
+
+        <!-- Active Window Being Recorded with Dynamic Live Blur -->
+        <div class="live-stage-win">
+          <div class="mock-app-head">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <span class="mono">ferro-capture — deploy-env &amp; logs</span>
+          </div>
+          <div style="flex:1;padding:24px 28px;display:flex;flex-direction:column;gap:16px">
+            <div style="font:700 18px var(--font-display);color:#f1f5f9">OAuth Callback Verification</div>
+            <div class="live-blur-mask">
+              <span>Live Blur · .env secret detected (API key &amp; refresh token)</span>
+              <span style="color:#34d399">ACTIVE</span>
+            </div>
+            <div style="background:#0d111a;border:1px solid #263042;border-radius:8px;padding:16px;font:400 12px/1.65 var(--font-mono);color:#cbd5e1">
+              <div><span style="color:#60a5fa">GET</span> http://127.0.0.1:49214/callback?code=pkce_ok</div>
+              <div><span style="color:#34d399">200 OK</span> · token saved to macOS Keychain (protected)</div>
+              <div style="margin-top:8px;color:#94a3b8">// Replay buffer watcher: 0 crash banners detected</div>
+              <div style="color:#94a3b8">// Sticky headers automatically deduplicated on scroll</div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">
+              <div style="background:#19202e;border:1px solid #2b354b;border-radius:6px;padding:12px">
+                <div class="muted" style="font-size:10.5px">Auto-Reframe</div>
+                <div class="mono" style="font-size:14px;color:#f1f5f9;margin-top:4px">16:9 → 9:16 ready</div>
+              </div>
+              <div style="background:#19202e;border:1px solid #2b354b;border-radius:6px;padding:12px">
+                <div class="muted" style="font-size:10.5px">GIF Smart Mode</div>
+                <div class="mono" style="font-size:14px;color:#f1f5f9;margin-top:4px">Text-sharp ≤ 10 MB</div>
+              </div>
+              <div style="background:#19202e;border:1px solid #2b354b;border-radius:6px;padding:12px">
+                <div class="muted" style="font-size:10.5px">Crash Watcher</div>
+                <div class="mono" style="font-size:14px;color:#34d399;margin-top:4px">Armed (last 30s)</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Masked Incoming OS Notification Toast -->
+        <div class="live-toast-masked">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span class="mono" style="font-size:10.5px;color:#34d399">Live Blur · Notification Toast</span>
+            <span class="muted" style="font-size:10px">now</span>
+          </div>
+          <div style="height:10px;width:62%;border-radius:3px;background:#334155"></div>
+          <div style="height:10px;width:88%;border-radius:3px;background:#263042"></div>
+        </div>
+
+        <!-- Quick Ask AI Floating Overlay (⇧⌘A) -->
+        <div class="ask-ai-float">
+          <div class="ask-ai-head">
+            <span style="display:inline-flex;align-items:center;gap:8px;font:700 13px var(--font-display)">
+              <span style="color:var(--accent)">◆</span>Quick Ask AI <span class="mono muted" style="font-weight:400;font-size:11px">⇧⌘A</span>
+            </span>
+            <div class="switch-row" style="font-size:11.5px;color:var(--text-secondary)">
+              <span>Keep Offline (Ollama)</span>
+              <span class="switch on"></span>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <input class="input" placeholder="Ask about selected region…" />
+            <button class="btn btn-primary btn-sm" style="height:30px;padding:0 14px">Run</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap">
+            <button class="btn btn-quiet">Bug Report</button>
+            <button class="btn btn-quiet">Demo Sanitize</button>
+            <button class="btn btn-quiet">Design X-Ray</button>
+            <button class="btn btn-quiet">Extract Table</button>
+            <button class="btn btn-quiet">Stacktrace Pack</button>
+          </div>
+        </div>
+
+        <div class="surface-caption" style="right:28px">
+          <div>SURFACE 10 · LIVE PRIVACY &amp; QUICK ASK AI</div>
+          <div>Dynamic masks hide .env secrets &amp; Slack DMs in real time</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         11. SETTINGS — ADVANCED, UNIVERSAL PLUGIN & AI-NATIVE CLI/MCP
+         =================================================================== -->
+    <section class="screen" id="screen-mcp-cli-settings">
+      <div class="app-frame">
+        <header class="topbar">
+          <div class="tb-left">
+            <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+            <div class="brand-mark">
+              <img src="../branding/ferro-capture-icon-512.png" alt="FerroCapture" />
+              <div class="brand-word">FERRO<span>CAPTURE</span></div>
+            </div>
+          </div>
+          <nav class="pillars">
+            <div class="pillar">Capture</div>
+            <div class="pillar">Studio</div>
+            <div class="pillar">Vault</div>
+            <div class="pillar">Pipelines</div>
+          </nav>
+          <div class="tb-right">
+            <span class="vault-meta">ferro-capture-core · stdio MCP</span>
+            <button class="ai-btn" title="AI Studio"><span class="diamond">◆</span>AI</button>
+            <button class="btn btn-sm">Done</button>
+          </div>
+        </header>
+
+        <div class="settings-layout">
+          <aside class="settings-nav">
+            <div class="snav-item">General &amp; Hotkeys</div>
+            <div class="snav-item">Capture &amp; Audio</div>
+            <div class="snav-item">Storage Providers</div>
+            <div class="snav-item">Appearance (6 Themes)</div>
+            <div class="snav-item active">Advanced &amp; CLI/MCP</div>
+          </aside>
+
+          <div class="settings-content">
+            <div class="section-head">
+              <div>
+                <div class="section-title">Universal Plugin &amp; AI-Native CLI / MCP</div>
+                <div class="section-sub">1:1 parity across GUI, CLI (<span class="mono">ferro-capture</span>), and stdio MCP (<span class="mono">ferro-capture@helms-ai</span>). External <span class="mono">ferro</span> compiler is untouched.</div>
+              </div>
+              <button class="btn btn-primary btn-sm">Copy MCP Config</button>
+            </div>
+
+            <div class="mcp-top-card">
+              <div style="display:flex;flex-direction:column;gap:10px">
+                <div style="display:flex;align-items:center;justify-content:space-between">
+                  <span style="font:600 13px var(--font-sans)">Install Universal Plugin</span>
+                  <span class="status-dot-label"><span class="dot dot-success"></span>stdio MCP Ready · 45 tools</span>
+                </div>
+                <div class="segmented" style="align-self:flex-start">
+                  <span class="seg-item active">Antigravity</span>
+                  <span class="seg-item">Claude Code</span>
+                  <span class="seg-item">Codex</span>
+                  <span class="seg-item">Cursor</span>
+                </div>
+                <div>
+                  <span class="field-label">One-line Harness Command</span>
+                  <div class="code-preview">/plugin install ferro-capture --marketplace Helms-AI/marketplace
+# CLI cheat sheet for agents:
+ferro-capture help --llms   # &lt; 2 KB context card
+ferro-capture help --json   # RFC 8259 tool schemas</div>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:6px">
+                <span class="field-label" style="margin:0">AI-Native Help Sample · <span class="mono" style="font-weight:400">ferro-capture capture-region --help --json</span></span>
+                <div class="code-preview">{
+  "schema_version": 1,
+  "command": "capture-region",
+  "mcp_tool": "capture_region",
+  "side_effects": "local_write",
+  "requires_permission": ["screen_recording"],
+  "requires_policy": [],
+  "examples": ["ferro-capture capture-region --snap smart --json"],
+  "error_hint_mode": "fix_command + docs_command"
+}</div>
+              </div>
+            </div>
+
+            <div>
+              <div class="field-label" style="margin-bottom:6px">Process-Level Harness Safety Gates (Cannot be overridden by MCP tool calls)</div>
+              <div class="gates-grid">
+                <div class="switch-row">
+                  <span>Auto-redact PII before MCP return</span>
+                  <span class="switch on"></span>
+                </div>
+                <div class="switch-row">
+                  <span>Pulse tray icon on MCP activity</span>
+                  <span class="switch on"></span>
+                </div>
+                <div class="switch-row">
+                  <span>Allow MCP cloud uploads</span>
+                  <span class="switch"></span>
+                </div>
+                <div class="switch-row">
+                  <span>Allow MCP mic &amp; camera</span>
+                  <span class="switch"></span>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div class="field-label" style="margin-bottom:6px">Recent CLI &amp; MCP Audit Log</div>
+              <div class="audit-table">
+                <div class="audit-row head">
+                  <span>TIME</span><span>HARNESS</span><span>TOOL</span><span>TARGET</span><span>STATUS</span>
+                </div>
+                <div class="audit-row">
+                  <span class="mono muted">12:14:08</span>
+                  <span class="tag">Antigravity</span>
+                  <span class="mono">capture_region</span>
+                  <span class="mono sec-text">x:276,y:90 · 920×540 (2 PII masked)</span>
+                  <span class="status-dot-label"><span class="dot dot-success"></span>Allowed</span>
+                </div>
+                <div class="audit-row">
+                  <span class="mono muted">12:12:41</span>
+                  <span class="tag">Claude Code</span>
+                  <span class="mono">ocr_extract</span>
+                  <span class="mono sec-text">xcode_build_error.png</span>
+                  <span class="status-dot-label"><span class="dot dot-success"></span>Allowed</span>
+                </div>
+                <div class="audit-row">
+                  <span class="mono muted">12:09:15</span>
+                  <span class="tag">Codex</span>
+                  <span class="mono">storage_upload</span>
+                  <span class="mono sec-text">demo_clip.mp4 → OneDrive</span>
+                  <span class="status-dot-label"><span class="dot dot-warning"></span>Blocked (policy)</span>
+                </div>
+                <div class="audit-row">
+                  <span class="mono muted">12:04:53</span>
+                  <span class="tag">CLI</span>
+                  <span class="mono">help --llms</span>
+                  <span class="mono sec-text">1.7 KB cheat sheet</span>
+                  <span class="status-dot-label"><span class="dot dot-success"></span>OK</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+<script>
+  const SCREENS = [
+    "hud-and-overlays",
+    "region-capture",
+    "capture-hub",
+    "image-studio",
+    "video-studio",
+    "vault-and-pipelines",
+    "storage-settings",
+    "hotkeys-settings",
+    "ai-studio",
+    "live-capture-ai",
+    "mcp-cli-settings"
+  ];
+  const THEMES = ["ferro", "ferro-light", "obsidian", "paper", "helms", "high-contrast"];
+
+  const params = new URLSearchParams(window.location.search);
+  const initialScreen = SCREENS.includes(params.get("screen")) ? params.get("screen") : "capture-hub";
+  const initialTheme = THEMES.includes(params.get("theme")) ? params.get("theme") : "ferro";
+  if (params.get("embed") === "1") {
+    document.body.classList.add("embed");
+  }
+
+  function setScreen(slug) {
+    document.querySelectorAll(".screen").forEach(el => el.classList.remove("active"));
+    const target = document.getElementById("screen-" + slug);
+    if (target) target.classList.add("active");
+    document.querySelectorAll(".proto-tab").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.screen === slug);
+    });
+  }
+
+  function setTheme(themeId) {
+    document.documentElement.setAttribute("data-theme", themeId);
+    document.querySelectorAll(".proto-theme-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.theme === themeId);
+    });
+  }
+
+  document.querySelectorAll(".proto-tab").forEach(btn => {
+    btn.addEventListener("click", () => setScreen(btn.dataset.screen));
+  });
+  document.querySelectorAll(".proto-theme-btn").forEach(btn => {
+    btn.addEventListener("click", () => setTheme(btn.dataset.theme));
+  });
+
+  // Keyboard navigation 1-9, 0 (10), - (11)
+  window.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT") return;
+    let idx = parseInt(e.key, 10) - 1;
+    if (e.key === "0") idx = 9;
+    if (e.key === "-") idx = 10;
+    if (idx >= 0 && idx < SCREENS.length) setScreen(SCREENS[idx]);
+  });
+
+  // Populate 8x pixel loupe grid deterministically
+  const loupe = document.getElementById("loupeGrid");
+  if (loupe) {
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c < 11; c++) {
+        const cell = document.createElement("div");
+        cell.className = "loupe-cell";
+        if (c === 5 && r === 3) {
+          cell.style.background = "#1c212e";
+        } else if (c < 5 && r < 3) {
+          cell.style.background = "#263042";
+        } else if (c > 5 && r > 3) {
+          cell.style.background = "#0b0d12";
+        } else {
+          cell.style.background = (c === 5 || r === 3) ? "#dc2626" : "#181e2c";
+          if (c === 5 || r === 3) cell.style.opacity = "0.55";
+        }
+        loupe.insertBefore(cell, loupe.firstChild);
+      }
+    }
+  }
+
+  // Populate deterministic audio waveforms
+  function fillWave(id, cls, seed) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    for (let i = 0; i < 168; i++) {
+      const b = document.createElement("span");
+      b.className = "wb " + cls;
+      const v = Math.abs(Math.sin(i * 0.24 + seed) * Math.cos(i * 0.09 + seed * 2));
+      b.style.height = (4 + Math.round(v * 18)) + "px";
+      el.appendChild(b);
+    }
+  }
+  fillWave("sysWave", "sys", 1.2);
+  fillWave("micWave", "mic", 3.7);
+
+  setTheme(initialTheme);
+  setScreen(initialScreen);
+</script>
+</body>
+</html>

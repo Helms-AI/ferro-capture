@@ -1,0 +1,11 @@
+.build/
+dist/
+*.o
+*.obj
+plugger.lock
+.DS_Store
+.swiftpm/
+plugin/runtime/ferro-capture-macos-arm64
+plugin/runtime/ferro-capture-linux-aarch64
+plugin/runtime/ferro-capture-windows-x86_64.exe
+

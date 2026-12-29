@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 72" width="360" height="72" role="img" aria-label="FerroCapture wordmark (light)">
+  <!-- Forged-steel emblem tile -->
+  <rect x="6" y="6" width="60" height="60" rx="14" fill="#0f172a" stroke="#3e4860" stroke-width="1.5"/>
+  <!-- Viewfinder corner brackets -->
+  <path d="M18 26v-6a2 2 0 0 1 2-2h6M46 18h6a2 2 0 0 1 2 2v6M54 46v6a2 2 0 0 1-2 2h-6M26 54h-6a2 2 0 0 1-2-2v-6" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Geometric beveled F -->
+  <path d="M27 49V23h17l-2.5 5H33v6h9l-2.2 4.8H33V49z" fill="#f8fafc"/>
+  <!-- Crimson optical tally dot -->
+  <circle cx="49" cy="23" r="3" fill="#b91c1c"/>
+  <!-- Primary wordmark -->
+  <text x="82" y="39" fill="#0f172a" font-family="Syne, 'Helvetica Neue', Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6">Ferro<tspan fill="#b91c1c">Capture</tspan></text>
+  <!-- Technical subtitle -->
+  <text x="83" y="56" fill="#64748b" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" letter-spacing="1.8">LOCAL-FIRST SCREEN &amp; VIDEO</text>
+</svg>
