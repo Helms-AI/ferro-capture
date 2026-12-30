@@ -5,7 +5,7 @@
     Title="FerroCapture">
     <Grid x:Name="RootShell" Background="#0b0d12">
         <Grid.Resources>
-            <!-- Default @ferro/theme@1 tokens (ferro). Updated at runtime by FerroCoreBridge.SetThemeAsync across all 6 themes. -->
+            <!-- Default @ferro/theme@1 tokens (ferro). Updated dynamically across all 6 themes. -->
             <SolidColorBrush x:Key="FerroBgCanvas" Color="#0b0d12"/>
             <SolidColorBrush x:Key="FerroBgSurface" Color="#131720"/>
             <SolidColorBrush x:Key="FerroBgElevated" Color="#1c212e"/>
@@ -17,6 +17,8 @@
             <SolidColorBrush x:Key="FerroAccent" Color="#dc2626"/>
             <SolidColorBrush x:Key="FerroAccentFg" Color="#ffffff"/>
             <SolidColorBrush x:Key="FerroSuccess" Color="#34d399"/>
+            <SolidColorBrush x:Key="FerroWarning" Color="#fbbf24"/>
+            <SolidColorBrush x:Key="FerroDanger" Color="#f87171"/>
         </Grid.Resources>
 
         <Grid.RowDefinitions>
@@ -48,26 +50,29 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Button x:Name="NavCaptureBtn" Content="Capture" Background="{StaticResource FerroBgElevated}"
+                    <Button x:Name="NavCaptureBtn" Content="Capture" Click="OnNavCaptureClick"
+                            Background="{StaticResource FerroBgElevated}"
                             Foreground="{StaticResource FerroTextPrimary}" BorderBrush="{StaticResource FerroBorderSubtle}" CornerRadius="4"/>
-                    <Button x:Name="NavStudioBtn" Content="Studio" Background="Transparent"
-                            Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
-                    <Button x:Name="NavVaultBtn" Content="Vault" Background="Transparent"
-                            Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
-                    <Button x:Name="NavPipelinesBtn" Content="Pipelines" Background="Transparent"
-                            Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
-                    <Button x:Name="NavAiBtn" Content="AI Studio" Background="Transparent"
-                            Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavImageStudioBtn" Content="Image Studio" Click="OnNavImageStudioClick"
+                            Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavVideoStudioBtn" Content="Video Studio" Click="OnNavVideoStudioClick"
+                            Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavVaultBtn" Content="Vault" Click="OnNavVaultClick"
+                            Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavPipelinesBtn" Content="Pipelines" Click="OnNavPipelinesClick"
+                            Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavAiBtn" Content="AI Studio" Click="OnNavAiClick"
+                            Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Ellipse Width="7" Height="7" Fill="{StaticResource FerroSuccess}"/>
-                        <TextBlock x:Name="ReplayStatusText" Text="Replay 60s ready" FontSize="11.5"
+                        <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{StaticResource FerroSuccess}"/>
+                        <TextBlock x:Name="ReplayStatusText" Text="Replay 60s" FontSize="11.5"
                                    Foreground="{StaticResource FerroTextSecondary}" VerticalAlignment="Center"/>
                     </StackPanel>
-                    <Button x:Name="NavSettingsBtn" Content="Settings" Background="Transparent"
-                            Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavSettingsBtn" Content="Settings" Click="OnNavSettingsClick"
+                            Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -84,35 +89,21 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                    <TextBlock Text="Capture Hub" FontSize="14" FontWeight="SemiBold"
+                    <TextBlock x:Name="SubBarTitle" Text="Capture Hub" FontSize="14" FontWeight="SemiBold"
                                Foreground="{StaticResource FerroTextPrimary}" VerticalAlignment="Center"/>
-                    <TextBlock Text="WGC · Media Foundation · 23 hotkeys · 8 Windows providers"
+                    <TextBlock x:Name="SubBarSubtitle" Text="WGC · Media Foundation · Windows.Media.Ocr"
                                FontSize="12" Foreground="{StaticResource FerroTextMuted}" VerticalAlignment="Center"/>
                 </StackPanel>
                 <!-- Single primary accent CTA per surface -->
-                <Button Grid.Column="1" x:Name="PrimaryCaptureCta" Content="New Capture"
+                <Button Grid.Column="1" x:Name="PrimaryCaptureCta" Content="New Capture" Click="OnPrimaryCaptureClick"
                         Background="{StaticResource FerroAccent}" Foreground="{StaticResource FerroAccentFg}"
                         BorderThickness="0" CornerRadius="4" Padding="12,5" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </Grid>
         </Border>
 
-        <!-- Main Workspace Content Host (populated from ferro-capture-core stdio_ndjson envelopes) -->
-        <ScrollViewer Grid.Row="2" Padding="24">
-            <StackPanel Spacing="16" MaxWidth="1120">
-                <Border Background="{StaticResource FerroBgSurface}"
-                        BorderBrush="{StaticResource FerroBorderSubtle}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="20">
-                    <StackPanel Spacing="6">
-                        <TextBlock x:Name="CoreStateHeading" Text="ferro-capture-core (windows-x86_64)"
-                                   FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource FerroTextPrimary}"/>
-                        <TextBlock x:Name="CoreStateDetail"
-                                   Text="WinUI 3 shell wired via stdio_ndjson · 6 @ferro/theme@1 themes · 9 @ferro/storage@1 contracts (PKCE S256 + Credential Locker) · Google Photos supportsShareLink: false."
-                                   FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource FerroTextSecondary}"/>
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-        </ScrollViewer>
+        <!-- Modular View Host -->
+        <ContentControl Grid.Row="2" x:Name="WorkspaceContent"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch"/>
     </Grid>
 </Window>

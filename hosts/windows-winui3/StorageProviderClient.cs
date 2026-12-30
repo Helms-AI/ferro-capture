@@ -22,6 +22,100 @@ public enum UploadStatus
     QueuedOffline,
 }
 
+public enum StorageProviderAvailability
+{
+    Available,
+    ComingSoon,
+}
+
+public sealed record OAuthAppCredentials(string ClientId, string? ClientSecret = null);
+
+/// <summary>
+/// Resolves public desktop OAuth credentials strictly from runtime environment variables
+/// (<c>FERRO_OAUTH_*</c>) or optional user-supplied BYO overrides. Zero placeholder IDs are committed.
+/// </summary>
+public static class OAuthAppConfig
+{
+    public static string? EnvClientIdKey(string providerId) => providerId switch
+    {
+        "google-drive" or "google-photos" => "FERRO_OAUTH_GOOGLE_CLIENT_ID",
+        "onedrive" => "FERRO_OAUTH_ONEDRIVE_CLIENT_ID",
+        "dropbox" => "FERRO_OAUTH_DROPBOX_CLIENT_ID",
+        "box" => "FERRO_OAUTH_BOX_CLIENT_ID",
+        _ => null,
+    };
+
+    public static string? EnvClientSecretKey(string providerId) => providerId switch
+    {
+        "google-drive" or "google-photos" => "FERRO_OAUTH_GOOGLE_CLIENT_SECRET",
+        "onedrive" => "FERRO_OAUTH_ONEDRIVE_CLIENT_SECRET",
+        "dropbox" => "FERRO_OAUTH_DROPBOX_CLIENT_SECRET",
+        "box" => "FERRO_OAUTH_BOX_CLIENT_SECRET",
+        _ => null,
+    };
+
+    public static OAuthAppCredentials? Resolve(
+        string providerId,
+        string? customClientId = null,
+        string? customClientSecret = null,
+        IReadOnlyDictionary<string, string>? environment = null)
+    {
+        var custom = customClientId?.Trim();
+        if (!string.IsNullOrEmpty(custom))
+        {
+            var secret = string.IsNullOrWhiteSpace(customClientSecret) ? null : customClientSecret.Trim();
+            return new OAuthAppCredentials(custom, secret);
+        }
+
+        var idKey = EnvClientIdKey(providerId);
+        if (idKey is null) return null;
+        string? envId = null;
+        string? envSecret = null;
+        var secretKey = EnvClientSecretKey(providerId);
+        if (environment is not null)
+        {
+            environment.TryGetValue(idKey, out envId);
+            if (secretKey is not null) environment.TryGetValue(secretKey, out envSecret);
+        }
+        else
+        {
+            envId = Environment.GetEnvironmentVariable(idKey);
+            if (secretKey is not null) envSecret = Environment.GetEnvironmentVariable(secretKey);
+        }
+
+        envId = envId?.Trim();
+        if (string.IsNullOrEmpty(envId)) return null;
+        envSecret = string.IsNullOrWhiteSpace(envSecret) ? null : envSecret.Trim();
+        return new OAuthAppCredentials(envId, envSecret);
+    }
+
+    public static StorageProviderAvailability Availability(
+        string providerId,
+        string? customClientId = null,
+        string? customClientSecret = null,
+        IReadOnlyDictionary<string, string>? environment = null,
+        bool isConnected = false)
+    {
+        if (isConnected) return StorageProviderAvailability.Available;
+        return providerId switch
+        {
+            "local" or "icloud" or "nextcloud" or "s3" or "google-drive" or "google-photos"
+                => StorageProviderAvailability.Available,
+            "onedrive" or "dropbox" or "box"
+                => Resolve(providerId, customClientId, customClientSecret, environment) is not null
+                    ? StorageProviderAvailability.Available
+                    : StorageProviderAvailability.ComingSoon,
+            _ => StorageProviderAvailability.ComingSoon,
+        };
+    }
+
+    public static string MissingConfigMessage(string providerId)
+    {
+        var envKey = EnvClientIdKey(providerId) ?? "FERRO_OAUTH_<PROVIDER>_CLIENT_ID";
+        return $"OAuth app credentials are not configured for '{providerId}'. Set {envKey} or enter a custom Client ID in Settings > Storage Providers.";
+    }
+}
+
 public sealed record StorageProviderDescriptor(
     string Id,
     string Code,
@@ -270,8 +364,7 @@ public static class StorageProviderCatalog
             SupportsShareLink: true,
             AvailableOnWindows: true,
             Scopes: ["https://www.googleapis.com/auth/drive.file"],
-            AuthorizeEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-            DefaultClientId: "ferro-capture-google.apps.googleusercontent.com"),
+            AuthorizeEndpoint: "https://accounts.google.com/o/oauth2/v2/auth"),
         new(
             Id: "google-photos",
             Code: "GP",
@@ -287,8 +380,7 @@ public static class StorageProviderCatalog
                 "https://www.googleapis.com/auth/photoslibrary.appendonly",
                 "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata",
             ],
-            AuthorizeEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-            DefaultClientId: "ferro-capture-google.apps.googleusercontent.com"),
+            AuthorizeEndpoint: "https://accounts.google.com/o/oauth2/v2/auth"),
         new(
             Id: "onedrive",
             Code: "OD",
@@ -300,8 +392,7 @@ public static class StorageProviderCatalog
             SupportsShareLink: true,
             AvailableOnWindows: true,
             Scopes: ["Files.ReadWrite.AppFolder", "offline_access"],
-            AuthorizeEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-            DefaultClientId: "ferro-capture-msgraph-app-id"),
+            AuthorizeEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"),
         new(
             Id: "dropbox",
             Code: "DB",
@@ -313,8 +404,7 @@ public static class StorageProviderCatalog
             SupportsShareLink: true,
             AvailableOnWindows: true,
             Scopes: ["files.content.write", "sharing.write"],
-            AuthorizeEndpoint: "https://www.dropbox.com/oauth2/authorize",
-            DefaultClientId: "ferro-capture-dropbox-app-key"),
+            AuthorizeEndpoint: "https://www.dropbox.com/oauth2/authorize"),
         new(
             Id: "box",
             Code: "BX",
@@ -326,8 +416,7 @@ public static class StorageProviderCatalog
             SupportsShareLink: true,
             AvailableOnWindows: true,
             Scopes: ["root_readwrite"],
-            AuthorizeEndpoint: "https://account.box.com/api/oauth2/authorize",
-            DefaultClientId: "ferro-capture-box-client-id"),
+            AuthorizeEndpoint: "https://account.box.com/api/oauth2/authorize"),
         new(
             Id: "icloud",
             Code: "iC",
@@ -374,12 +463,12 @@ public static class StorageProviderCatalog
         int redirectPort,
         string state,
         PkceChallenge pkce,
-        string? customClientId = null)
+        string? customClientId = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         if (string.IsNullOrWhiteSpace(provider.AuthorizeEndpoint)) return null;
-        var clientId = !string.IsNullOrWhiteSpace(customClientId)
-            ? customClientId.Trim()
-            : provider.DefaultClientId;
+        var resolved = OAuthAppConfig.Resolve(provider.Id, customClientId, null, environment);
+        var clientId = resolved?.ClientId ?? provider.DefaultClientId;
         if (string.IsNullOrWhiteSpace(clientId)) return null;
 
         var query = new Dictionary<string, string>
@@ -473,6 +562,35 @@ public sealed class StorageProviderClient
             // Fall through to plain bearer string.
         }
         return new OAuthTokenBundle(raw);
+    }
+
+    public StorageProviderAvailability Availability(
+        string providerId,
+        IReadOnlyDictionary<string, string>? environment = null)
+    {
+        var customId = _secretStore.Read($"client_id:{providerId}");
+        var customSecret = _secretStore.Read($"client_secret:{providerId}");
+        return OAuthAppConfig.Availability(
+            providerId,
+            customClientId: customId,
+            customClientSecret: customSecret,
+            environment: environment,
+            isConnected: HasStoredToken(providerId));
+    }
+
+    public void SaveCustomOAuthClientId(string providerId, string? clientId, string? clientSecret = null)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            _secretStore.Delete($"client_id:{providerId}");
+            _secretStore.Delete($"client_secret:{providerId}");
+            return;
+        }
+        _secretStore.Save(clientId.Trim(), $"client_id:{providerId}");
+        if (!string.IsNullOrWhiteSpace(clientSecret))
+        {
+            _secretStore.Save(clientSecret.Trim(), $"client_secret:{providerId}");
+        }
     }
 
     public bool HasStoredToken(string providerId)

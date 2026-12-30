@@ -1,31 +1,27 @@
 # Windows WinUI 3 Host (`hosts/windows-winui3/`)
 
-Native Windows 11 host pairing with the cross-compiled pure-Ferro **`ferro-capture-core`** (`windows-x86_64`) over `stdio_ndjson` (`@ferro/shell@1`).
-
-## Cross-Compiled Core Artifact
-
-Built cleanly on macOS with the read-only external `ferro` compiler (`Helms-AI/ferro`):
-
-```sh
-ferro build --plugger plugger.lock --target windows-x86_64 src/main.ferro -o .build/ferro-capture-core-win64.obj
-```
-
-- Output: **`.build/ferro-capture-core-win64.obj`** (`73,779 bytes` / `72.0 KB`, `234 ms` compile time)
-- Format: Intel amd64 COFF object file (link into `ferro-capture-core.exe` on Windows MSVC/LLD toolchain)
+Native Windows 11 WinUI 3 host pairing with the pure-Ferro **`ferro-capture-core`** (`windows-x86_64`) over `stdio_ndjson` (`@ferro/shell@1`).
 
 ## Host Parity Files
 
 | File | Responsibility |
 | :--- | :--- |
-| `FerroCapture.csproj` | WinUI 3 / Windows App SDK project (`net8.0-windows10.0.22621.0`, `Nullable`, `TreatWarningsAsErrors`, version `0.2.0`) |
-| `FerroCoreBridge.cs` | `stdio_ndjson` client matching `src/main.ferro` (`nav`, `theme`, `toggle`, `select`, `action`, `quit`), all **11 screens**, and all **6 `@ferro/theme@1` themes** (`ferro`, `ferro-light`, `obsidian`, `paper`, `helms`, `high-contrast`) |
-| `WindowsCaptureEngine.cs` | `IWindowsCaptureEngine` targeting `Windows.Graphics.Capture` (WGC), DXGI/D3D11, Media Foundation (NVENC / Intel QSV / AMD AMF), WASAPI loopback + mic, `Windows.Media.Ocr`, QR decoding, and rolling replay buffer |
-| `HotkeyAndTrayHost.cs` | All **23 `@ferro/hotkeys@1` actions** across 4 categories, **4 presets** (`ferro`, `macos`, `cleanshot`, `sharex`), live conflict detector, Win32 `RegisterHotKey` backend interface, and full categorized NotifyIcon tray menu |
-| `StorageProviderClient.cs` | All **9 `@ferro/storage@1` provider contracts** (default-enabled; `icloud` marked `AvailableOnWindows: false` for picker parity), RFC 7636 PKCE `S256`, custom Client ID override, `CredentialLockerSecretStore` (`PasswordVault` / `CredWriteW`) abstraction, Google Photos `SupportsShareLink: false` (`appendonly` + `readonly.appcreateddata`), and EIP `IdempotentUploadRouter` + DLQ |
-| `MainWindow.xaml` | Frameless 50pt top bar + 44pt sub-bar WinUI 3 shell using `@ferro/theme@1` brush keys (zero WebView/Electron, 1 primary CTA) |
+| `FerroCapture.csproj` | WinUI 3 / Windows App SDK MSIX project (`net8.0-windows10.0.22621.0`, `Nullable`, `TreatWarningsAsErrors`, `WINDOWS_APP_SDK`, version `0.2.0`) |
+| `Package.appxmanifest` | Declares `uap:FileTypeAssociation` for `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp` (Image Studio) and `.mp4`, `.mov` (Video Studio) |
+| `App.xaml` / `App.xaml.cs` | Routes headless CLI/MCP invocations (`--cli`, `help`, `mcp`) and handles MSIX/command-line file activation into Image Studio or Video Studio |
+| `MainWindow.xaml` / `MainWindow.xaml.cs` | Frameless 50pt top bar + 44pt sub-bar shell with live 6-theme `@ferro/theme@1` brush switching, settings persistence, and auto-open/auto-copy defaults |
+| `Views/` | Modular views for Capture Hub, Image Studio, Video Studio, Vault, Pipelines, AI Studio (offline PII redactor), and Settings (5 tabs: Hotkeys, Capture & Audio + Set as Default Image Editor, Storage Providers, Appearance, CLI/MCP policy) |
+| `FerroCoreBridge.cs` | `stdio_ndjson` client matching `src/main.ferro`, all **11 screens**, and all **6 `@ferro/theme@1` themes** |
+| `WindowsCaptureEngine.cs` | Win32 display/window capture, segmented recording with real pause/resume (`SegmentedRecordingPlan`), rolling segmented ring-buffer replay (`RollingReplayBuffer` + `SaveRollingReplayAsync`), native `Windows.Media.Ocr` with `tesseract` fallback, Win32 `CF_DIB`/`CF_HDROP`/`CF_UNICODETEXT` clipboard helper, and HKCU default image editor registrar |
+| `WindowsSettingsStore.cs` | Atomic JSON persistence for `settings.json`, `mcp-policy.json`, `vault-index.json`, `pipelines.json`, `audit.jsonl`, and `FileActivationRouter` |
+| `WindowsCliMcpHost.cs` | Portable headless CLI + stdio JSON-RPC 2.0 MCP server (`help --llms` < 2 KB, `help --json` `schema_version: 1`, `mcp` enforcing `mcp-policy.json`, and local `PiiScanner`) |
+| `HotkeyAndTrayHost.cs` | All **23 `@ferro/hotkeys@1` actions**, **4 presets**, conflict detector, Win32 `RegisterHotKey` backend, and categorized NotifyIcon tray menu builder |
+| `StorageProviderClient.cs` | `@ferro/storage@1` contracts (zero placeholder client IDs), `OAuthAppConfig` resolving `FERRO_OAUTH_*` env/BYO overrides, Google active + OneDrive/Dropbox/Box marked **Coming Soon** unless configured, RFC 7636 PKCE `S256`, Credential Locker secret store, and idempotent upload router + DLQ |
+| `Tests/` | Portable `net8.0` xUnit test suite (`FerroCapture.Windows.Tests.csproj`) compiling all non-WinUI source files with `TreatWarningsAsErrors=true` |
 
-## Verification Status
+## Verification
 
-- Cross-compilation of `ferro-capture-core-win64.obj`: **Verified** (`72.0 KB`, `234 ms`)
-- XAML well-formedness: **Verified** (XML parse check)
-- Native `dotnet build` / WGC runtime execution: **Pending Windows 11 build host** (`dotnet` SDK not installed on macOS build machine)
+- Portable .NET unit tests (Linux/Windows): `dotnet test hosts/windows-winui3/Tests/FerroCapture.Windows.Tests.csproj`
+- Cross-platform XML/C# delimiter check: `sh scripts/verify-crossplatform-ci.sh`
+- Completeness ratchet: `bash scripts/ratchet-completeness.sh --verbose` (`0`)
+- Native WinUI 3 MSIX build (`dotnet build -p:Platform=x64`): requires Windows 10/11 SDK with Windows App SDK workload.
