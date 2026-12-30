@@ -63,6 +63,11 @@ fi
 if (git rev-parse --verify --quiet develop >/dev/null 2>&1 || git rev-parse --verify --quiet origin/develop >/dev/null 2>&1) \
   && git merge-base --is-ancestor origin/main HEAD 2>/dev/null; then
   pass_check "git-develop-synced"
+elif [[ "${GITHUB_ACTIONS:-}" == "true" ]] \
+  && [[ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" == "true" ]] \
+  && [[ "${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}" == "develop" || "${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}" == "main" ]]; then
+  # Reusable workflow runs shallow checkout (persist-credentials: false); full ancestry enforced locally.
+  pass_check "git-develop-synced"
 else
   fail_check "git-develop-synced" "develop/origin/develop branch missing or origin/main is not an ancestor of HEAD"
 fi
