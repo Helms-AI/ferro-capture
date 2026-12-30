@@ -1,3 +1,4 @@
+import AppKit
 import FerroCaptureKit
 import SwiftUI
 
@@ -318,6 +319,131 @@ struct SettingsShellScreen: View {
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
             }
+
+            macPermissionsCard
+        }
+    }
+
+    private var macPermissionsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("macOS Privacy & Security")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Text("Grant Screen Recording and optional capture permissions in System Settings.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textMuted)
+                }
+                Spacer()
+                FerroStatusLabel(
+                    text: model.permissionsSummary,
+                    color: model.isScreenRecordingGranted ? theme.success : theme.warning
+                )
+                FerroActionButton(title: "Refresh", height: 26, horizontalPadding: 10) {
+                    model.refreshMacPermissions()
+                }
+            }
+
+            HStack(spacing: 12) {
+                DraggableAppIconView(appURL: model.draggableAppBundleURL)
+                    .frame(width: 42, height: 42)
+                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Drag FerroCapture.app into System Settings")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Text(
+                        model.draggableAppBundleURL != nil
+                            ? "Drop this app icon onto Screen Recording or Accessibility in Privacy & Security."
+                            : "Launch the bundled FerroCapture.app to drag directly into Privacy & Security."
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textMuted)
+                }
+
+                Spacer()
+
+                FerroActionButton(title: "Reveal in Finder", height: 26, horizontalPadding: 10) {
+                    model.revealAppBundleInFinder()
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas.opacity(0.65)))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+
+            VStack(spacing: 0) {
+                ForEach(model.macPermissions) { perm in
+                    let badge = MacPermissionsService.badgeLabel(for: perm)
+                    let badgeColor: Color = {
+                        switch perm.state {
+                        case .granted: return theme.success
+                        case .denied, .restricted: return theme.warning
+                        case .notDetermined: return perm.isRequired ? theme.warning : theme.textMuted
+                        }
+                    }()
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(perm.title)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(theme.textPrimary)
+                            Text(perm.purpose)
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.textMuted)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        FerroStatusLabel(text: badge, color: badgeColor)
+                            .frame(width: 112, alignment: .trailing)
+                        if perm.state == .granted {
+                            FerroActionButton(title: "Open Settings", height: 24, horizontalPadding: 10) {
+                                model.openMacPermissionSettings(perm.kind)
+                            }
+                            .frame(width: 108, alignment: .trailing)
+                        } else if perm.state == .notDetermined && !perm.supportsDragAndDrop {
+                            FerroActionButton(title: "Request", height: 24, horizontalPadding: 10) {
+                                model.requestMacPermission(perm.kind)
+                            }
+                            .frame(width: 108, alignment: .trailing)
+                        } else {
+                            FerroActionButton(title: "Open Settings", height: 24, horizontalPadding: 10) {
+                                model.openMacPermissionSettings(perm.kind)
+                            }
+                            .frame(width: 108, alignment: .trailing)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                    .overlay(alignment: .top) {
+                        if perm.kind != MacPermissionKind.allCases.first {
+                            Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Text("macOS requires quitting and reopening FerroCapture after granting Screen Recording.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textMuted)
+                Spacer()
+                if !model.isScreenRecordingGranted && model.draggableAppBundleURL != nil {
+                    FerroActionButton(title: "Relaunch", height: 24, horizontalPadding: 10) {
+                        model.relaunchAppBundle()
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+        .onAppear {
+            model.refreshMacPermissions()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshMacPermissions()
         }
     }
 

@@ -107,6 +107,14 @@ final class FerroCaptureAppModel {
     var separateAudioTracks: Bool = true { didSet { persistSettingsIfReady() } }
     var defaultEditorStatus: DefaultEditorStatus = DefaultImageEditorService.currentStatus()
     var isSettingDefaultEditor: Bool = false
+    var macPermissions: [MacPermissionStatus] = MacPermissionsService.allStatuses()
+    var draggableAppBundleURL: URL? { MacPermissionsService.resolveDraggableAppBundleURL() }
+    var isScreenRecordingGranted: Bool {
+        macPermissions.first(where: { $0.kind == .screenRecording })?.state == .granted
+    }
+    var permissionsSummary: String {
+        MacPermissionsService.summaryLine(for: macPermissions)
+    }
 
     // Hotkeys & Tray
     var launchAtLogin: Bool = true { didSet { persistSettingsIfReady() } }
@@ -514,6 +522,49 @@ final class FerroCaptureAppModel {
 
     func refreshDefaultEditorStatus() {
         defaultEditorStatus = DefaultImageEditorService.currentStatus()
+    }
+
+    func refreshMacPermissions() {
+        macPermissions = MacPermissionsService.allStatuses()
+    }
+
+    func requestMacPermission(_ kind: MacPermissionKind) {
+        Task { @MainActor [weak self] in
+            let state = await MacPermissionsService.requestAccess(for: kind)
+            guard let self else { return }
+            self.refreshMacPermissions()
+            if state == .granted {
+                self.statusNotice = "\(kind.title) granted"
+            } else if kind == .screenRecording {
+                self.statusNotice = "Enable FerroCapture in System Settings → Screen Recording, then relaunch"
+            } else {
+                self.statusNotice = "\(kind.title): open System Settings to grant access"
+            }
+        }
+    }
+
+    func openMacPermissionSettings(_ kind: MacPermissionKind) {
+        MacPermissionsService.openSystemSettings(for: kind)
+    }
+
+    func revealAppBundleInFinder() {
+        MacPermissionsService.revealAppInFinder()
+    }
+
+    func relaunchAppBundle() {
+        guard let appURL = MacPermissionsService.resolveDraggableAppBundleURL() else {
+            statusNotice = "Relaunch is available when running FerroCapture.app"
+            return
+        }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: cfg) { _, error in
+            if error == nil {
+                Task { @MainActor in
+                    NSApp.terminate(nil)
+                }
+            }
+        }
     }
 
     func setAsDefaultImageEditor() {

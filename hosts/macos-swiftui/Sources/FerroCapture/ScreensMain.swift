@@ -32,6 +32,23 @@ struct CaptureHubScreen: View {
                     .lineLimit(1)
             }
 
+            if !model.isScreenRecordingGranted {
+                HStack(spacing: 10) {
+                    FerroStatusLabel(
+                        text: "Screen Recording permission required for live capture",
+                        color: theme.warning
+                    )
+                    Spacer()
+                    FerroActionButton(title: "Permissions", height: 24, horizontalPadding: 10) {
+                        model.navigate("settings_capture")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            }
+
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(CaptureMode.allCases) { mode in
                     Button { handleModeTap(mode) } label: {

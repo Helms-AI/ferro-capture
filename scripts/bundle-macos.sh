@@ -184,7 +184,12 @@ else
   echo "    No FERRO_OAUTH_* client IDs provided; app will use BYO overrides or env vars."
 fi
 
-echo "==> [4/4] Ad-hoc signing dist/FerroCapture.app..."
-codesign --force --deep --sign - "$APP" >/dev/null
+SIGN_ID="${FERRO_CODESIGN_IDENTITY:--}"
+if [ "$SIGN_ID" = "-" ]; then
+  echo "==> [4/4] Ad-hoc signing dist/FerroCapture.app..."
+else
+  echo "==> [4/4] Signing dist/FerroCapture.app with configured identity..."
+fi
+codesign --force --deep --sign "$SIGN_ID" "$APP" >/dev/null
 echo "BUNDLED OK: $APP"
 ls -lh "$CONTENTS/MacOS/FerroCapture" "$CONTENTS/Resources/ferro-capture-core" "$ROOT/plugin/runtime/ferro-capture-macos-arm64"
