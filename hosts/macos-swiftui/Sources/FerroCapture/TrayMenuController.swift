@@ -413,7 +413,8 @@ final class TrayMenuController: NSObject {
             replaySeconds: model.replaySeconds,
             isRecording: model.isRecording,
             hideDesktopIcons: model.hideDesktopIcons,
-            recentCount: model.vaultEntries.count
+            recentCount: model.vaultEntries.count,
+            screenRecordingGranted: model.isScreenRecordingGranted
         )
 
         for (sIdx, section) in sections.enumerated() {
@@ -443,12 +444,10 @@ final class TrayMenuController: NSObject {
     }
 
     /// Triggers the interactive full-screen Region Capture overlay and routes its action cleanly.
-    func presentRegionCaptureOverlay() {
+    func presentRegionCaptureOverlay(actionTitle: String = "Region Capture") {
         guard let model else { return }
-        model.overlays.showRegionCaptureOverlay(
-            theme: model.theme,
-            initialRect: lastRegionRect
-        ) { [weak self] action in
+        guard model.ensurePermissions(for: .stillCapture, actionTitle: actionTitle) else { return }
+        model.openInteractiveRegionCapture(initialRect: lastRegionRect) { [weak self] action in
             self?.handleRegionOverlayAction(action)
         }
     }
@@ -480,8 +479,10 @@ final class TrayMenuController: NSObject {
         switch id {
         case "open_main_app":
             openMainWindow()
+        case "open_permissions":
+            model.openPermissionsSheet()
         case "capture_region":
-            presentRegionCaptureOverlay()
+            presentRegionCaptureOverlay(actionTitle: "Region Capture")
         case "capture_window":
             model.triggerCapture(mode: "window")
         case "capture_display":
@@ -490,11 +491,12 @@ final class TrayMenuController: NSObject {
             model.triggerScrollStitch()
         case "repeat_last_region":
             if let rect = lastRegionRect {
-                performRegionCapture(rect: rect, pinAfter: false, ocrOnly: false)
+                model.captureRegionRect(rect, runOcr: false, pinResult: false)
             } else {
-                presentRegionCaptureOverlay()
+                presentRegionCaptureOverlay(actionTitle: "Repeat Last Region")
             }
         case "self_timer_capture":
+            guard model.ensurePermissions(for: .stillCapture, actionTitle: "Self-Timer Capture") else { return }
             let delay = max(1, model.countdownSeconds)
             model.runWithCountdown(seconds: delay, label: "Display capture") { [weak model] in
                 model?.triggerCapture(mode: "display", skipCountdown: true)
@@ -516,14 +518,13 @@ final class TrayMenuController: NSObject {
         case "presenter_draw":
             model.openPresenterOverlay()
         case "toggle_mic":
-            model.micOn.toggle()
-            model.statusNotice = model.micOn ? "Microphone unmuted" : "Microphone muted"
+            model.toggleMicrophone()
             rebuildMenu()
         case "ask_ai_region":
             model.navigate("ai_studio")
             openMainWindow()
         case "grab_text_ocr":
-            presentRegionCaptureOverlay()
+            model.triggerDirectOcrCapture()
         case "decode_qr":
             decodeLatestQrOrNotice()
         case "pin_clipboard":
@@ -573,124 +574,27 @@ final class TrayMenuController: NSObject {
         switch action {
         case .capture(let rect):
             lastRegionRect = rect
-            performRegionCapture(rect: rect, pinAfter: false, ocrOnly: false)
+            model.captureRegionRect(rect, runOcr: false, pinResult: false)
         case .record(let rect):
             lastRegionRect = rect
-            model.toggleRecordingState()
-            model.statusNotice = "Recording region \(Int(rect.width))×\(Int(rect.height))"
+            model.startRecordingTarget(.region(rect, displayID: nil), skipCountdown: true)
         case .gif(let rect):
             lastRegionRect = rect
             model.captureRegionGif(rect: rect)
         case .scrolling(let rect):
             lastRegionRect = rect
-            model.triggerScrollStitch()
+            model.startScrollingCapture(rect: rect)
         case .ocr(let rect):
             lastRegionRect = rect
-            performRegionCapture(rect: rect, pinAfter: false, ocrOnly: true)
+            model.captureRegionRect(rect, runOcr: true, pinResult: false)
         case .pin(let rect):
             lastRegionRect = rect
-            performRegionCapture(rect: rect, pinAfter: true, ocrOnly: false)
+            model.captureRegionRect(rect, runOcr: true, pinResult: true)
         case .colorCopied(let formatted, let formats):
             model.sampledColorSummary = "\(formats.hex) · \(formats.oklch)"
             model.statusNotice = "Copied \(formatted)"
         case .cancel:
             model.statusNotice = "Region capture cancelled"
-        }
-    }
-
-    private func performRegionCapture(rect: CGRect, pinAfter: Bool, ocrOnly: Bool) {
-        guard let model, let vault = model.vault else { return }
-        let ext = model.defaultImageFormat.lowercased()
-        let fileName = LocalVaultStore.formatFilename(
-            template: model.filenameTemplate,
-            app: ocrOnly ? "ocr-region" : "region",
-            ext: ext
-        )
-        let outURL = vault.rootDirectory.appendingPathComponent(fileName)
-        let theme = model.theme
-        let providers = model.providers
-        let defaultProvider = model.defaultProvider
-
-        Task { @MainActor [weak self] in
-            struct TrayCaptureOutput: Sendable {
-                let entry: VaultEntry
-                let refreshed: [VaultEntry]
-                let bytes: Int
-                let ocrClean: String
-            }
-            do {
-                let output = try await Task.detached(priority: .userInitiated) { () throws -> TrayCaptureOutput in
-                    try CaptureEngine.captureRegionToFile(rect: rect, outputURL: outURL)
-                    let attrs = (try? FileManager.default.attributesOfItem(atPath: outURL.path)) ?? [:]
-                    let bytes = (attrs[.size] as? Int) ?? 0
-                    let ocrRaw = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
-                    let ocrClean = PiiScanner.scan(text: ocrRaw).redactedText
-                    let entry = try vault.recordEntry(
-                        fileName: fileName,
-                        filePath: outURL.path,
-                        mediaType: ocrOnly ? .ocr : .image,
-                        width: Int(rect.width.rounded()),
-                        height: Int(rect.height.rounded()),
-                        byteCount: bytes,
-                        appName: "FerroCapture",
-                        ocrText: ocrClean,
-                        providerId: .local
-                    )
-                    let refreshed = vault.allEntries()
-                    return TrayCaptureOutput(entry: entry, refreshed: refreshed, bytes: bytes, ocrClean: ocrClean)
-                }.value
-                guard let self, let model = self.model else { return }
-                let entry = output.entry
-                let ocrClean = output.ocrClean
-                let bytes = output.bytes
-                model.vaultEntries = output.refreshed
-                if ocrOnly {
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.setString(ocrClean, forType: .string)
-                    model.statusNotice = ocrClean.isEmpty
-                        ? "OCR found no text in region"
-                        : "Copied OCR text (\(ocrClean.count) chars)"
-                } else if pinAfter {
-                    let img = NSImage(contentsOf: outURL)
-                    model.overlays.showPinWindow(
-                        title: fileName,
-                        ocrText: ocrClean,
-                        theme: theme,
-                        image: img
-                    )
-                    model.statusNotice = "Pinned \(fileName)"
-                } else {
-                    model.statusNotice = "Saved \(fileName)"
-                    model.overlays.showQuickShelf(
-                        fileURL: outURL,
-                        fileName: fileName,
-                        mediaTag: ext.uppercased(),
-                        byteCount: bytes,
-                        providers: providers,
-                        theme: theme,
-                        onPin: { [weak model] in
-                            guard let model else { return }
-                            model.overlays.showPinWindow(
-                                title: fileName,
-                                ocrText: ocrClean,
-                                theme: model.theme,
-                                image: NSImage(contentsOf: outURL)
-                            )
-                        },
-                        onAnnotate: { [weak model, weak self] in
-                            model?.navigate("studio_image")
-                            self?.openMainWindow()
-                        },
-                        onUpload: { [weak model] providerId in
-                            model?.uploadVaultEntry(entry, to: providerId == .local ? defaultProvider : providerId)
-                        }
-                    )
-                }
-                self.rebuildMenu()
-            } catch {
-                self?.model?.statusNotice = error.localizedDescription
-            }
         }
     }
 

@@ -3,6 +3,7 @@ import ApplicationServices
 import AVFoundation
 import CoreGraphics
 import Foundation
+import Security
 import Speech
 
 // MARK: - macOS Privacy & Security Permissions Service
@@ -67,7 +68,7 @@ public enum MacPermissionState: String, Codable, Sendable, Equatable {
     case restricted
 }
 
-public struct MacPermissionStatus: Sendable, Identifiable, Equatable {
+public struct MacPermissionStatus: Codable, Sendable, Identifiable, Equatable {
     public let kind: MacPermissionKind
     public let title: String
     public let purpose: String
@@ -89,7 +90,259 @@ public struct MacPermissionStatus: Sendable, Identifiable, Equatable {
     }
 }
 
+public enum CaptureOperationKind: Equatable, Hashable, Sendable {
+    case stillCapture
+    case scrollCapture
+    case videoRecord(includeMic: Bool)
+    case gifCapture
+    case rollingReplay
+    case pixelRuler
+    case pipelineCapture
+    case microphoneAudio
+    case webcamOverlay
+    case speechCaptions
+    case windowSnapAndTelemetry
+
+    public var requiredPermissions: [MacPermissionKind] {
+        switch self {
+        case .stillCapture, .scrollCapture, .gifCapture, .rollingReplay, .pixelRuler, .pipelineCapture:
+            return [.screenRecording]
+        case .videoRecord(let includeMic):
+            return includeMic ? [.screenRecording, .microphone] : [.screenRecording]
+        case .microphoneAudio:
+            return [.microphone]
+        case .webcamOverlay:
+            return [.camera]
+        case .speechCaptions:
+            return [.speechRecognition]
+        case .windowSnapAndTelemetry:
+            return []
+        }
+    }
+
+    public var recommendedPermissions: [MacPermissionKind] {
+        switch self {
+        case .windowSnapAndTelemetry:
+            return [.accessibility]
+        default:
+            return []
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .stillCapture: return "Screen Capture"
+        case .scrollCapture: return "Scrolling 2D Capture"
+        case .videoRecord(let includeMic): return includeMic ? "Video Recording (with Microphone)" : "Video Recording"
+        case .gifCapture: return "GIF / Animated WebP"
+        case .rollingReplay: return "Rolling Replay Buffer"
+        case .pixelRuler: return "Ruler & Eyedropper"
+        case .pipelineCapture: return "Pipeline Capture"
+        case .microphoneAudio: return "Microphone"
+        case .webcamOverlay: return "Webcam Bubble"
+        case .speechCaptions: return "On-Device Captions"
+        case .windowSnapAndTelemetry: return "Window Snapping & Cursor Telemetry"
+        }
+    }
+}
+
+public struct PermissionGateDecision: Sendable, Equatable {
+    public let operation: CaptureOperationKind
+    public let isAllowed: Bool
+    public let missingRequired: [MacPermissionKind]
+    public let missingRecommended: [MacPermissionKind]
+    public let requiresRelaunchHint: Bool
+    public let message: String
+
+    public init(
+        operation: CaptureOperationKind,
+        isAllowed: Bool,
+        missingRequired: [MacPermissionKind],
+        missingRecommended: [MacPermissionKind],
+        requiresRelaunchHint: Bool,
+        message: String
+    ) {
+        self.operation = operation
+        self.isAllowed = isAllowed
+        self.missingRequired = missingRequired
+        self.missingRecommended = missingRecommended
+        self.requiresRelaunchHint = requiresRelaunchHint
+        self.message = message
+    }
+}
+
+public enum CodeSigningKind: String, Codable, Sendable, Equatable {
+    case developerId
+    case appleDevelopment
+    case adHoc
+    case unsigned
+    case unknown
+}
+
+public struct CodeSigningInfo: Codable, Sendable, Equatable {
+    public let kind: CodeSigningKind
+    public let signingAuthority: String?
+    public let teamIdentifier: String?
+    public let isTccStableAcrossRebuilds: Bool
+    public let summary: String
+
+    public init(
+        kind: CodeSigningKind,
+        signingAuthority: String?,
+        teamIdentifier: String?,
+        isTccStableAcrossRebuilds: Bool,
+        summary: String
+    ) {
+        self.kind = kind
+        self.signingAuthority = signingAuthority
+        self.teamIdentifier = teamIdentifier
+        self.isTccStableAcrossRebuilds = isTccStableAcrossRebuilds
+        self.summary = summary
+    }
+}
+
 public enum MacPermissionsService {
+    /// Evaluates whether a capture/media operation is allowed to proceed under the provided permission snapshot.
+    public static func evaluate(
+        operation: CaptureOperationKind,
+        statuses: [MacPermissionStatus] = allStatuses(),
+        hasRequestedScreenRecordingThisSession: Bool = false
+    ) -> PermissionGateDecision {
+        var stateByKind: [MacPermissionKind: MacPermissionState] = [:]
+        for status in statuses {
+            stateByKind[status.kind] = status.state
+        }
+
+        let missingRequired = operation.requiredPermissions.filter { stateByKind[$0] != .granted }
+        let missingRecommended = operation.recommendedPermissions.filter { stateByKind[$0] != .granted }
+        let isAllowed = missingRequired.isEmpty
+        let needsRelaunch = hasRequestedScreenRecordingThisSession && missingRequired.contains(.screenRecording)
+
+        let message: String
+        if isAllowed {
+            if missingRecommended.isEmpty {
+                message = "\(operation.displayName) ready."
+            } else {
+                let recNames = missingRecommended.map(\.title).joined(separator: ", ")
+                message = "\(operation.displayName) ready (optional: \(recNames))."
+            }
+        } else {
+            let reqNames = missingRequired.map(\.title).joined(separator: " and ")
+            if needsRelaunch {
+                message = "\(operation.displayName) requires \(reqNames). If already enabled in System Settings, relaunch FerroCapture."
+            } else {
+                message = "\(operation.displayName) cannot start until \(reqNames) is granted."
+            }
+        }
+
+        return PermissionGateDecision(
+            operation: operation,
+            isAllowed: isAllowed,
+            missingRequired: missingRequired,
+            missingRecommended: missingRecommended,
+            requiresRelaunchHint: needsRelaunch,
+            message: message
+        )
+    }
+
+    /// Inspects the bundle's macOS code signature to report whether TCC permissions will persist across rebuilds.
+    public static func inspectCodeSigning(bundleURL: URL = Bundle.main.bundleURL) -> CodeSigningInfo {
+        let standardized = bundleURL.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: standardized.path) else {
+            return CodeSigningInfo(
+                kind: .unsigned,
+                signingAuthority: nil,
+                teamIdentifier: nil,
+                isTccStableAcrossRebuilds: false,
+                summary: "Unsigned binary · macOS may not persist privacy permissions."
+            )
+        }
+
+        var staticCode: SecStaticCode?
+        let createStatus = SecStaticCodeCreateWithPath(standardized as CFURL, [], &staticCode)
+        guard createStatus == errSecSuccess, let code = staticCode else {
+            return CodeSigningInfo(
+                kind: .unsigned,
+                signingAuthority: nil,
+                teamIdentifier: nil,
+                isTccStableAcrossRebuilds: false,
+                summary: "Unsigned binary · macOS may not persist privacy permissions."
+            )
+        }
+
+        var infoCF: CFDictionary?
+        let infoStatus = SecCodeCopySigningInformation(
+            code,
+            SecCSFlags(rawValue: kSecCSSigningInformation),
+            &infoCF
+        )
+        guard infoStatus == errSecSuccess, let info = infoCF as? [String: Any] else {
+            return CodeSigningInfo(
+                kind: .unknown,
+                signingAuthority: nil,
+                teamIdentifier: nil,
+                isTccStableAcrossRebuilds: false,
+                summary: "Unable to verify code signature · permissions may reset after updates."
+            )
+        }
+
+        let rawFlags = (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+        let flags = SecCodeSignatureFlags(rawValue: rawFlags)
+        let teamId = info[kSecCodeInfoTeamIdentifier as String] as? String
+
+        var authority: String?
+        if let certs = info[kSecCodeInfoCertificates as String] as? [SecCertificate],
+           let leaf = certs.first,
+           let subject = SecCertificateCopySubjectSummary(leaf) as String? {
+            authority = subject
+        }
+
+        if flags.contains(.adhoc) {
+            return CodeSigningInfo(
+                kind: .adHoc,
+                signingAuthority: authority,
+                teamIdentifier: nil,
+                isTccStableAcrossRebuilds: false,
+                summary: "Ad-hoc dev build · macOS resets Screen Recording after each rebuild unless signed with a certificate."
+            )
+        }
+
+        if let auth = authority {
+            if auth.contains("Developer ID Application") {
+                return CodeSigningInfo(
+                    kind: .developerId,
+                    signingAuthority: auth,
+                    teamIdentifier: teamId,
+                    isTccStableAcrossRebuilds: true,
+                    summary: "Signed build (\(auth)) · macOS permissions persist across updates."
+                )
+            }
+            if auth.contains("Apple Development") {
+                return CodeSigningInfo(
+                    kind: .appleDevelopment,
+                    signingAuthority: auth,
+                    teamIdentifier: teamId,
+                    isTccStableAcrossRebuilds: true,
+                    summary: "Signed build (\(auth)) · macOS permissions persist across updates."
+                )
+            }
+            return CodeSigningInfo(
+                kind: .unknown,
+                signingAuthority: auth,
+                teamIdentifier: teamId,
+                isTccStableAcrossRebuilds: teamId != nil && !(teamId?.isEmpty ?? true),
+                summary: "Signed build (\(auth)) · macOS permissions persist across updates."
+            )
+        }
+
+        return CodeSigningInfo(
+            kind: .unsigned,
+            signingAuthority: nil,
+            teamIdentifier: nil,
+            isTccStableAcrossRebuilds: false,
+            summary: "Unsigned binary · macOS may not persist privacy permissions."
+        )
+    }
     /// Non-prompting live probe of a single macOS permission.
     public static func currentState(for kind: MacPermissionKind) -> MacPermissionState {
         switch kind {
