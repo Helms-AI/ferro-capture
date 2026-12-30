@@ -10,7 +10,7 @@ final class FerroCaptureCliTests: XCTestCase {
         let data = try XCTUnwrap(jsonStr.data(using: .utf8))
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(root["schema_version"] as? Int, 1)
-        XCTAssertEqual(root["version"] as? String, "0.2.0")
+        XCTAssertEqual(root["version"] as? String, "0.2.1")
         let commands = try XCTUnwrap(root["commands"] as? [[String: Any]])
         XCTAssertGreaterThanOrEqual(commands.count, 35)
         XCTAssertTrue(commands.contains { ($0["mcp_tool"] as? String) == "capture_region" })
@@ -32,7 +32,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let llms = AiNativeHelp.llmsCheatSheet()
         XCTAssertLessThan(llms.utf8.count, 2048, "help --llms must stay strictly under 2 KB (got \(llms.utf8.count) bytes)")
-        XCTAssertTrue(llms.contains("v0.2.0"))
+        XCTAssertTrue(llms.contains("v0.2.1"))
         XCTAssertTrue(llms.contains("ferro-capture help --json"))
     }
 
@@ -74,7 +74,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let initOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#))
         XCTAssertTrue(initOut.contains("ferro-capture"))
-        XCTAssertTrue(initOut.contains("0.2.0"))
+        XCTAssertTrue(initOut.contains("0.2.1"))
 
         let listOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#))
         XCTAssertTrue(listOut.contains("capture_region"))
@@ -408,5 +408,99 @@ final class FerroCaptureCliTests: XCTestCase {
         // Verify persisted audit.jsonl contains valid JSONL with harness == "MCP"
         let rawAudit = try String(contentsOf: tmpDir.appendingPathComponent("audit.jsonl"), encoding: .utf8)
         XCTAssertTrue(rawAudit.contains("\"harness\":\"MCP\""))
+    }
+
+    func testCliPreflightBlocksCaptureRecordAndPipelineWithoutPermissions() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-cli-perm-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        // Save a capture pipeline and a non-capture pipeline
+        let capturePipe = PipelineDefinition(
+            id: "perm-capture-pipe",
+            name: "Perm Capture Pipe",
+            enabled: true,
+            steps: ["Capture Region", "Auto-Redact Secrets"],
+            shortcut: "⌃⌥8"
+        )
+        let textOnlyPipe = PipelineDefinition(
+            id: "perm-text-pipe",
+            name: "Perm Text Pipe",
+            enabled: true,
+            steps: ["Auto-Redact Secrets"],
+            shortcut: "⌃⌥7"
+        )
+        try JSONEncoder().encode([capturePipe, textOnlyPipe]).write(to: tmpDir.appendingPathComponent("pipelines.json"))
+
+        // Create a dummy readable PNG for pipeline --path bypass test
+        let img = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 40, height: 40, hex: "#141923"))
+        let imgURL = tmpDir.appendingPathComponent("existing.png")
+        try XCTUnwrap(ImageStudioRenderer.encode(img, format: .png)).write(to: imgURL)
+
+        let deniedScreen: [MacPermissionStatus] = MacPermissionKind.allCases.map {
+            MacPermissionStatus(kind: $0, state: .notDetermined)
+        }
+        let allowAvPolicy = McpPolicyConfig(autoRedactPii: true, pulseTrayOnActivity: true, allowUpload: false, allowAv: true)
+        let dispatcherDenied = try CommandDispatcher(
+            vaultRoot: tmpDir,
+            policy: allowAvPolicy,
+            permissionProbe: { deniedScreen }
+        )
+
+        for cmd in ["capture-region", "capture-window", "capture-display"] {
+            let resp = dispatcherDenied.dispatch(command: cmd, args: [:])
+            XCTAssertFalse(resp.ok, "\(cmd) must fail closed without Screen Recording")
+            XCTAssertEqual(resp.error?.code, "PERMISSION_SCREEN_RECORDING_REQUIRED")
+            XCTAssertFalse((resp.error?.hint ?? "").isEmpty)
+            XCTAssertTrue(resp.error?.fixCommand?.contains("Privacy_ScreenCapture") == true)
+        }
+
+        // Both timed and persistent record-start fail closed
+        let timedRecord = dispatcherDenied.dispatch(command: "record-start", args: ["duration": "1"])
+        XCTAssertFalse(timedRecord.ok)
+        XCTAssertEqual(timedRecord.error?.code, "PERMISSION_SCREEN_RECORDING_REQUIRED")
+        XCTAssertTrue(timedRecord.error?.fixCommand?.contains("Privacy_ScreenCapture") == true)
+
+        let sessionRecord = dispatcherDenied.dispatch(command: "record-start", args: [:])
+        XCTAssertFalse(sessionRecord.ok)
+        XCTAssertEqual(sessionRecord.error?.code, "PERMISSION_SCREEN_RECORDING_REQUIRED")
+
+        // Pipeline with a capture step and no --path fails closed
+        let blockedPipe = dispatcherDenied.dispatch(command: "pipeline-run", args: ["id": "perm-capture-pipe"])
+        XCTAssertFalse(blockedPipe.ok)
+        XCTAssertEqual(blockedPipe.error?.code, "PERMISSION_SCREEN_RECORDING_REQUIRED")
+
+        // Pipeline with existing --path or no capture step still succeeds
+        let pipeWithPath = dispatcherDenied.dispatch(command: "pipeline-run", args: ["id": "perm-capture-pipe", "path": imgURL.path])
+        XCTAssertTrue(pipeWithPath.ok, pipeWithPath.toJSONString())
+
+        let pipeNoCapture = dispatcherDenied.dispatch(command: "pipeline-run", args: ["id": "perm-text-pipe"])
+        XCTAssertTrue(pipeNoCapture.ok, pipeNoCapture.toJSONString())
+
+        // Permissions command reports rich structured payload
+        let permsResp = dispatcherDenied.dispatch(command: "permissions", args: [:])
+        XCTAssertTrue(permsResp.ok)
+        let permsObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(permsResp.toJSONString().utf8)) as? [String: Any])
+        let permsData = try XCTUnwrap(permsObj["data"] as? [String: Any])
+        XCTAssertEqual(permsData["screenRecording"] as? Bool, false)
+        XCTAssertEqual(permsData["allRequiredGranted"] as? Bool, false)
+        let permsList = try XCTUnwrap(permsData["permissions"] as? [[String: Any]])
+        XCTAssertEqual(permsList.count, 5)
+        XCTAssertNotNil(permsData["codeSigning"] as? [String: Any])
+
+        // Screen Recording granted, Microphone denied -> record-start --mic true fails closed with PERMISSION_MICROPHONE_REQUIRED
+        let screenOnly: [MacPermissionStatus] = MacPermissionKind.allCases.map {
+            MacPermissionStatus(kind: $0, state: $0 == .screenRecording ? .granted : .denied)
+        }
+        let dispatcherScreenOnly = try CommandDispatcher(
+            vaultRoot: tmpDir,
+            policy: allowAvPolicy,
+            permissionProbe: { screenOnly }
+        )
+        let blockedMicRecord = dispatcherScreenOnly.dispatch(command: "record-start", args: ["mic": "true"])
+        XCTAssertFalse(blockedMicRecord.ok)
+        XCTAssertEqual(blockedMicRecord.error?.code, "PERMISSION_MICROPHONE_REQUIRED")
+        XCTAssertTrue(blockedMicRecord.error?.fixCommand?.contains("Privacy_Microphone") == true)
     }
 }

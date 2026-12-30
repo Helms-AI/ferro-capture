@@ -52,9 +52,9 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.0</string>
+	<string>0.2.1</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>
@@ -67,6 +67,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 	<string>FerroCapture uses the microphone only when you enable voice recording.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>FerroCapture uses the camera only when you enable the webcam overlay bubble.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>FerroCapture uses on-device Speech Recognition only when you generate video captions.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -184,12 +186,43 @@ else
   echo "    No FERRO_OAUTH_* client IDs provided; app will use BYO overrides or env vars."
 fi
 
-SIGN_ID="${FERRO_CODESIGN_IDENTITY:--}"
+SIGN_ID="${FERRO_CODESIGN_IDENTITY:-}"
+if [ -z "$SIGN_ID" ] && [ "${FERRO_AUTO_DEV_SIGN:-0}" = "1" ]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development:/{print $2; exit}' || true)"
+fi
+if [ -z "$SIGN_ID" ]; then
+  SIGN_ID="-"
+fi
+
+USE_HARDENED_RUNTIME=0
+if [ "$SIGN_ID" != "-" ]; then
+  case "$SIGN_ID" in
+    "Developer ID Application"*)
+      USE_HARDENED_RUNTIME=1
+      ;;
+    *)
+      if security find-identity -v -p codesigning 2>/dev/null | grep -F "$SIGN_ID" | grep -q "Developer ID Application"; then
+        USE_HARDENED_RUNTIME=1
+      fi
+      ;;
+  esac
+fi
+
 if [ "$SIGN_ID" = "-" ]; then
   echo "==> [4/4] Ad-hoc signing dist/FerroCapture.app..."
+  codesign --force --deep --sign - "$APP" >/dev/null
+elif [ "$USE_HARDENED_RUNTIME" -eq 1 ]; then
+  echo "==> [4/4] Signing inner binaries and dist/FerroCapture.app with Developer ID hardened runtime..."
+  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$CONTENTS/Resources/ferro-capture-core" >/dev/null
+  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$CONTENTS/Resources/ferro-capture" >/dev/null
+  codesign --force --deep --options runtime --timestamp --sign "$SIGN_ID" "$APP" >/dev/null
 else
-  echo "==> [4/4] Signing dist/FerroCapture.app with configured identity..."
+  echo "==> [4/4] Signing inner binaries and dist/FerroCapture.app with configured identity..."
+  codesign --force --sign "$SIGN_ID" "$CONTENTS/Resources/ferro-capture-core" >/dev/null
+  codesign --force --sign "$SIGN_ID" "$CONTENTS/Resources/ferro-capture" >/dev/null
+  codesign --force --deep --sign "$SIGN_ID" "$APP" >/dev/null
 fi
-codesign --force --deep --sign "$SIGN_ID" "$APP" >/dev/null
+
+codesign --verify --deep --strict "$APP"
 echo "BUNDLED OK: $APP"
 ls -lh "$CONTENTS/MacOS/FerroCapture" "$CONTENTS/Resources/ferro-capture-core" "$ROOT/plugin/runtime/ferro-capture-macos-arm64"

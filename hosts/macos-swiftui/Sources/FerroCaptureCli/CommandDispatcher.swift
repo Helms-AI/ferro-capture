@@ -80,16 +80,19 @@ public final class CommandDispatcher: @unchecked Sendable {
     private let uploadQueueURL: URL
     private let sessionURL: URL
     private let lastResultURL: URL
+    private let permissionProbe: @Sendable () -> [MacPermissionStatus]
 
     public init(
         vaultRoot: URL? = nil,
         policy: McpPolicyConfig = McpPolicyConfig(),
-        uploadService: StorageUploadService? = nil
+        uploadService: StorageUploadService? = nil,
+        permissionProbe: @escaping @Sendable () -> [MacPermissionStatus] = { MacPermissionsService.allStatuses() }
     ) throws {
         let store = try LocalVaultStore(rootDirectory: vaultRoot)
         self.vault = store
         self.policyGuard = McpPolicyGuard(policy: policy, stateDirectory: store.rootDirectory)
         self.recorder = ScreenRecorderCoordinator()
+        self.permissionProbe = permissionProbe
         self.hotkeysURL = store.rootDirectory.appendingPathComponent("hotkeys.json")
         self.pipelinesURL = store.rootDirectory.appendingPathComponent("pipelines.json")
         self.uploadQueueURL = store.rootDirectory.appendingPathComponent("upload-queue.json")
@@ -136,6 +139,15 @@ public final class CommandDispatcher: @unchecked Sendable {
             setup = try buildRecorderSetup(from: args)
         } catch {
             writeSessionFailure(message: error.localizedDescription)
+            return 1
+        }
+
+        let permDecision = MacPermissionsService.evaluate(
+            operation: .videoRecord(includeMic: setup.config.captureMic),
+            statuses: permissionProbe()
+        )
+        if !permDecision.isAllowed {
+            writeSessionFailure(message: permDecision.message)
             return 1
         }
 
@@ -218,6 +230,35 @@ public final class CommandDispatcher: @unchecked Sendable {
         }
     }
 
+    private func checkPermissions(for operation: CaptureOperationKind, cmd: String) -> CliEnvelope? {
+        let decision = MacPermissionsService.evaluate(operation: operation, statuses: permissionProbe())
+        guard !decision.isAllowed else { return nil }
+        let code: String
+        let fixURL: String
+        if decision.missingRequired.contains(.screenRecording) {
+            code = "PERMISSION_SCREEN_RECORDING_REQUIRED"
+            fixURL = MacPermissionKind.screenRecording.settingsURL.absoluteString
+        } else if decision.missingRequired.contains(.microphone) {
+            code = "PERMISSION_MICROPHONE_REQUIRED"
+            fixURL = MacPermissionKind.microphone.settingsURL.absoluteString
+        } else if decision.missingRequired.contains(.camera) {
+            code = "PERMISSION_CAMERA_REQUIRED"
+            fixURL = MacPermissionKind.camera.settingsURL.absoluteString
+        } else if decision.missingRequired.contains(.speechRecognition) {
+            code = "PERMISSION_SPEECH_RECOGNITION_REQUIRED"
+            fixURL = MacPermissionKind.speechRecognition.settingsURL.absoluteString
+        } else {
+            code = "PERMISSION_REQUIRED"
+            fixURL = MacPermissionKind.screenRecording.settingsURL.absoluteString
+        }
+        return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+            code: code,
+            message: safeMessage(decision.message),
+            hint: "Grant access in System Settings -> Privacy & Security, then relaunch FerroCapture if granting Screen Recording.",
+            fixCommand: "open '\(fixURL)'"
+        ))
+    }
+
     // MARK: - Command Routing
 
     private func execute(command cmd: String, args: [String: String], harness: String) -> CliEnvelope {
@@ -236,7 +277,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             let currentHotkeys = refreshHotkeys()
             let recording = currentRecordingStatus().isRecording
             let dto = StatusDTO(
-                version: "0.2.0",
+                version: "0.2.1",
                 coreBinary: "ferro-capture-core",
                 vaultCount: vault.allEntries().count,
                 storageProvidersEnabled: StorageProviderCatalog.defaultProviders(isAppleOS: true).count,
@@ -248,8 +289,20 @@ public final class CommandDispatcher: @unchecked Sendable {
             return CliEnvelope.success(command: cmd, encodable: dto)
 
         case "permissions", "capture-permissions":
-            struct PermDTO: Codable { let screenRecording: Bool }
-            return CliEnvelope.success(command: cmd, encodable: PermDTO(screenRecording: CaptureEngine.hasScreenRecordingPermission()))
+            struct PermDTO: Codable {
+                let screenRecording: Bool
+                let allRequiredGranted: Bool
+                let permissions: [MacPermissionStatus]
+                let codeSigning: CodeSigningInfo
+            }
+            let statuses = permissionProbe()
+            let screenGranted = statuses.first(where: { $0.kind == .screenRecording })?.state == .granted
+            return CliEnvelope.success(command: cmd, encodable: PermDTO(
+                screenRecording: screenGranted,
+                allRequiredGranted: screenGranted,
+                permissions: statuses,
+                codeSigning: MacPermissionsService.inspectCodeSigning()
+            ))
 
         case "list-displays", "capture-list-displays":
             return CliEnvelope.success(command: cmd, encodable: CaptureEngine.listDisplays())
@@ -259,6 +312,9 @@ public final class CommandDispatcher: @unchecked Sendable {
             return CliEnvelope.success(command: cmd, encodable: CaptureEngine.listWindows(limit: limit))
 
         case "capture-region", "capture-window", "capture-display":
+            if let blocked = checkPermissions(for: .stillCapture, cmd: cmd) {
+                return blocked
+            }
             let mode = cmd.replacingOccurrences(of: "capture-", with: "")
             let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
                 LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: mode, ext: "png")
@@ -781,6 +837,10 @@ public final class CommandDispatcher: @unchecked Sendable {
                 hint: "Check --region x,y,w,h, --display, --fps, and --codec (h264|hevc).",
                 fixCommand: "ferro-capture record-start --help --json"
             ))
+        }
+
+        if let blocked = checkPermissions(for: .videoRecord(includeMic: setup.config.captureMic), cmd: cmd) {
+            return blocked
         }
 
         // Single-shot timed recording: record -> finalize MP4 -> index in vault -> return RecordingResult.
@@ -1386,6 +1446,11 @@ public final class CommandDispatcher: @unchecked Sendable {
         }
 
         var activeImageURL: URL? = args["path"].map { URL(fileURLWithPath: $0) }
+        let needsLiveCapture = pipe.steps.contains { $0.lowercased().contains("capture") }
+            && (activeImageURL.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true)
+        if needsLiveCapture, let blocked = checkPermissions(for: .pipelineCapture, cmd: cmd) {
+            return blocked
+        }
         var ocrText = ""
         var redactedFindingsCount = 0
         var savedEntry: VaultEntry?

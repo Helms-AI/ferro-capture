@@ -32,8 +32,8 @@ struct CaptureHubScreen: View {
                             text: "Screen Recording needed",
                             color: theme.warning
                         )
-                        FerroActionButton(title: "Grant Access", height: 24, horizontalPadding: 10) {
-                            model.navigate("settings_capture")
+                        FerroActionButton(title: "Setup Permissions", height: 24, horizontalPadding: 10) {
+                            model.openPermissionsSheet(actionTitle: "Screen Capture")
                         }
                     }
                 } else {
@@ -46,6 +46,7 @@ struct CaptureHubScreen: View {
 
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(CaptureMode.allCases) { mode in
+                    let isLocked = !model.isScreenRecordingGranted && mode != .video4k
                     Button { handleModeTap(mode) } label: {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
@@ -69,7 +70,12 @@ struct CaptureHubScreen: View {
                                     .lineLimit(2)
                             }
                             Spacer(minLength: 4)
-                            HStack {
+                            HStack(spacing: 5) {
+                                if isLocked {
+                                    Image(systemName: "lock.fill")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(theme.warning)
+                                }
                                 Text(model.hotkeys.shortcut(for: mode.hotkeyAction))
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(theme.textMuted)
@@ -85,6 +91,7 @@ struct CaptureHubScreen: View {
                         .frame(maxWidth: .infinity, minHeight: 152, alignment: .topLeading)
                         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                        .opacity(isLocked ? 0.76 : 1.0)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -101,12 +108,15 @@ struct CaptureHubScreen: View {
                 }
                 HStack(spacing: 8) {
                     Text("Microphone").font(.system(size: 12)).foregroundStyle(theme.textPrimary)
-                    FerroToggleSwitch(isOn: model.micOn) { model.micOn.toggle() }
+                    FerroToggleSwitch(isOn: model.micOn) { model.toggleMicrophone() }
                 }
                 HStack(spacing: 8) {
                     Text("Webcam Bubble").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
                     FerroDropdown(
-                        selection: $model.webcamMode,
+                        selection: Binding(
+                            get: { model.webcamMode },
+                            set: { model.setWebcamMode($0) }
+                        ),
                         options: ["Circle", "Rounded", "Off"],
                         label: { $0 },
                         minWidth: 100,
