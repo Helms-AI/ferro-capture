@@ -1,6 +1,6 @@
 {
   "build": "sh ../scripts/bundle-macos.sh",
-  "test": "./runtime/ferro-capture --version",
+  "test": "sh ../scripts/verify-crossplatform-ci.sh",
   "output": [
     ".claude-plugin",
     ".codex-plugin",
