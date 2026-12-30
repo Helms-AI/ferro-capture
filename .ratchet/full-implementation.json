@@ -28,7 +28,7 @@
     "kind": "command",
     "command": "bash scripts/ratchet-completeness.sh",
     "baseline": 30,
-    "currentCeiling": 28,
+    "currentCeiling": 24,
     "target": 0
   },
   "adapter": {
@@ -78,7 +78,11 @@
         "Add AVVideoCodecType.proRes422 support in VideoRecorderEngine.swift and honor separateAudioTracks in FerroCoreBridge.swift"
       ],
       "expectedCeiling": 24,
-      "status": "pending"
+      "status": "merged",
+      "prNumber": 3,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/3",
+      "actualAfter": 24,
+      "mergedAt": "2026-12-30T01:19:03.877576Z"
     },
     {
       "id": "slice-03-zero-config-oauth-foundation",
@@ -92,7 +96,11 @@
         "Add Set Default button per connected provider in ScreensSettings.swift and author docs/OAUTH_APP_REGISTRATION.md with exact console registration steps for Google, Microsoft, Dropbox, and Box"
       ],
       "expectedCeiling": 20,
-      "status": "pending"
+      "status": "in_progress",
+      "branch": "feat/slice-03-zero-config-oauth-foundation",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-03-zero-config-oauth-foundation",
+      "workerName": "r-slice-03",
+      "startedAt": "2026-12-30T01:19:22.138845Z"
     },
     {
       "id": "slice-04-storage-providers-full-parity",
@@ -192,5 +200,5 @@
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T01:11:50.355465Z"
+  "updatedAt": "2026-12-30T01:19:22.138845Z"
 }
