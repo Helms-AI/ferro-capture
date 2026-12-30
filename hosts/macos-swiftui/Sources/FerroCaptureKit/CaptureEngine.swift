@@ -648,14 +648,21 @@ public final class LocalVaultStore: @unchecked Sendable {
         }
     }
 
-    public func removeEntry(withId id: String) throws -> Bool {
+    @discardableResult
+    public func removeEntry(withId id: String, deleteFile: Bool = true, permanent: Bool = false) throws -> Bool {
         try lock.withLock {
             guard let idx = entries.firstIndex(where: { $0.id == id }) else { return false }
             let removed = entries.remove(at: idx)
-            if let p = removed.filePath {
+            if deleteFile, let p = removed.filePath, FileManager.default.fileExists(atPath: p) {
                 let url = URL(fileURLWithPath: p)
-                if FileManager.default.fileExists(atPath: p) {
-                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                if permanent {
+                    try? FileManager.default.removeItem(at: url)
+                } else {
+                    do {
+                        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                    } catch {
+                        try? FileManager.default.removeItem(at: url)
+                    }
                 }
             }
             try persistLocked()

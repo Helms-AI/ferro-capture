@@ -682,9 +682,18 @@ struct SettingsShellScreen: View {
                         .foregroundStyle(theme.textMuted)
                 }
                 Spacer()
+                FerroActionButton(title: model.isTestingMcp ? "Testing…" : "Test MCP", height: 28) {
+                    model.testMcpConnection()
+                }
                 FerroActionButton(title: "Copy MCP Config", height: 28, isPrimary: true) {
                     model.copyMcpConfig()
                 }
+            }
+
+            if !model.mcpTestStatus.isEmpty {
+                Text(model.mcpTestStatus)
+                    .font(theme.monoFont(11))
+                    .foregroundStyle(model.mcpTestStatus.hasPrefix("MCP healthy") ? theme.success : theme.warning)
             }
 
             // 2-Column Install & AI-Native Help Card
@@ -797,32 +806,40 @@ struct SettingsShellScreen: View {
                     .background(theme.elevated.opacity(0.6))
                     .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 
-                    ForEach(model.auditLog) { row in
-                        HStack(spacing: 12) {
-                            Text(formatAuditTime(row.timeLabel))
-                                .font(theme.monoFont(11))
-                                .foregroundStyle(theme.textMuted)
-                                .lineLimit(1)
-                                .frame(width: 72, alignment: .leading)
-                            HStack { FerroCategoryTag(label: row.harness); Spacer(minLength: 0) }.frame(width: 96, alignment: .leading)
-                            Text(row.tool)
-                                .font(theme.monoFont(11.5))
-                                .foregroundStyle(theme.textPrimary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(width: 184, alignment: .leading)
-                            Text(row.target)
-                                .font(theme.monoFont(11))
-                                .foregroundStyle(theme.textSecondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            FerroStatusLabel(text: row.status, color: row.isWarning ? theme.warning : theme.success)
-                                .lineLimit(1)
-                                .frame(width: 130, alignment: .leading)
+                    if model.auditLog.isEmpty {
+                        Text("No CLI or MCP activity recorded yet.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textMuted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 20)
+                    } else {
+                        ForEach(model.auditLog) { row in
+                            HStack(spacing: 12) {
+                                Text(formatAuditTime(row.timeLabel))
+                                    .font(theme.monoFont(11))
+                                    .foregroundStyle(theme.textMuted)
+                                    .lineLimit(1)
+                                    .frame(width: 72, alignment: .leading)
+                                HStack { FerroCategoryTag(label: row.harness); Spacer(minLength: 0) }.frame(width: 96, alignment: .leading)
+                                Text(row.tool)
+                                    .font(theme.monoFont(11.5))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(width: 184, alignment: .leading)
+                                Text(row.target)
+                                    .font(theme.monoFont(11))
+                                    .foregroundStyle(theme.textSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                FerroStatusLabel(text: row.status, color: row.isWarning ? theme.warning : theme.success)
+                                    .lineLimit(1)
+                                    .frame(width: 130, alignment: .leading)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
