@@ -3,6 +3,19 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
+## [0.2.1] - 2026-12-30
+
+### Added
+- **Fail-Closed macOS Permissions, Relaunch & TCC Recovery (PR #25, PR #26):**
+  - Enforced fail-closed macOS permission gating across capture, recording, and CLI preflight, added the dedicated `Privacy & Security` Settings tab + drag-and-drop `FerroCapture.app` card, and added `NSSpeechRecognitionUsageDescription` to `Info.plist`.
+  - Added modal-sheet-safe relaunch, stale TCC `Reset Entry` action, first-mouse dragging on the app bundle chip, and single primary CTA hierarchy.
+- **Permissions Sheet Polish, Hardened-Runtime Signing & `.dmg` Packager (PR #27 `7cb97b2`):**
+  - Widened `MacPermissionsSheetView` to `680pt` and aligned `Reveal in Finder` / `Continue` cleanly to the right edge when permissions are ready.
+  - Updated `scripts/bundle-macos.sh` with `FERRO_AUTO_DEV_SIGN=1`, inner-binary-first signing (`ferro-capture-core`, `ferro-capture`), automatic `--options runtime --timestamp` for `Developer ID Application` identities, and `codesign --verify --deep --strict`.
+  - Added `scripts/package-macos-dmg.sh` creating compressed `UDZO` `.dmg` archives with optional signing and Apple `notarytool` + `stapler` integration.
+- **Cross-Platform Marketplace Vendoring (PR #28 `baa7fb8`):**
+  - Added `runtime/ferro-capture-linux-x86_64` (`100755`) to `plugin/vendor.json` `output` so `Helms-AI/ferro-marketplace` vendors both macOS and Linux runtime launchers.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

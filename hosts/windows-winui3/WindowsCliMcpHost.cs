@@ -110,7 +110,7 @@ public sealed record CliEnvelope(
 
 public static class WindowsAiNativeHelp
 {
-    public const string Version = "0.2.0";
+    public const string Version = "0.2.1";
 
     public static readonly IReadOnlyList<HelpCommandSpec> CommandSpecs =
     [
@@ -182,7 +182,7 @@ public static class WindowsAiNativeHelp
     }
 
     public static string LlmsCheatSheet() => string.Join('\n',
-        "# ferro-capture Windows CLI & MCP (v0.2.0)",
+        "# ferro-capture Windows CLI & MCP (v0.2.1)",
         "Local-first capture, segmented recording, rolling replay, offline OCR, PII redaction, hotkeys & stdio MCP.",
         "",
         "## Discovery",
