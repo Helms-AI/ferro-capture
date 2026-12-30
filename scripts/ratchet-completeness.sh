@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deterministic monotonic completeness ratchet for FerroCapture.
-# Runs 30 static/repo checks; prints each failing check with --verbose,
+# Runs 34 static/repo checks; prints each failing check with --verbose,
 # and ALWAYS prints the final integer count of remaining gaps on the last line.
 set -euo pipefail
 
@@ -42,7 +42,12 @@ has_re() {
 
 KIT_DIR="hosts/macos-swiftui/Sources/FerroCaptureKit"
 APP_DIR="hosts/macos-swiftui/Sources/FerroCapture"
+CLI_DIR="hosts/macos-swiftui/Sources/FerroCaptureCli"
+MACOS_SOURCES_DIR="hosts/macos-swiftui/Sources"
 STORAGE="$KIT_DIR/StorageProviders.swift"
+SETTINGS_STORE="$KIT_DIR/AppSettingsStore.swift"
+APP_ENTRY="$APP_DIR/FerroCaptureApp.swift"
+BUNDLE_MACOS="scripts/bundle-macos.sh"
 VIDEO_REC="$KIT_DIR/VideoRecorderEngine.swift"
 VIDEO_STUDIO="$KIT_DIR/VideoStudioEngine.swift"
 IMG_STUDIO="$KIT_DIR/ImageStudioEngine.swift"
@@ -297,6 +302,41 @@ if [[ -f ".rules/completeness-invariants.md" ]] && node .rules/sync.mjs --check 
   pass_check "rules-and-zero-lock"
 else
   fail_check "rules-and-zero-lock" ".rules/completeness-invariants.md missing or node .rules/sync.mjs --check failed"
+fi
+
+# 31. no-fake-studio-strings
+if has_re 'OneDrive & R2 Upload Pipeline|Take 1 · Intro & HUD|FerroCapture — Live Walkthrough|sk-live-1234567890abcdef' "$MACOS_SOURCES_DIR"; then
+  fail_check "no-fake-studio-strings" "Fake studio/demo string or sample API token literal found in $MACOS_SOURCES_DIR"
+else
+  pass_check "no-fake-studio-strings"
+fi
+
+# 32. cli-loads-mcp-policy
+if has_re 'mcp-policy\.json' "$CLI_DIR" \
+  && has_re 'loadPolicy|resolveProcessPolicy' "$CLI_DIR"; then
+  pass_check "cli-loads-mcp-policy"
+else
+  fail_check "cli-loads-mcp-policy" "$CLI_DIR does not load mcp-policy.json via loadPolicy/resolveProcessPolicy"
+fi
+
+# 33. default-editor-document-types
+if has_re 'CFBundleDocumentTypes' "$BUNDLE_MACOS" \
+  && has_re '<string>Editor</string>' "$BUNDLE_MACOS" \
+  && has_re 'func application\([^)]*open ' "$APP_ENTRY" \
+  && has_re '\.onOpenURL' "$APP_ENTRY"; then
+  pass_check "default-editor-document-types"
+else
+  fail_check "default-editor-document-types" "scripts/bundle-macos.sh missing CFBundleDocumentTypes/Editor role or FerroCaptureApp.swift missing open-URL handlers"
+fi
+
+# 34. post-capture-editor-and-video-clipboard-settings
+if has_re 'openInEditorAfterCapture' "$SETTINGS_STORE" \
+  && has_re 'autoCopyVideoToClipboard' "$SETTINGS_STORE" \
+  && has_re 'openInEditorAfterCapture' "$SCREENS_SETTINGS" \
+  && has_re 'autoCopyVideoToClipboard' "$SCREENS_SETTINGS"; then
+  pass_check "post-capture-editor-and-video-clipboard-settings"
+else
+  fail_check "post-capture-editor-and-video-clipboard-settings" "openInEditorAfterCapture or autoCopyVideoToClipboard missing from AppSettingsStore.swift or ScreensSettings.swift"
 fi
 
 if [[ "$VERBOSE" -eq 1 ]]; then
