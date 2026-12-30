@@ -1342,7 +1342,7 @@ public enum VideoExporter {
         nonisolated(unsafe) let unsafeAdaptor = adaptor
         nonisolated(unsafe) let unsafeAudioOutput = audioOutput
         nonisolated(unsafe) let unsafeAudioInput = audioInput
-        let unsafeCIContext = ciContext
+        nonisolated(unsafe) let unsafeCIContext = ciContext
 
         final class WriterCompletionState: @unchecked Sendable {
             private let lock = NSLock()

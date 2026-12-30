@@ -2089,6 +2089,30 @@ final class FerroCaptureAppModel {
         }
     }
 
+    private struct VideoTrackMetadata: Sendable {
+        let durationSec: Double
+        let width: Int?
+        let height: Int?
+    }
+
+    private nonisolated static func loadVideoMetadata(url: URL) async -> VideoTrackMetadata {
+        let asset = AVURLAsset(url: url)
+        let cmDuration = try? await asset.load(.duration)
+        let seconds = (cmDuration.map { CMTimeGetSeconds($0) }) ?? 0
+        let safeDur = seconds.isFinite && seconds > 0 ? seconds : 1.0
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let natural = try? await track.load(.naturalSize),
+              let transform = try? await track.load(.preferredTransform) else {
+            return VideoTrackMetadata(durationSec: safeDur, width: nil, height: nil)
+        }
+        let oriented = CGRect(origin: .zero, size: natural).applying(transform)
+        return VideoTrackMetadata(
+            durationSec: safeDur,
+            width: max(2, Int(abs(oriented.width).rounded())),
+            height: max(2, Int(abs(oriented.height).rounded()))
+        )
+    }
+
     func openVideoFile(url: URL) {
         videoIsPlaying = false
         videoPlayheadFraction = 0
@@ -2098,26 +2122,14 @@ final class FerroCaptureAppModel {
         videoWaveformPeaks = []
         loadWaveformPeaks(for: url)
         statusNotice = "Opened \(url.lastPathComponent)"
-        Task { [weak self] in
-            let asset = AVURLAsset(url: url)
-            let cmDuration = try? await asset.load(.duration)
-            let seconds = (cmDuration.map { CMTimeGetSeconds($0) }) ?? 0
-            let safeDur = seconds.isFinite && seconds > 0 ? seconds : 1.0
-            let track = try? await asset.loadTracks(withMediaType: .video).first
-            var dimsLabel = ""
-            if let track,
-               let natural = try? await track.load(.naturalSize),
-               let transform = try? await track.load(.preferredTransform) {
-                let rect = CGRect(origin: .zero, size: natural).applying(transform)
-                let w = max(2, Int(abs(rect.width).rounded()))
-                let h = max(2, Int(abs(rect.height).rounded()))
-                dimsLabel = " (\(w)×\(h))"
-            }
-            await MainActor.run {
-                guard let self, self.activeVideoURL == url else { return }
-                self.clipTimeline = ClipTimeline(sourceDurationSec: safeDur, initialLabel: url.lastPathComponent)
-                self.statusNotice = "Opened \(url.lastPathComponent)\(dimsLabel)"
-            }
+        Task { @MainActor [weak self] in
+            let meta = await FerroCaptureAppModel.loadVideoMetadata(url: url)
+            guard let self, self.activeVideoURL == url else { return }
+            let dimsLabel = (meta.width != nil && meta.height != nil)
+                ? " (\(meta.width!)×\(meta.height!))"
+                : ""
+            self.clipTimeline = ClipTimeline(sourceDurationSec: meta.durationSec, initialLabel: url.lastPathComponent)
+            self.statusNotice = "Opened \(url.lastPathComponent)\(dimsLabel)"
         }
     }
 
@@ -2148,19 +2160,13 @@ final class FerroCaptureAppModel {
         let kfs = recorder.cursorTelemetry.generateAutoZoomKeyframes() + cursorTelemetry.generateAutoZoomKeyframes()
         let focusX = kfs.last?.focusX ?? 0.5
         let focusY = kfs.last?.focusY ?? 0.5
-        Task { [weak self] in
-            let asset = AVURLAsset(url: url)
-            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-                  let natural = try? await track.load(.naturalSize),
-                  let transform = try? await track.load(.preferredTransform) else {
-                await MainActor.run {
-                    self?.statusNotice = "Could not read video track dimensions for 9:16 reframe"
-                }
+        Task { @MainActor [weak self] in
+            let meta = await FerroCaptureAppModel.loadVideoMetadata(url: url)
+            guard let self, self.activeVideoURL == url else { return }
+            guard let srcW = meta.width, let srcH = meta.height else {
+                self.statusNotice = "Could not read video track dimensions for 9:16 reframe"
                 return
             }
-            let oriented = CGRect(origin: .zero, size: natural).applying(transform)
-            let srcW = max(2, Int(abs(oriented.width).rounded()))
-            let srcH = max(2, Int(abs(oriented.height).rounded()))
             let crop = DynamicReframer.vertical9x16(
                 sourceWidth: srcW,
                 sourceHeight: srcH,
@@ -2174,12 +2180,9 @@ final class FerroCaptureAppModel {
                 focusX: focusX,
                 focusY: focusY
             )
-            await MainActor.run {
-                guard let self, self.activeVideoURL == url else { return }
-                self.videoReframeCropNormalized = normalized
-                self.videoReframeSummary = "9:16 crop: \(crop.width)×\(crop.height) @ (\(crop.x), \(crop.y)) from \(srcW)×\(srcH)"
-                self.statusNotice = self.videoReframeSummary
-            }
+            self.videoReframeCropNormalized = normalized
+            self.videoReframeSummary = "9:16 crop: \(crop.width)×\(crop.height) @ (\(crop.x), \(crop.y)) from \(srcW)×\(srcH)"
+            self.statusNotice = self.videoReframeSummary
         }
     }
 
