@@ -237,7 +237,38 @@ struct SettingsShellScreen: View {
                             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
                     }
                     HStack { Text("Include window shadow").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeWindowShadow) { model.includeWindowShadow.toggle() } }
-                    HStack { Text("Auto-copy to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyToClipboard) { model.autoCopyToClipboard.toggle() } }
+                    HStack { Text("Open captures in Studio editor").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openInEditorAfterCapture) { model.openInEditorAfterCapture.toggle() } }
+                    HStack { Text("Auto-copy screenshots to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyToClipboard) { model.autoCopyToClipboard.toggle() } }
+                    HStack { Text("Auto-copy recordings & files to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyVideoToClipboard) { model.autoCopyVideoToClipboard.toggle() } }
+
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Default Image Editor")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(theme.textPrimary)
+                            Spacer()
+                            FerroStatusLabel(
+                                text: model.defaultEditorStatus.statusSummary,
+                                color: model.defaultEditorStatus.isDefaultForAll ? theme.success : theme.textMuted
+                            )
+                        }
+                        HStack(spacing: 8) {
+                            FerroActionButton(
+                                title: model.isSettingDefaultEditor ? "Registering…" : "Set as Default Image Editor",
+                                height: 28,
+                                fullWidth: true
+                            ) {
+                                model.setAsDefaultImageEditor()
+                            }
+                            .disabled(model.isSettingDefaultEditor)
+                            .opacity(model.isSettingDefaultEditor ? 0.6 : 1.0)
+                        }
+                    }
+                    .onAppear {
+                        model.refreshDefaultEditorStatus()
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .topLeading)

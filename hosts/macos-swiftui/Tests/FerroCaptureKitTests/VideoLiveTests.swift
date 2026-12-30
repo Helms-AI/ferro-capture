@@ -956,4 +956,109 @@ final class VideoLiveTests: XCTestCase {
         let trackDuration = try await asset.load(.duration)
         XCTAssertGreaterThan(CMTimeGetSeconds(trackDuration), 1.4)
     }
+
+    // MARK: - 22. Stage 1A: Per-Track Audio Waveforms & Export Playback Speed Multiplier
+
+    private func makeDualTrackAudioMovieURL(
+        durationSec: Double = 2.0,
+        sampleRate: Double = 44_100
+    ) async throws -> URL {
+        let track1URL = try makeTestAudioFileWithSilence(sampleRate: sampleRate, tone1Sec: 1.0, silenceSec: 1.0, tone2Sec: 0.0)
+        let track2URL = try makeTestAudioFileWithSilence(sampleRate: sampleRate, tone1Sec: 0.0, silenceSec: 1.0, tone2Sec: 1.0)
+        defer {
+            try? FileManager.default.removeItem(at: track1URL)
+            try? FileManager.default.removeItem(at: track2URL)
+        }
+
+        let comp = AVMutableComposition()
+        let a1 = AVURLAsset(url: track1URL)
+        let a2 = AVURLAsset(url: track2URL)
+        let t1 = try await a1.loadTracks(withMediaType: .audio)[0]
+        let t2 = try await a2.loadTracks(withMediaType: .audio)[0]
+        let range = CMTimeRange(start: .zero, duration: CMTime(seconds: durationSec, preferredTimescale: 600))
+
+        let c1 = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: 1)!
+        let c2 = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: 2)!
+        try c1.insertTimeRange(range, of: t1, at: .zero)
+        try c2.insertTimeRange(range, of: t2, at: .zero)
+
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-dual-audio-\(UUID().uuidString).mov")
+        guard let session = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetPassthrough) else {
+            throw NSError(domain: "FerroCaptureTests", code: 1)
+        }
+        session.outputURL = outURL
+        session.outputFileType = .mov
+        if #available(macOS 15.0, *) {
+            try await session.export(to: outURL, as: .mov)
+        } else {
+            await withCheckedContinuation { cont in
+                session.exportAsynchronously { cont.resume() }
+            }
+        }
+        return outURL
+    }
+
+    func testAudioWaveformExtractorSeparateSystemAndMicTracks() async throws {
+        // Dual-track file: system track loud in first half, mic track loud in second half
+        let dualURL = try await makeDualTrackAudioMovieURL(durationSec: 2.0)
+        defer { try? FileManager.default.removeItem(at: dualURL) }
+
+        let tracks = await AudioWaveformExtractor.extractTrackPeaks(from: dualURL, bucketCount: 32)
+        XCTAssertEqual(tracks.systemPeaks.count, 32)
+        XCTAssertEqual(tracks.micPeaks.count, 32)
+
+        let sysFirstHalf = tracks.systemPeaks[0..<12].reduce(0, +) / 12.0
+        let sysSecondHalf = tracks.systemPeaks[20..<32].reduce(0, +) / 12.0
+        XCTAssertGreaterThan(sysFirstHalf, 0.4)
+        XCTAssertLessThan(sysSecondHalf, 0.08)
+
+        let micFirstHalf = tracks.micPeaks[0..<12].reduce(0, +) / 12.0
+        let micSecondHalf = tracks.micPeaks[20..<32].reduce(0, +) / 12.0
+        XCTAssertLessThan(micFirstHalf, 0.08)
+        XCTAssertGreaterThan(micSecondHalf, 0.4)
+
+        // Single-track file populates systemPeaks and leaves micPeaks empty
+        let singleURL = try makeTestAudioFileWithSilence(tone1Sec: 1.0, silenceSec: 0.5, tone2Sec: 0.5)
+        defer { try? FileManager.default.removeItem(at: singleURL) }
+        let singleTracks = await AudioWaveformExtractor.extractTrackPeaks(from: singleURL, bucketCount: 24)
+        XCTAssertEqual(singleTracks.systemPeaks.count, 24)
+        XCTAssertTrue(singleTracks.micPeaks.isEmpty)
+
+        // Video-only file leaves both tracks empty
+        let videoOnlyURL = try await makeTestVideoURL(durationSec: 1.0, width: 160, height: 120, fps: 10)
+        defer { try? FileManager.default.removeItem(at: videoOnlyURL) }
+        let noTracks = await AudioWaveformExtractor.extractTrackPeaks(from: videoOnlyURL, bucketCount: 24)
+        XCTAssertTrue(noTracks.systemPeaks.isEmpty)
+        XCTAssertTrue(noTracks.micPeaks.isEmpty)
+    }
+
+    func testVideoExporterAppliesPlaybackSpeedMultiplier() async throws {
+        XCTAssertEqual(VideoExporter.parseSpeedMultiplier("0.5×"), 0.5, accuracy: 0.001)
+        XCTAssertEqual(VideoExporter.parseSpeedMultiplier("1.0×"), 1.0, accuracy: 0.001)
+        XCTAssertEqual(VideoExporter.parseSpeedMultiplier("1.5×"), 1.5, accuracy: 0.001)
+        XCTAssertEqual(VideoExporter.parseSpeedMultiplier("2.0×"), 2.0, accuracy: 0.001)
+        XCTAssertEqual(VideoExporter.parseSpeedMultiplier("invalid"), 1.0, accuracy: 0.001)
+
+        let srcURL = try await makeTestVideoURL(durationSec: 2.0, width: 320, height: 180, fps: 10)
+        defer { try? FileManager.default.removeItem(at: srcURL) }
+
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-speed-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+
+        let timeline = ClipTimeline(sourceDurationSec: 2.0)
+        let res = try await VideoExporter.export(
+            sourceURL: srcURL,
+            to: outURL,
+            timeline: timeline,
+            format: .mp4H264,
+            playbackSpeedMultiplier: 2.0
+        )
+        XCTAssertEqual(res.durationSec, 1.0, accuracy: 0.25)
+
+        let asset = AVURLAsset(url: outURL)
+        let cmDur = try await asset.load(.duration)
+        XCTAssertEqual(CMTimeGetSeconds(cmDur), 1.0, accuracy: 0.25)
+    }
 }

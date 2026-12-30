@@ -1,8 +1,34 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class FerroCaptureAppDelegate: NSObject, NSApplicationDelegate {
+    private var pendingURLs: [URL] = []
+    private var openHandler: ((URL) -> Void)?
+
+    func attachOpenHandler(_ handler: @escaping (URL) -> Void) {
+        openHandler = handler
+        let queued = pendingURLs
+        pendingURLs.removeAll()
+        for url in queued {
+            handler(url)
+        }
+    }
+
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if let openHandler {
+                openHandler(url)
+            } else {
+                pendingURLs.append(url)
+            }
+        }
+    }
+}
+
 @main
 struct FerroCaptureApp: App {
+    @NSApplicationDelegateAdaptor(FerroCaptureAppDelegate.self) private var appDelegate
     @State private var model = FerroCaptureAppModel()
     @State private var trayController: TrayMenuController?
 
@@ -17,11 +43,16 @@ struct FerroCaptureApp: App {
                 .environment(\.uiTheme, model.theme)
                 .preferredColorScheme(model.theme.isDark ? .dark : .light)
                 .frame(minWidth: 1080, minHeight: 680)
+                .onOpenURL { url in
+                    model.handleOpenedFileURL(url)
+                }
                 .onAppear {
+                    appDelegate.attachOpenHandler { [model] url in
+                        model.handleOpenedFileURL(url)
+                    }
                     if trayController == nil {
-                        let tray = TrayMenuController(model: model) {
-                            NSApp.activate(ignoringOtherApps: true)
-                            NSApp.windows.first?.makeKeyAndOrderFront(nil)
+                        let tray = TrayMenuController(model: model) { [model] in
+                            model.bringMainWindowForward()
                         }
                         trayController = tray
                         model.onTrayStateChanged = { [weak tray] in
