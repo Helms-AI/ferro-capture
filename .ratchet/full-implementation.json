@@ -28,7 +28,7 @@
     "kind": "command",
     "command": "bash scripts/ratchet-completeness.sh",
     "baseline": 30,
-    "currentCeiling": 13,
+    "currentCeiling": 10,
     "target": 0
   },
   "adapter": {
@@ -162,11 +162,15 @@
         "Add unit tests verifying dropShadow, aspectRatio, cropNormalized, and text annotation rendering"
       ],
       "expectedCeiling": 10,
-      "status": "in_progress",
+      "status": "merged",
       "branch": "feat/slice-06-image-studio-complete",
       "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-06-image-studio-complete",
       "workerName": "r-slice-06",
-      "startedAt": "2026-12-30T01:37:21.349624Z"
+      "prNumber": 7,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/7",
+      "actualAfter": 10,
+      "startedAt": "2026-12-30T01:37:21.349624Z",
+      "mergedAt": "2026-12-30T01:42:35.864886Z"
     },
     {
       "id": "slice-07-video-studio-complete",
@@ -180,7 +184,11 @@
         "Add VideoLiveTests verifying dynamic reframe crop, bitrate sizing, and real source dimension handling"
       ],
       "expectedCeiling": 7,
-      "status": "pending"
+      "status": "in_progress",
+      "branch": "feat/slice-07-video-studio-complete",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-07-video-studio-complete",
+      "workerName": "r-slice-07",
+      "startedAt": "2026-12-30T01:42:44.251549Z"
     },
     {
       "id": "slice-08-ai-studio-streaming-and-proposals",
@@ -224,5 +232,5 @@
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T01:37:21.349624Z"
+  "updatedAt": "2026-12-30T01:42:44.251549Z"
 }

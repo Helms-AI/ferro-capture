@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import CoreImage
 import CoreMedia
 import Foundation
 import ImageIO
@@ -209,6 +210,35 @@ public enum DynamicReframer {
         let clampedX = min(max(0, sourceWidth - evenW), max(0, raw.x))
         let clampedY = min(max(0, sourceHeight - evenH), max(0, raw.y))
         return ReframeCropRect(x: clampedX, y: clampedY, width: evenW, height: evenH)
+    }
+
+    /// Computes a normalized `[0, 1]` crop rect matching encoder-safe even pixel dimensions.
+    public static func normalizedCrop(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        targetAspect: Double,
+        focusX: Double,
+        focusY: Double
+    ) -> CGRect {
+        let srcW = max(2, sourceWidth)
+        let srcH = max(2, sourceHeight)
+        let raw = cropRect(
+            sourceWidth: srcW,
+            sourceHeight: srcH,
+            targetAspect: targetAspect,
+            focusX: focusX,
+            focusY: focusY
+        )
+        let evenW = max(2, raw.width & ~1)
+        let evenH = max(2, raw.height & ~1)
+        let clampedX = min(max(0, srcW - evenW), max(0, raw.x))
+        let clampedY = min(max(0, srcH - evenH), max(0, raw.y))
+        return CGRect(
+            x: Double(clampedX) / Double(srcW),
+            y: Double(clampedY) / Double(srcH),
+            width: Double(evenW) / Double(srcW),
+            height: Double(evenH) / Double(srcH)
+        )
     }
 
     /// Generates a sequence of crop rects matching each Auto-Zoom keyframe.
@@ -814,8 +844,34 @@ public enum VideoExportError: Error, LocalizedError, Sendable, Equatable {
 }
 
 public enum VideoExporter {
+    /// Resolves decimal byte budget from the Video Studio Size Target label.
+    /// Returns `nil` for `"Original Quality"` (uncapped).
+    public static func maxBytes(forSizeTargetLabel label: String) -> Int? {
+        let lower = label.lowercased()
+        if lower.contains("github") { return 10_000_000 }
+        if lower.contains("discord") { return 25_000_000 }
+        if lower.contains("slack") { return 8_000_000 }
+        return nil
+    }
+
+    /// Computes target `AVVideoAverageBitRateKey` in bits/sec so total output fits under `maxBytes`
+    /// with 10% container/muxing headroom after reserving `audioBitrateBps`.
+    /// Returns `nil` when `maxBytes` is `nil` or non-positive (`Original Quality`).
+    public static func targetVideoBitrateBps(
+        maxBytes: Int?,
+        durationSec: Double,
+        audioBitrateBps: Int = 128_000
+    ) -> Int? {
+        guard let maxBytes, maxBytes > 0 else { return nil }
+        let safeDuration = max(0.5, durationSec)
+        let totalBudgetBps = (Double(maxBytes) * 8.0 * 0.90) / safeDuration
+        let videoBps = totalBudgetBps - Double(max(0, audioBitrateBps))
+        return min(50_000_000, max(200_000, Int(videoBps.rounded())))
+    }
+
     /// Exports a real recorded video URL honoring clip trim/split segments, speed multipliers,
-    /// muted segments, optional 9:16 crop (`AVMutableVideoComposition`), and real frame extraction
+    /// muted segments, optional 9:16 crop (`AVMutableVideoComposition`), optional frame-blend
+    /// `motionBlur`, bitrate target (`AVVideoAverageBitRateKey`), and real frame extraction
     /// via `AVAssetImageGenerator` into `SmartGifEncoder`.
     ///
     /// `reframeCrop` accepts either normalized `[0, 1]` coordinates or pixel coordinates.
@@ -829,7 +885,9 @@ public enum VideoExporter {
         gifFPS: Double = 10,
         maxGifFrames: Int = 120,
         autoZoomKeyframes: [AutoZoomKeyframe] = [],
-        cursorSmoothing: Double = 0.0
+        cursorSmoothing: Double = 0.0,
+        motionBlur: Bool = false,
+        targetMaxBytes: Int? = nil
     ) async throws -> VideoExportResult {
         guard FileManager.default.fileExists(atPath: sourceURL.path) else {
             throw VideoExportError.sourceNotFound(sourceURL.path)
@@ -1073,18 +1131,61 @@ public enum VideoExporter {
             )
         }
 
+        let resolvedMaxBytes: Int? = targetMaxBytes ?? sizeTarget.map {
+            switch $0 {
+            case .slack: return 8_000_000
+            case .github: return 10_000_000
+            case .discord: return 25_000_000
+            }
+        }
+        let targetAudioBps = compAudioTrack != nil ? 128_000 : 0
+        let targetVideoBps = targetVideoBitrateBps(
+            maxBytes: resolvedMaxBytes,
+            durationSec: totalDurationSec,
+            audioBitrateBps: targetAudioBps
+        )
+
+        let fileType: AVFileType = (format == .movHevc) ? .mov : .mp4
+        let avCodec: AVVideoCodecType = (format == .movHevc) ? .hevc : .h264
+
+        if targetVideoBps != nil || motionBlur {
+            try await exportWithAssetWriter(
+                composition: composition,
+                videoTrack: compVideoTrack,
+                audioTrack: compAudioTrack,
+                videoComposition: videoComposition,
+                outputURL: outputURL,
+                fileType: fileType,
+                codec: avCodec,
+                width: outputW,
+                height: outputH,
+                fps: safeFPS,
+                averageBitrateBps: targetVideoBps,
+                motionBlur: motionBlur
+            )
+            let attrs = try FileManager.default.attributesOfItem(atPath: outputURL.path)
+            let bytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            let fits = resolvedMaxBytes.map { bytes <= Int64($0) } ?? true
+            return VideoExportResult(
+                fileURL: outputURL,
+                format: format,
+                durationSec: totalDurationSec,
+                byteCount: bytes,
+                width: outputW,
+                height: outputH,
+                frameCount: nil,
+                fitsBudget: fits
+            )
+        }
+
         let preferredPreset: String
-        let fileType: AVFileType
         switch format {
         case .mp4H264:
             preferredPreset = AVAssetExportPresetHighestQuality
-            fileType = .mp4
         case .movHevc:
             preferredPreset = AVAssetExportPresetHEVCHighestQuality
-            fileType = .mov
         case .smartGif:
             preferredPreset = AVAssetExportPresetHighestQuality
-            fileType = .mp4
         }
 
         let isCompatible = await AVAssetExportSession.compatibility(
@@ -1117,6 +1218,242 @@ public enum VideoExporter {
             frameCount: nil,
             fitsBudget: true
         )
+    }
+
+    private static func exportWithAssetWriter(
+        composition: AVMutableComposition,
+        videoTrack: AVMutableCompositionTrack,
+        audioTrack: AVMutableCompositionTrack?,
+        videoComposition: AVMutableVideoComposition?,
+        outputURL: URL,
+        fileType: AVFileType,
+        codec: AVVideoCodecType,
+        width: Int,
+        height: Int,
+        fps: Int,
+        averageBitrateBps: Int?,
+        motionBlur: Bool
+    ) async throws {
+        let reader = try AVAssetReader(asset: composition)
+        let readerVideoSettings: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
+        ]
+        let videoOutput: AVAssetReaderOutput
+        if let videoComposition {
+            let vco = AVAssetReaderVideoCompositionOutput(
+                videoTracks: [videoTrack],
+                videoSettings: readerVideoSettings
+            )
+            vco.videoComposition = videoComposition
+            vco.alwaysCopiesSampleData = false
+            videoOutput = vco
+        } else {
+            let to = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: readerVideoSettings)
+            to.alwaysCopiesSampleData = false
+            videoOutput = to
+        }
+        guard reader.canAdd(videoOutput) else {
+            throw VideoExportError.exportFailed("Cannot attach video reader output.")
+        }
+        reader.add(videoOutput)
+
+        var audioOutput: AVAssetReaderTrackOutput?
+        if let audioTrack {
+            let ao = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: 44_100,
+                AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsNonInterleaved: false,
+                AVLinearPCMIsBigEndianKey: false,
+            ])
+            ao.alwaysCopiesSampleData = false
+            if reader.canAdd(ao) {
+                reader.add(ao)
+                audioOutput = ao
+            }
+        }
+
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: fileType)
+        writer.shouldOptimizeForNetworkUse = true
+
+        var compressionProps: [String: Any] = [
+            AVVideoExpectedSourceFrameRateKey: fps,
+        ]
+        if let averageBitrateBps {
+            compressionProps[AVVideoAverageBitRateKey] = averageBitrateBps
+            compressionProps[AVVideoMaxKeyFrameIntervalKey] = max(1, fps * 2)
+        }
+        let writerVideoSettings: [String: Any] = [
+            AVVideoCodecKey: codec.rawValue,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: compressionProps,
+        ]
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: writerVideoSettings)
+        videoInput.expectsMediaDataInRealTime = false
+        let adaptorAttrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+        ]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: videoInput,
+            sourcePixelBufferAttributes: adaptorAttrs
+        )
+        guard writer.canAdd(videoInput) else {
+            throw VideoExportError.exportFailed("Cannot attach video writer input.")
+        }
+        writer.add(videoInput)
+
+        var audioInput: AVAssetWriterInput?
+        if audioOutput != nil {
+            let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 44_100,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 128_000,
+            ])
+            ai.expectsMediaDataInRealTime = false
+            if writer.canAdd(ai) {
+                writer.add(ai)
+                audioInput = ai
+            }
+        }
+
+        guard reader.startReading() else {
+            throw VideoExportError.exportFailed(reader.error?.localizedDescription ?? "AVAssetReader failed to start.")
+        }
+        guard writer.startWriting() else {
+            reader.cancelReading()
+            throw VideoExportError.exportFailed(writer.error?.localizedDescription ?? "AVAssetWriter failed to start.")
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        let ciContext: CIContext? = motionBlur ? CIContext(options: [.cacheIntermediates: false]) : nil
+        let targetRect = CGRect(x: 0, y: 0, width: width, height: height)
+
+        let queue = DispatchQueue(label: "ai.ferro.capture.video-writer")
+        nonisolated(unsafe) let unsafeReader = reader
+        nonisolated(unsafe) let unsafeWriter = writer
+        nonisolated(unsafe) let unsafeVideoOutput = videoOutput
+        nonisolated(unsafe) let unsafeVideoInput = videoInput
+        nonisolated(unsafe) let unsafeAdaptor = adaptor
+        nonisolated(unsafe) let unsafeAudioOutput = audioOutput
+        nonisolated(unsafe) let unsafeAudioInput = audioInput
+        let unsafeCIContext = ciContext
+
+        final class WriterCompletionState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var videoDone = false
+            private var audioDone = false
+            private var resumed = false
+            private var previousFrame: CIImage?
+
+            init(hasAudio: Bool) {
+                self.audioDone = !hasAudio
+            }
+
+            func updatePreviousFrame(_ image: CIImage?) -> CIImage? {
+                lock.lock()
+                defer { lock.unlock() }
+                let prev = previousFrame
+                previousFrame = image
+                return prev
+            }
+
+            func markVideoDone() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                videoDone = true
+                if videoDone && audioDone && !resumed {
+                    resumed = true
+                    return true
+                }
+                return false
+            }
+
+            func markAudioDone() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                audioDone = true
+                if videoDone && audioDone && !resumed {
+                    resumed = true
+                    return true
+                }
+                return false
+            }
+        }
+
+        let state = WriterCompletionState(hasAudio: audioInput != nil && audioOutput != nil)
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let finalizeIfReady: @Sendable () -> Void = {
+                unsafeWriter.finishWriting {
+                    if unsafeWriter.status == .completed {
+                        continuation.resume(returning: ())
+                    } else {
+                        let msg = unsafeWriter.error?.localizedDescription ?? unsafeReader.error?.localizedDescription ?? "Writer failed"
+                        continuation.resume(throwing: VideoExportError.exportFailed(msg))
+                    }
+                }
+            }
+
+            unsafeVideoInput.requestMediaDataWhenReady(on: queue) {
+                while unsafeVideoInput.isReadyForMoreMediaData {
+                    guard let sample = unsafeVideoOutput.copyNextSampleBuffer() else {
+                        unsafeVideoInput.markAsFinished()
+                        if state.markVideoDone() {
+                            finalizeIfReady()
+                        }
+                        return
+                    }
+                    let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                    guard let srcBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+                    if motionBlur,
+                       let ctx = unsafeCIContext,
+                       let pool = unsafeAdaptor.pixelBufferPool {
+                        let current = CIImage(cvPixelBuffer: srcBuffer).cropped(to: targetRect)
+                        let prev = state.updatePreviousFrame(current)
+                        var dstBuffer: CVPixelBuffer?
+                        if CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &dstBuffer) == kCVReturnSuccess,
+                           let outBuf = dstBuffer {
+                            let composed: CIImage
+                            if let prev,
+                               let blend = CIFilter(name: "CIDissolveTransition", parameters: [
+                                   kCIInputImageKey: prev,
+                                   kCIInputTargetImageKey: current,
+                                   kCIInputTimeKey: 0.72,
+                               ])?.outputImage {
+                                composed = blend.cropped(to: targetRect)
+                            } else {
+                                composed = current
+                            }
+                            ctx.render(composed, to: outBuf, bounds: targetRect, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+                            unsafeAdaptor.append(outBuf, withPresentationTime: pts)
+                            continue
+                        }
+                    }
+                    unsafeAdaptor.append(srcBuffer, withPresentationTime: pts)
+                }
+            }
+
+            if unsafeAudioOutput != nil, unsafeAudioInput != nil {
+                unsafeAudioInput?.requestMediaDataWhenReady(on: queue) {
+                    while let ai = unsafeAudioInput, let ao = unsafeAudioOutput, ai.isReadyForMoreMediaData {
+                        guard let sample = ao.copyNextSampleBuffer() else {
+                            ai.markAsFinished()
+                            if state.markAudioDone() {
+                                finalizeIfReady()
+                            }
+                            return
+                        }
+                        ai.append(sample)
+                    }
+                }
+            }
+        }
     }
 
     private static func generateImage(generator: AVAssetImageGenerator, at time: CMTime) async throws -> CGImage {

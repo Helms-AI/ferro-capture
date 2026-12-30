@@ -852,14 +852,71 @@ private struct LiveVideoPlayerSurface: NSViewRepresentable {
     let isPlaying: Bool
     let playbackRate: Float
     let seekFraction: Double
+    let isScrubbing: Bool
     var onDurationLoaded: ((Double) -> Void)? = nil
+    var onPlayheadChanged: ((Double) -> Void)? = nil
+    var onPlaybackEnded: (() -> Void)? = nil
+
+    private final class PlayerObserverBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var timeObserverToken: Any?
+        private var timeObserverPlayer: AVPlayer?
+        private var endObserver: NSObjectProtocol?
+
+        func replace(
+            timeObserverToken: Any?,
+            timeObserverPlayer: AVPlayer?,
+            endObserver: NSObjectProtocol?
+        ) {
+            let old = swap(
+                timeObserverToken: timeObserverToken,
+                timeObserverPlayer: timeObserverPlayer,
+                endObserver: endObserver
+            )
+            Self.detach(old)
+        }
+
+        func removeAll() {
+            let old = swap(timeObserverToken: nil, timeObserverPlayer: nil, endObserver: nil)
+            Self.detach(old)
+        }
+
+        private func swap(
+            timeObserverToken: Any?,
+            timeObserverPlayer: AVPlayer?,
+            endObserver: NSObjectProtocol?
+        ) -> (Any?, AVPlayer?, NSObjectProtocol?) {
+            lock.lock()
+            defer { lock.unlock() }
+            let previous = (self.timeObserverToken, self.timeObserverPlayer, self.endObserver)
+            self.timeObserverToken = timeObserverToken
+            self.timeObserverPlayer = timeObserverPlayer
+            self.endObserver = endObserver
+            return previous
+        }
+
+        private static func detach(_ tuple: (Any?, AVPlayer?, NSObjectProtocol?)) {
+            if let token = tuple.0, let player = tuple.1 {
+                player.removeTimeObserver(token)
+            }
+            if let endObs = tuple.2 {
+                NotificationCenter.default.removeObserver(endObs)
+            }
+        }
+    }
 
     final class PlayerHostView: NSView {
         let playerLayer = AVPlayerLayer()
         var player: AVPlayer?
         var loadedURL: URL?
         var lastSeekFraction: Double = -1
+        var lastReportedFraction: Double = -1
+        var currentDurationSec: Double = 0
+        var isScrubbing: Bool = false
+        var onPlayheadChanged: ((Double) -> Void)?
+        var onPlaybackEnded: (() -> Void)?
         var durationTask: Task<Void, Never>?
+        private let observerBox = PlayerObserverBox()
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -879,8 +936,54 @@ private struct LiveVideoPlayerSurface: NSViewRepresentable {
             playerLayer.frame = bounds
         }
 
+        func installObservers(on player: AVPlayer, item: AVPlayerItem) {
+            let interval = CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600)
+            let token = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isScrubbing, time.isNumeric else { return }
+                    let dur: Double
+                    if self.currentDurationSec > 0 {
+                        dur = self.currentDurationSec
+                    } else if let itemDur = self.player?.currentItem?.duration, itemDur.isNumeric, itemDur.seconds > 0 {
+                        dur = itemDur.seconds
+                    } else {
+                        return
+                    }
+                    let frac = min(1.0, max(0.0, time.seconds / dur))
+                    guard abs(frac - self.lastReportedFraction) > 0.002 else { return }
+                    self.lastReportedFraction = frac
+                    self.lastSeekFraction = frac
+                    self.onPlayheadChanged?(frac)
+                }
+            }
+            let endObs = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.player?.pause()
+                    self.player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+                    self.lastSeekFraction = 0
+                    self.lastReportedFraction = 0
+                    self.onPlaybackEnded?()
+                }
+            }
+            observerBox.replace(
+                timeObserverToken: token,
+                timeObserverPlayer: player,
+                endObserver: endObs
+            )
+        }
+
+        func removeObservers() {
+            observerBox.removeAll()
+        }
+
         deinit {
             durationTask?.cancel()
+            observerBox.removeAll()
         }
     }
 
@@ -890,51 +993,77 @@ private struct LiveVideoPlayerSurface: NSViewRepresentable {
         let player = AVPlayer(playerItem: item)
         view.player = player
         view.loadedURL = url
+        view.isScrubbing = isScrubbing
+        view.onPlayheadChanged = onPlayheadChanged
+        view.onPlaybackEnded = onPlaybackEnded
         view.playerLayer.player = player
+        view.installObservers(on: player, item: item)
         loadDuration(for: item, into: view)
         return view
     }
 
     func updateNSView(_ view: PlayerHostView, context: Context) {
+        view.isScrubbing = isScrubbing
+        view.onPlayheadChanged = onPlayheadChanged
+        view.onPlaybackEnded = onPlaybackEnded
+
         if view.loadedURL != url {
+            view.removeObservers()
             let item = AVPlayerItem(url: url)
-            if let player = view.player {
-                player.replaceCurrentItem(with: item)
+            let player: AVPlayer
+            if let existing = view.player {
+                existing.replaceCurrentItem(with: item)
+                player = existing
             } else {
-                let player = AVPlayer(playerItem: item)
-                view.player = player
-                view.playerLayer.player = player
+                let created = AVPlayer(playerItem: item)
+                view.player = created
+                view.playerLayer.player = created
+                player = created
             }
             view.loadedURL = url
             view.lastSeekFraction = -1
+            view.lastReportedFraction = -1
+            view.currentDurationSec = 0
+            view.installObservers(on: player, item: item)
             loadDuration(for: item, into: view)
         }
         guard let player = view.player else { return }
 
-        if abs(seekFraction - view.lastSeekFraction) > 0.008,
+        let seekThreshold = isScrubbing ? 0.002 : 0.015
+        if abs(seekFraction - view.lastSeekFraction) > seekThreshold,
            let duration = player.currentItem?.duration,
            duration.isNumeric, duration.seconds > 0 {
             view.lastSeekFraction = seekFraction
+            view.lastReportedFraction = seekFraction
             let target = CMTime(seconds: duration.seconds * max(0, min(1, seekFraction)), preferredTimescale: 600)
             player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         }
 
-        if isPlaying {
-            player.play()
-            player.rate = playbackRate
-        } else {
+        if isPlaying && !isScrubbing {
+            if player.timeControlStatus == .paused || abs(player.rate - playbackRate) > 0.01 {
+                player.play()
+                player.rate = playbackRate
+            }
+        } else if player.rate != 0 {
             player.pause()
         }
     }
 
+    static func dismantleNSView(_ nsView: PlayerHostView, coordinator: ()) {
+        nsView.durationTask?.cancel()
+        nsView.player?.pause()
+        nsView.removeObservers()
+    }
+
     private func loadDuration(for item: AVPlayerItem, into view: PlayerHostView) {
-        guard let onDurationLoaded else { return }
         view.durationTask?.cancel()
         let asset = item.asset
-        view.durationTask = Task {
+        let callback = onDurationLoaded
+        view.durationTask = Task { [weak view] in
             if let cm = try? await asset.load(.duration), cm.isNumeric, cm.seconds > 0 {
                 await MainActor.run {
-                    onDurationLoaded(cm.seconds)
+                    view?.currentDurationSec = cm.seconds
+                    callback?(cm.seconds)
                 }
             }
         }
@@ -971,6 +1100,7 @@ struct VideoStudioScreen: View {
     @Bindable var model: FerroCaptureAppModel
     @State private var clipSplitFractions: [Double] = [0.46]
     @State private var loadedDurationSec: Double?
+    @State private var isScrubbingTimeline: Bool = false
 
     private let fallbackDurationSec: Double = 96.0
 
@@ -1022,6 +1152,10 @@ struct VideoStudioScreen: View {
                 .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
+                FerroActionButton(title: "Open Video", height: 26, horizontalPadding: 8) {
+                    model.chooseStudioVideo()
+                }
+
                 if let clipURL = model.activeVideoURL {
                     HStack(spacing: 6) {
                         Text(clipURL.lastPathComponent)
@@ -1029,9 +1163,12 @@ struct VideoStudioScreen: View {
                             .foregroundStyle(theme.textPrimary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .frame(maxWidth: 210, alignment: .leading)
+                            .frame(maxWidth: 180, alignment: .leading)
                         Button {
                             model.videoIsPlaying = false
+                            model.videoPlayheadFraction = 0
+                            model.videoReframeSummary = ""
+                            model.videoReframeCropNormalized = nil
                             model.activeVideoURL = nil
                         } label: {
                             Image(systemName: "xmark")
@@ -1095,8 +1232,17 @@ struct VideoStudioScreen: View {
                                         isPlaying: model.videoIsPlaying,
                                         playbackRate: parsedPlaybackRate,
                                         seekFraction: model.videoPlayheadFraction,
+                                        isScrubbing: isScrubbingTimeline,
                                         onDurationLoaded: { secs in
                                             loadedDurationSec = secs
+                                        },
+                                        onPlayheadChanged: { frac in
+                                            guard !isScrubbingTimeline else { return }
+                                            model.videoPlayheadFraction = frac
+                                        },
+                                        onPlaybackEnded: {
+                                            model.videoIsPlaying = false
+                                            model.videoPlayheadFraction = 0
                                         }
                                     )
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1204,16 +1350,20 @@ struct VideoStudioScreen: View {
                                 let avail = max(1, geo.size.width - trackStart - 16)
                                 let x = trackStart + avail * CGFloat(model.videoPlayheadFraction)
                                 ZStack(alignment: .topLeading) {
-                                    // Transparent scrub hitbox over the track lanes
+                                    // Transparent scrub hitbox over the lower track lanes (keeps Video Clip segments clickable)
                                     Color.clear
                                         .contentShape(Rectangle())
-                                        .frame(width: avail + 16, height: geo.size.height)
-                                        .offset(x: trackStart - 8)
+                                        .frame(width: avail + 16, height: max(1, geo.size.height - 38))
+                                        .offset(x: trackStart - 8, y: 38)
                                         .gesture(
                                             DragGesture(minimumDistance: 0)
                                                 .onChanged { gesture in
+                                                    isScrubbingTimeline = true
                                                     let rel = (gesture.location.x) / avail
                                                     model.videoPlayheadFraction = min(1.0, max(0.0, Double(rel)))
+                                                }
+                                                .onEnded { _ in
+                                                    isScrubbingTimeline = false
                                                 }
                                         )
 
@@ -1344,13 +1494,34 @@ struct VideoStudioScreen: View {
                                 .fill(seg.isMuted ? theme.elevated.opacity(0.6) : Color(ferroHex: "#3e4e70").opacity(0.32))
                                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(seg.isMuted ? theme.borderSubtle : Color(ferroHex: "#5d739e"), lineWidth: 1))
                                 .overlay(alignment: .leading) {
-                                    Text("\(seg.label) (\(rangeText))")
-                                        .font(theme.monoFont(10.5))
-                                        .foregroundStyle(seg.isMuted ? theme.textMuted : theme.textPrimary)
-                                        .padding(.horizontal, 8)
-                                        .lineLimit(1)
+                                    HStack(spacing: 4) {
+                                        if seg.isMuted {
+                                            Image(systemName: "speaker.slash")
+                                                .font(.system(size: 9.5))
+                                                .foregroundStyle(theme.textMuted)
+                                        }
+                                        Text("\(seg.label) (\(rangeText))")
+                                            .font(theme.monoFont(10.5))
+                                            .foregroundStyle(seg.isMuted ? theme.textMuted : theme.textPrimary)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 8)
                                 }
                                 .frame(width: segW, height: 24)
+                                .contentShape(RoundedRectangle(cornerRadius: 4))
+                                .onTapGesture {
+                                    model.toggleTimelineSegmentMute(id: seg.id)
+                                }
+                                .contextMenu {
+                                    Button(seg.isMuted ? "Unmute Segment" : "Mute Segment") {
+                                        model.toggleTimelineSegmentMute(id: seg.id)
+                                    }
+                                    Button("Delete Segment", role: .destructive) {
+                                        model.removeTimelineSegment(id: seg.id)
+                                    }
+                                    .disabled(liveSegments.count <= 1)
+                                }
+                                .help("Click to toggle mute · Right-click for segment actions")
                         }
                     }
                     .frame(maxHeight: .infinity)

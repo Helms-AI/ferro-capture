@@ -863,4 +863,97 @@ final class VideoLiveTests: XCTestCase {
         XCTAssertGreaterThan(result.byteCount, 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: movURL.path))
     }
+
+    // MARK: - 19. DynamicReframer Normalized Crop (Non-4K Dimensions)
+
+    func testDynamicReframerNormalizedCropForNon4KDimensions() {
+        // 1920x1080 -> 9:16 portrait crop: 608x1080 (even)
+        let fhdPx = DynamicReframer.vertical9x16(sourceWidth: 1920, sourceHeight: 1080, focusX: 0.5, focusY: 0.5)
+        let fhdNorm = DynamicReframer.normalizedCrop(sourceWidth: 1920, sourceHeight: 1080, targetAspect: 9.0 / 16.0, focusX: 0.5, focusY: 0.5)
+        XCTAssertEqual(fhdNorm.origin.x, Double(fhdPx.x) / 1920.0, accuracy: 0.0005)
+        XCTAssertEqual(fhdNorm.origin.y, Double(fhdPx.y) / 1080.0, accuracy: 0.0005)
+        XCTAssertEqual(fhdNorm.size.width, Double(fhdPx.width) / 1920.0, accuracy: 0.0005)
+        XCTAssertEqual(fhdNorm.size.height, 1.0, accuracy: 0.0005)
+        XCTAssertNotEqual(fhdNorm.size.width, 0.32, accuracy: 0.001, "Must compute exact 1080p normalized width (~0.3167), not hardcoded 0.32")
+
+        // 1440x900 (16:10) -> 9:16 portrait crop: 506x900 (even)
+        let wxgaPx = DynamicReframer.vertical9x16(sourceWidth: 1440, sourceHeight: 900, focusX: 0.75, focusY: 0.4)
+        let wxgaNorm = DynamicReframer.normalizedCrop(sourceWidth: 1440, sourceHeight: 900, targetAspect: 9.0 / 16.0, focusX: 0.75, focusY: 0.4)
+        XCTAssertEqual(wxgaNorm.origin.x, Double(wxgaPx.x) / 1440.0, accuracy: 0.0005)
+        XCTAssertEqual(wxgaNorm.size.width, Double(wxgaPx.width) / 1440.0, accuracy: 0.0005)
+        XCTAssertEqual(wxgaNorm.size.height, 1.0, accuracy: 0.0005)
+        XCTAssertGreaterThanOrEqual(wxgaNorm.origin.x, 0.0)
+        XCTAssertLessThanOrEqual(wxgaNorm.origin.x + wxgaNorm.size.width, 1.0001)
+
+        // Clamped right-edge focus stays inside [0, 1]
+        let edgeNorm = DynamicReframer.normalizedCrop(sourceWidth: 1440, sourceHeight: 900, targetAspect: 9.0 / 16.0, focusX: 1.0, focusY: 0.5)
+        XCTAssertEqual(edgeNorm.origin.x + edgeNorm.size.width, 1.0, accuracy: 0.0005)
+    }
+
+    // MARK: - 20. Bitrate Targeting (GitHub 10 MB, Discord 25 MB, Original)
+
+    func testVideoExporterBitrateTargetCalculation() {
+        XCTAssertEqual(VideoExporter.maxBytes(forSizeTargetLabel: "GitHub ≤ 10 MB"), 10_000_000)
+        XCTAssertEqual(VideoExporter.maxBytes(forSizeTargetLabel: "Discord ≤ 25 MB"), 25_000_000)
+        XCTAssertNil(VideoExporter.maxBytes(forSizeTargetLabel: "Original Quality"))
+
+        // Original Quality -> no bitrate cap
+        XCTAssertNil(VideoExporter.targetVideoBitrateBps(maxBytes: nil, durationSec: 30.0))
+
+        // 60s clip: GitHub (10 MB) must yield strictly lower bitrate than Discord (25 MB)
+        let ghBps = VideoExporter.targetVideoBitrateBps(maxBytes: 10_000_000, durationSec: 60.0)
+        let dcBps = VideoExporter.targetVideoBitrateBps(maxBytes: 25_000_000, durationSec: 60.0)
+        XCTAssertNotNil(ghBps)
+        XCTAssertNotNil(dcBps)
+        guard let gh = ghBps, let dc = dcBps else { return }
+        XCTAssertLessThan(gh, dc)
+        // With 128 kbps audio + 10% container margin, 60s * (gh + 128_000) / 8 must fit under 10 MB
+        let estimatedGhBytes = Double(gh + 128_000) * 60.0 / 8.0
+        XCTAssertLessThanOrEqual(estimatedGhBytes, 10_000_000.0)
+        let estimatedDcBytes = Double(dc + 128_000) * 60.0 / 8.0
+        XCTAssertLessThanOrEqual(estimatedDcBytes, 25_000_000.0)
+
+        // Very long duration still clamps to minimum floor >= 200 kbps
+        let longClipBps = VideoExporter.targetVideoBitrateBps(maxBytes: 10_000_000, durationSec: 1200.0)
+        XCTAssertEqual(longClipBps, 200_000)
+    }
+
+    // MARK: - 21. VideoExporter Motion Blur + Bitrate Size Target
+
+    func testVideoExporterMotionBlurAndSizeTargetProducesPlayableMp4() async throws {
+        let srcURL = try await makeTestVideoURL(durationSec: 2.0, width: 320, height: 180, fps: 10)
+        defer { try? FileManager.default.removeItem(at: srcURL) }
+
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-mblur-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+
+        let cropNorm = DynamicReframer.normalizedCrop(sourceWidth: 320, sourceHeight: 180, targetAspect: 9.0 / 16.0, focusX: 0.5, focusY: 0.5)
+        let res = try await VideoExporter.export(
+            sourceURL: srcURL,
+            to: outURL,
+            timeline: ClipTimeline(sourceDurationSec: 2.0),
+            format: .mp4H264,
+            sizeTarget: .github,
+            reframeCrop: cropNorm,
+            autoZoomKeyframes: [
+                AutoZoomKeyframe(startSec: 0.2, durationSec: 1.0, zoomFactor: 1.6, focusX: 0.6, focusY: 0.4),
+            ],
+            cursorSmoothing: 0.7,
+            motionBlur: true,
+            targetMaxBytes: 10_000_000
+        )
+        XCTAssertEqual(res.format, .mp4H264)
+        XCTAssertGreaterThan(res.byteCount, 0)
+        XCTAssertLessThanOrEqual(res.byteCount, 10_000_000)
+        XCTAssertTrue(res.fitsBudget)
+        XCTAssertEqual(res.durationSec, 2.0, accuracy: 0.4)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outURL.path))
+
+        let asset = AVURLAsset(url: outURL)
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        XCTAssertEqual(videoTracks.count, 1)
+        let trackDuration = try await asset.load(.duration)
+        XCTAssertGreaterThan(CMTimeGetSeconds(trackDuration), 1.4)
+    }
 }

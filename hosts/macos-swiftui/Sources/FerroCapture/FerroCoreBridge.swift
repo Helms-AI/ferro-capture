@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
 import FerroCaptureAcp
 import FerroCaptureKit
@@ -220,11 +221,18 @@ final class FerroCaptureAppModel {
     var videoPlaybackSpeed: String = "1.0×"
     var videoIsPlaying: Bool = false
     var videoPlayheadFraction: Double = 0.36
-    var videoWebcamLayout: String = "Circle · Bottom Right" { didSet { persistSettingsIfReady() } }
+    var videoWebcamLayout: String = "Circle · Bottom Right" {
+        didSet {
+            persistSettingsIfReady()
+            guard isSettingsReady, videoWebcamLayout != oldValue else { return }
+            syncWebcamLayoutIfActive()
+        }
+    }
     var videoExportFormat: String = "MP4 · H.264 Hardware" { didSet { persistSettingsIfReady() } }
     var videoSizeTarget: String = "GitHub ≤ 10 MB" { didSet { persistSettingsIfReady() } }
     var videoZoomKeyframes: [String] = ["1.4×", "1.6× Click", "1.5×"]
     var videoReframeSummary: String = ""
+    var videoReframeCropNormalized: CGRect?
     var activeVideoURL: URL?
     var videoWaveformPeaks: [Float] = []
     var clipTimeline = ClipTimeline(sourceDurationSec: 96.0, initialLabel: "Walkthrough")
@@ -381,6 +389,18 @@ final class FerroCaptureAppModel {
             overlays.dismissWebcamBubble()
         } else {
             overlays.showWebcamBubble(shape: webcamMode, theme: theme)
+        }
+    }
+
+    private func syncWebcamLayoutIfActive() {
+        guard webcamMode != "Off", !webcamMode.isEmpty else { return }
+        let lower = videoWebcamLayout.lowercased()
+        if lower.contains("hidden") {
+            webcamMode = "Off"
+        } else if lower.contains("rounded"), webcamMode != "Rounded" {
+            webcamMode = "Rounded"
+        } else if lower.contains("circle"), webcamMode != "Circle" {
+            webcamMode = "Circle"
         }
     }
 
@@ -2057,10 +2077,110 @@ final class FerroCaptureAppModel {
 
     // MARK: - Video Studio Actions
 
+    func chooseStudioVideo() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, .movie]
+        panel.prompt = "Open Video"
+        if panel.runModal() == .OK, let url = panel.url {
+            openVideoFile(url: url)
+        }
+    }
+
+    func openVideoFile(url: URL) {
+        videoIsPlaying = false
+        videoPlayheadFraction = 0
+        videoReframeSummary = ""
+        videoReframeCropNormalized = nil
+        activeVideoURL = url
+        videoWaveformPeaks = []
+        loadWaveformPeaks(for: url)
+        statusNotice = "Opened \(url.lastPathComponent)"
+        Task { [weak self] in
+            let asset = AVURLAsset(url: url)
+            let cmDuration = try? await asset.load(.duration)
+            let seconds = (cmDuration.map { CMTimeGetSeconds($0) }) ?? 0
+            let safeDur = seconds.isFinite && seconds > 0 ? seconds : 1.0
+            let track = try? await asset.loadTracks(withMediaType: .video).first
+            var dimsLabel = ""
+            if let track,
+               let natural = try? await track.load(.naturalSize),
+               let transform = try? await track.load(.preferredTransform) {
+                let rect = CGRect(origin: .zero, size: natural).applying(transform)
+                let w = max(2, Int(abs(rect.width).rounded()))
+                let h = max(2, Int(abs(rect.height).rounded()))
+                dimsLabel = " (\(w)×\(h))"
+            }
+            await MainActor.run {
+                guard let self, self.activeVideoURL == url else { return }
+                self.clipTimeline = ClipTimeline(sourceDurationSec: safeDur, initialLabel: url.lastPathComponent)
+                self.statusNotice = "Opened \(url.lastPathComponent)\(dimsLabel)"
+            }
+        }
+    }
+
+    func toggleTimelineSegmentMute(id: String) {
+        let updated = clipTimeline.toggleMute(segmentId: id)
+        clipTimeline = updated
+        if let seg = updated.segments.first(where: { $0.id == id }) {
+            statusNotice = seg.isMuted ? "Muted \(seg.label)" : "Unmuted \(seg.label)"
+        }
+    }
+
+    func removeTimelineSegment(id: String) {
+        let before = clipTimeline.segments.count
+        let updated = clipTimeline.removeSegment(id: id)
+        clipTimeline = updated
+        statusNotice = updated.segments.count < before
+            ? "Removed segment (\(updated.segments.count) remaining)"
+            : "Cannot remove the last remaining segment"
+    }
+
     func reframeVideoVertical() {
-        let crop = DynamicReframer.vertical9x16(sourceWidth: 3840, sourceHeight: 2160, focusX: 0.68, focusY: 0.48)
-        videoReframeSummary = "9:16 crop: \(crop.width)×\(crop.height) @ (\(crop.x), \(crop.y))"
-        statusNotice = videoReframeSummary
+        guard let url = activeVideoURL else {
+            videoReframeCropNormalized = nil
+            videoReframeSummary = ""
+            statusNotice = "Record or open a video clip first to reframe 9:16"
+            return
+        }
+        let kfs = recorder.cursorTelemetry.generateAutoZoomKeyframes() + cursorTelemetry.generateAutoZoomKeyframes()
+        let focusX = kfs.last?.focusX ?? 0.5
+        let focusY = kfs.last?.focusY ?? 0.5
+        Task { [weak self] in
+            let asset = AVURLAsset(url: url)
+            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+                  let natural = try? await track.load(.naturalSize),
+                  let transform = try? await track.load(.preferredTransform) else {
+                await MainActor.run {
+                    self?.statusNotice = "Could not read video track dimensions for 9:16 reframe"
+                }
+                return
+            }
+            let oriented = CGRect(origin: .zero, size: natural).applying(transform)
+            let srcW = max(2, Int(abs(oriented.width).rounded()))
+            let srcH = max(2, Int(abs(oriented.height).rounded()))
+            let crop = DynamicReframer.vertical9x16(
+                sourceWidth: srcW,
+                sourceHeight: srcH,
+                focusX: focusX,
+                focusY: focusY
+            )
+            let normalized = DynamicReframer.normalizedCrop(
+                sourceWidth: srcW,
+                sourceHeight: srcH,
+                targetAspect: 9.0 / 16.0,
+                focusX: focusX,
+                focusY: focusY
+            )
+            await MainActor.run {
+                guard let self, self.activeVideoURL == url else { return }
+                self.videoReframeCropNormalized = normalized
+                self.videoReframeSummary = "9:16 crop: \(crop.width)×\(crop.height) @ (\(crop.x), \(crop.y)) from \(srcW)×\(srcH)"
+                self.statusNotice = self.videoReframeSummary
+            }
+        }
     }
 
     func generateCaptions() {
@@ -2184,20 +2304,23 @@ final class FerroCaptureAppModel {
             if lower.contains("hevc") || lower.contains("mov") { return .movHevc }
             return .mp4H264
         }()
-        let preset: GifPreset = {
+        let gifPreset: GifPreset? = {
             if videoSizeTarget.contains("Slack") { return .slack }
             if videoSizeTarget.contains("Discord") { return .discord }
-            return .github
+            if videoSizeTarget.contains("GitHub") { return .github }
+            return format == .smartGif ? .github : nil
         }()
-        let ext = format.rawValue
+        let targetMaxBytes = VideoExporter.maxBytes(forSizeTargetLabel: videoSizeTarget)
+        let ext = format.fileExtension
         let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "video-export", ext: ext)
         let outURL = vault.rootDirectory.appendingPathComponent(name)
         let timeline = clipTimeline
-        let crop: CGRect? = videoReframeSummary.isEmpty ? nil : CGRect(x: 0.34, y: 0, width: 0.32, height: 1.0)
+        let crop: CGRect? = videoReframeCropNormalized
         let zoomKfs: [AutoZoomKeyframe] = videoAutoZoom
             ? (recorder.cursorTelemetry.generateAutoZoomKeyframes() + cursorTelemetry.generateAutoZoomKeyframes())
             : []
         let smoothing = videoCursorSmoothing
+        let motionBlur = videoMotionBlur
         statusNotice = "Exporting \(name)…"
         Task { [weak self] in
             do {
@@ -2206,10 +2329,12 @@ final class FerroCaptureAppModel {
                     to: outURL,
                     timeline: timeline,
                     format: format,
-                    sizeTarget: preset,
+                    sizeTarget: gifPreset,
                     reframeCrop: crop,
                     autoZoomKeyframes: zoomKfs,
-                    cursorSmoothing: smoothing
+                    cursorSmoothing: smoothing,
+                    motionBlur: motionBlur,
+                    targetMaxBytes: targetMaxBytes
                 )
                 let entry = try vault.recordEntry(
                     fileName: name,
