@@ -49,11 +49,18 @@ python3 -m unittest discover -s "$ROOT/hosts/linux-gtk4-wayland" -p 'test_*.py'
 
 echo "==> [4/4] Validating Windows WinUI 3 host..."
 WIN_DIR="$ROOT/hosts/windows-winui3"
-if command -v dotnet >/dev/null 2>&1; then
-  dotnet build "$WIN_DIR/FerroCapture.csproj" --nologo
-else
-  echo "    dotnet not installed; running XML and C# delimiter/string validation only."
-fi
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*|Windows_NT)
+    if command -v dotnet >/dev/null 2>&1; then
+      dotnet build "$WIN_DIR/FerroCapture.csproj" --nologo
+    else
+      echo "    dotnet not installed; running XML and C# delimiter/string validation only."
+    fi
+    ;;
+  *)
+    echo "    Skipping dotnet build on $(uname -s) (WinUI 3 requires Windows); running XML and C# validation."
+    ;;
+esac
 
 python3 - "$WIN_DIR" <<'PY'
 import glob
