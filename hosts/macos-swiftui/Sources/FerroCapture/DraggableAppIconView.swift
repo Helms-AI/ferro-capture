@@ -52,6 +52,10 @@ final class DraggableAppIconNSView: NSView, NSDraggingSource {
         NSSize(width: 42, height: 42)
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
     override func resetCursorRects() {
         super.resetCursorRects()
         if appURL != nil {
@@ -209,6 +213,10 @@ final class DraggableAppBundleChipNSView: NSView, NSDraggingSource {
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: 64)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
     }
 
     func applyTheme(_ theme: UiThemeStyle) {

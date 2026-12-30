@@ -58,6 +58,9 @@ struct FerroCaptureApp: App {
                         model.onTrayStateChanged = { [weak tray] in
                             tray?.rebuildMenu()
                         }
+                        model.onPrepareRelaunch = { [weak tray] in
+                            tray?.prepareForTermination()
+                        }
                     }
                     NSApp.activate(ignoringOtherApps: true)
                 }
@@ -230,6 +233,7 @@ struct FerroCaptureRootShell: View {
             model.activeScreen == "studio_video" ||
             model.activeScreen == "ai_studio" ||
             model.activeScreen == "settings_hotkeys" ||
+            model.activeScreen == "settings_security" ||
             model.activeScreen == "settings_storage" ||
             model.activeScreen == "settings_mcp"
 

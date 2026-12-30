@@ -232,4 +232,29 @@ final class MacPermissionsTests: XCTestCase {
         let footerGranted = grantedSections.first { $0.id == "footer" }
         XCTAssertNotNil(footerGranted?.items.first(where: { $0.id == "open_permissions" }))
     }
+
+    func testTccServiceNameMappingForAllPermissions() {
+        let expected: [(MacPermissionKind, String)] = [
+            (.screenRecording, "ScreenCapture"),
+            (.accessibility, "Accessibility"),
+            (.microphone, "Microphone"),
+            (.camera, "Camera"),
+            (.speechRecognition, "SpeechRecognition"),
+        ]
+        for (kind, serviceName) in expected {
+            XCTAssertEqual(kind.tccServiceName, serviceName)
+        }
+    }
+
+    func testRelaunchHelperArgumentsContainPidAndBundlePath() {
+        let appURL = URL(fileURLWithPath: "/tmp/Test App With Spaces/FerroCapture.app")
+        let args = MacPermissionsService.buildRelaunchHelperArguments(appURL: appURL, waitingForPid: 4242)
+        XCTAssertEqual(args.count, 5)
+        XCTAssertEqual(args[0], "-c")
+        XCTAssertTrue(args[1].contains("/usr/bin/open -n \"$app\""))
+        XCTAssertFalse(args[1].contains(appURL.path), "App path must be passed as positional arg, never shell-interpolated")
+        XCTAssertEqual(args[2], "ferro-relaunch")
+        XCTAssertEqual(args[3], "4242")
+        XCTAssertEqual(args[4], appURL.path)
+    }
 }

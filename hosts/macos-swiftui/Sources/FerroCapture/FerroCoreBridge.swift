@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import CoreGraphics
+import Darwin
 import FerroCaptureAcp
 import FerroCaptureKit
 import Foundation
@@ -325,6 +326,7 @@ final class FerroCaptureAppModel {
     private var coreStdout: FileHandle?
 
     var onTrayStateChanged: (@MainActor () -> Void)?
+    var onPrepareRelaunch: (@MainActor () -> Void)?
 
     var activePillar: String {
         switch activeScreen {
@@ -729,19 +731,44 @@ final class FerroCaptureAppModel {
         MacPermissionsService.revealAppInFinder()
     }
 
+    func resetStaleMacPermission(_ kind: MacPermissionKind) {
+        if kind == .screenRecording {
+            didOpenScreenRecordingSetupThisSession = true
+        }
+        statusNotice = "Resetting stale \(kind.title) entry…"
+        Task { @MainActor [weak self] in
+            let didReset = await Task.detached(priority: .userInitiated) {
+                MacPermissionsService.resetTccEntry(for: kind)
+            }.value
+            guard let self else { return }
+            self.refreshMacPermissions()
+            if kind == .screenRecording {
+                _ = await MacPermissionsService.requestAccess(for: .screenRecording)
+                self.refreshMacPermissions()
+            }
+            MacPermissionsService.openSystemSettings(for: kind)
+            self.schedulePermissionRefreshBurst()
+            if didReset {
+                self.statusNotice = "Cleared stale \(kind.title) entry — enable FerroCapture in System Settings, then click Relaunch"
+            } else {
+                self.statusNotice = "Open System Settings → \(kind.title), remove and re-add FerroCapture, then Relaunch"
+            }
+        }
+    }
+
     func relaunchAppBundle() {
         guard let appURL = MacPermissionsService.resolveDraggableAppBundleURL() else {
             statusNotice = "Relaunch is available when running FerroCapture.app"
             return
         }
-        let cfg = NSWorkspace.OpenConfiguration()
-        cfg.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: appURL, configuration: cfg) { _, error in
-            if error == nil {
-                Task { @MainActor in
-                    NSApp.terminate(nil)
-                }
-            }
+        dismissPermissionsSheet()
+        do {
+            try MacPermissionsService.spawnRelaunchHelper(appURL: appURL)
+            onPrepareRelaunch?()
+            shutdown()
+            Darwin.exit(0)
+        } catch {
+            statusNotice = "Relaunch failed: \(error.localizedDescription)"
         }
     }
 
