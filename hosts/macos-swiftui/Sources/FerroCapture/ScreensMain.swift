@@ -16,7 +16,7 @@ struct CaptureHubScreen: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Capture Modes")
                         .font(theme.displayFont(15))
@@ -25,28 +25,23 @@ struct CaptureHubScreen: View {
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textMuted)
                 }
-                Spacer()
-                Text(model.statusNotice.isEmpty ? "ferro-capture-core · macOS ScreenCaptureKit + Vision" : model.statusNotice)
-                    .font(theme.monoFont(11.5))
-                    .foregroundStyle(theme.textMuted)
-                    .lineLimit(1)
-            }
-
-            if !model.isScreenRecordingGranted {
-                HStack(spacing: 10) {
-                    FerroStatusLabel(
-                        text: "Screen Recording permission required for live capture",
-                        color: theme.warning
-                    )
-                    Spacer()
-                    FerroActionButton(title: "Permissions", height: 24, horizontalPadding: 10) {
-                        model.navigate("settings_capture")
+                Spacer(minLength: 12)
+                if !model.isScreenRecordingGranted {
+                    HStack(spacing: 8) {
+                        FerroStatusLabel(
+                            text: "Screen Recording needed",
+                            color: theme.warning
+                        )
+                        FerroActionButton(title: "Grant Access", height: 24, horizontalPadding: 10) {
+                            model.navigate("settings_capture")
+                        }
                     }
+                } else {
+                    Text(model.statusNotice.isEmpty ? "ferro-capture-core · macOS ScreenCaptureKit + Vision" : model.statusNotice)
+                        .font(theme.monoFont(11.5))
+                        .foregroundStyle(theme.textMuted)
+                        .lineLimit(1)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
             }
 
             LazyVGrid(columns: columns, spacing: 12) {
