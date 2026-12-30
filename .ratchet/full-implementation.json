@@ -28,7 +28,7 @@
     "kind": "command",
     "command": "bash scripts/ratchet-completeness.sh",
     "baseline": 30,
-    "currentCeiling": 4,
+    "currentCeiling": 0,
     "target": 0
   },
   "adapter": {
@@ -227,11 +227,15 @@
         "Remove 'EIP Pipes \u0026 Filters' label from ScreensMain.swift and remove seedAuditEntries fallback from FerroCoreBridge.swift (render honest empty state when audit.jsonl is empty)"
       ],
       "expectedCeiling": 2,
-      "status": "in_progress",
+      "status": "merged",
       "branch": "feat/slice-09-vault-and-pipeline-builder",
       "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-09-vault-and-pipeline-builder",
       "workerName": "r-slice-09",
-      "startedAt": "2026-12-30T01:57:44.242684Z"
+      "prNumber": 10,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/10",
+      "actualAfter": 2,
+      "startedAt": "2026-12-30T01:57:44.242684Z",
+      "mergedAt": "2026-12-30T02:05:26.207597Z"
     },
     {
       "id": "slice-10-crossplatform-ci-zero-lock",
@@ -244,9 +248,13 @@
         "Verify scripts/ratchet-completeness.sh outputs 0, run swift test + Linux unittest + 3-target ferro build + live ferro-desktop 12-screen E2E, and lock ratchet ceiling at 0"
       ],
       "expectedCeiling": 0,
-      "status": "pending"
+      "status": "in_progress",
+      "branch": "feat/slice-10-crossplatform-ci-zero-lock",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-10-crossplatform-ci-zero-lock",
+      "workerName": "r-slice-10",
+      "startedAt": "2026-12-30T02:05:34.887841Z"
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T01:57:44.242684Z"
+  "updatedAt": "2026-12-30T02:05:34.887841Z"
 }
