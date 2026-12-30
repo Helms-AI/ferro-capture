@@ -650,6 +650,7 @@ public final class RollingReplayBuffer: @unchecked Sendable {
 public enum VideoCodec: String, Codable, Sendable, CaseIterable, Identifiable {
     case h264
     case hevc
+    case proRes422
 
     public var id: String { rawValue }
 
@@ -657,21 +658,38 @@ public enum VideoCodec: String, Codable, Sendable, CaseIterable, Identifiable {
         switch self {
         case .h264: return .h264
         case .hevc: return .hevc
+        case .proRes422: return .proRes422
         }
     }
 
-    public var fileExtension: String { "mp4" }
+    public var fileExtension: String {
+        switch self {
+        case .proRes422: return "mov"
+        case .h264, .hevc: return "mp4"
+        }
+    }
+
+    public var avFileType: AVFileType {
+        switch self {
+        case .proRes422: return .mov
+        case .h264, .hevc: return .mp4
+        }
+    }
 
     public var displayName: String {
         switch self {
         case .h264: return "H.264 (Hardware)"
         case .hevc: return "HEVC / H.265 (Hardware)"
+        case .proRes422: return "Apple ProRes 422 (.mov)"
         }
     }
 
     public static func from(raw: String) -> VideoCodec {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower == "hevc" || lower == "h265" || lower == "h.265" {
+        if lower.contains("prores") || lower == "apcn" {
+            return .proRes422
+        }
+        if lower.contains("hevc") || lower.contains("h265") || lower.contains("h.265") {
             return .hevc
         }
         return .h264
@@ -723,6 +741,7 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
     public var codec: String
     public var captureSystemAudio: Bool
     public var captureMic: Bool
+    public var separateAudioTracks: Bool
     public var target: CaptureTarget
     public var replayWindow: RollingReplayWindow
     public var bitrateBps: Int?
@@ -736,6 +755,7 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
         codec: String = "h264",
         captureSystemAudio: Bool = true,
         captureMic: Bool = false,
+        separateAudioTracks: Bool = true,
         target: CaptureTarget = .display(displayID: nil),
         replayWindow: RollingReplayWindow = .sec60,
         bitrateBps: Int? = nil,
@@ -748,11 +768,32 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
         self.codec = codec
         self.captureSystemAudio = captureSystemAudio
         self.captureMic = captureMic
+        self.separateAudioTracks = separateAudioTracks
         self.target = target
         self.replayWindow = replayWindow
         self.bitrateBps = bitrateBps
         self.showCursor = showCursor
         self.queueDepth = queueDepth
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 1920
+        self.height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 1080
+        self.fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 60
+        self.codec = try c.decodeIfPresent(String.self, forKey: .codec) ?? "h264"
+        self.captureSystemAudio = try c.decodeIfPresent(Bool.self, forKey: .captureSystemAudio) ?? true
+        self.captureMic = try c.decodeIfPresent(Bool.self, forKey: .captureMic) ?? false
+        self.separateAudioTracks = try c.decodeIfPresent(Bool.self, forKey: .separateAudioTracks) ?? true
+        self.target = try c.decodeIfPresent(CaptureTarget.self, forKey: .target) ?? .display(displayID: nil)
+        self.replayWindow = try c.decodeIfPresent(RollingReplayWindow.self, forKey: .replayWindow) ?? .sec60
+        self.bitrateBps = try c.decodeIfPresent(Int.self, forKey: .bitrateBps)
+        self.showCursor = try c.decodeIfPresent(Bool.self, forKey: .showCursor) ?? true
+        self.queueDepth = try c.decodeIfPresent(Int.self, forKey: .queueDepth) ?? 5
+    }
+
+    public var shouldAddMicrophoneTrack: Bool {
+        captureMic && (separateAudioTracks || !captureSystemAudio)
     }
 
     public var resolvedCodec: VideoCodec {
@@ -782,6 +823,13 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
 
     public func videoCompressionSettings() -> [String: Any] {
         let v = validated()
+        if v.resolvedCodec == .proRes422 {
+            return [
+                AVVideoCodecKey: v.resolvedCodec.avCodecType.rawValue,
+                AVVideoWidthKey: v.width,
+                AVVideoHeightKey: v.height,
+            ]
+        }
         var compression: [String: Any] = [
             AVVideoAverageBitRateKey: v.resolvedBitrateBps,
             AVVideoExpectedSourceFrameRateKey: v.fps,
@@ -818,6 +866,7 @@ public struct AssetWriterPlan: Codable, Sendable, Equatable {
     public let bitrateBps: Int
     public let hasSystemAudioTrack: Bool
     public let hasMicrophoneTrack: Bool
+    public let separateAudioTracks: Bool
     public let target: CaptureTarget
 
     public init(
@@ -829,6 +878,7 @@ public struct AssetWriterPlan: Codable, Sendable, Equatable {
         bitrateBps: Int,
         hasSystemAudioTrack: Bool,
         hasMicrophoneTrack: Bool,
+        separateAudioTracks: Bool = true,
         target: CaptureTarget
     ) {
         self.outputPath = outputPath
@@ -839,6 +889,7 @@ public struct AssetWriterPlan: Codable, Sendable, Equatable {
         self.bitrateBps = bitrateBps
         self.hasSystemAudioTrack = hasSystemAudioTrack
         self.hasMicrophoneTrack = hasMicrophoneTrack
+        self.separateAudioTracks = separateAudioTracks
         self.target = target
     }
 }
@@ -928,7 +979,7 @@ private enum VideoFrameWriter {
         let parentDir = outputURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: codec.avFileType)
         let cfg = RecorderConfig(
             width: width,
             height: height,
@@ -1440,7 +1491,8 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             fps: v.fps,
             bitrateBps: v.resolvedBitrateBps,
             hasSystemAudioTrack: v.captureSystemAudio,
-            hasMicrophoneTrack: v.captureMic,
+            hasMicrophoneTrack: v.shouldAddMicrophoneTrack,
+            separateAudioTracks: v.separateAudioTracks,
             target: v.target
         )
     }
@@ -1458,7 +1510,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         if case .region(let rect, _) = v.target, rect.width > 0, rect.height > 0 {
             scCfg.sourceRect = rect
         }
-        if #available(macOS 15.0, *), v.captureMic {
+        if #available(macOS 15.0, *), v.shouldAddMicrophoneTrack {
             scCfg.captureMicrophone = true
         }
         return scCfg
@@ -1696,7 +1748,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             filter = SCContentFilter(display: display, excludingWindows: [])
         }
 
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: validated.resolvedCodec.avFileType)
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: validated.videoCompressionSettings())
         videoInput.expectsMediaDataInRealTime = true
         guard writer.canAdd(videoInput) else {
@@ -1718,7 +1770,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         }
 
         var micInput: AVAssetWriterInput?
-        if #available(macOS 15.0, *), validated.captureMic {
+        if #available(macOS 15.0, *), validated.shouldAddMicrophoneTrack {
             let micIn = AVAssetWriterInput(
                 mediaType: .audio,
                 outputSettings: validated.audioSettings(sampleRate: 48_000, channels: 1, bitRate: 96_000)
@@ -1830,7 +1882,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             height: snapshot.4.height,
             fps: snapshot.4.fps,
             hasSystemAudio: snapshot.4.captureSystemAudio,
-            hasMicrophone: snapshot.4.captureMic
+            hasMicrophone: snapshot.4.shouldAddMicrophoneTrack
         )
     }
 

@@ -155,7 +155,11 @@ public enum CaptureEngine {
     }
 
     /// Captures a display region to a PNG file using native macOS `screencapture -R x,y,w,h`.
-    public static func captureRegionToFile(rect: CGRect, outputURL: URL) throws {
+    public static func captureRegionToFile(
+        rect: CGRect,
+        outputURL: URL,
+        includeWindowShadow: Bool = true
+    ) throws {
         let std = rect.standardized
         let x = Int(std.origin.x.rounded())
         let y = Int(std.origin.y.rounded())
@@ -165,7 +169,12 @@ public enum CaptureEngine {
         if !FileManager.default.fileExists(atPath: parent.path) {
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         }
-        try runScreenCapture(outputURL: outputURL, mode: "region", region: "\(x),\(y),\(w),\(h)")
+        try runScreenCapture(
+            outputURL: outputURL,
+            mode: "region",
+            region: "\(x),\(y),\(w),\(h)",
+            includeWindowShadow: includeWindowShadow
+        )
     }
 
     /// Captures an in-memory Retina snapshot of the specified (or main) display via `ScreenCaptureKit`.
@@ -275,11 +284,18 @@ public enum CaptureEngine {
         }
     }
 
-    /// Invokes native macOS `screencapture` CLI cleanly for region/display/window PNG output.
-    public static func runScreenCapture(outputURL: URL, mode: String, region: String? = nil, windowId: Int? = nil) throws {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    /// Builds native macOS `screencapture` CLI arguments cleanly for region/display/window PNG output.
+    public static func screenCaptureArguments(
+        outputURL: URL,
+        mode: String,
+        region: String? = nil,
+        windowId: Int? = nil,
+        includeWindowShadow: Bool = true
+    ) -> [String] {
         var args = ["-x", "-t", "png"]
+        if mode == "window" && !includeWindowShadow {
+            args.append("-o")
+        }
         if mode == "region", let r = region, !r.isEmpty {
             args.append(contentsOf: ["-R", r])
         } else if mode == "region" {
@@ -290,7 +306,26 @@ public enum CaptureEngine {
             args.append("-iw")
         }
         args.append(outputURL.path)
-        proc.arguments = args
+        return args
+    }
+
+    /// Invokes native macOS `screencapture` CLI cleanly for region/display/window PNG output.
+    public static func runScreenCapture(
+        outputURL: URL,
+        mode: String,
+        region: String? = nil,
+        windowId: Int? = nil,
+        includeWindowShadow: Bool = true
+    ) throws {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        proc.arguments = screenCaptureArguments(
+            outputURL: outputURL,
+            mode: mode,
+            region: region,
+            windowId: windowId,
+            includeWindowShadow: includeWindowShadow
+        )
         try proc.run()
         proc.waitUntilExit()
         if proc.terminationStatus != 0 {

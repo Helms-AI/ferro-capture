@@ -90,7 +90,7 @@ struct SettingsShellScreen: View {
             }
 
             HStack(spacing: 24) {
-                HStack { Text("Launch at login").font(.system(size: 12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.launchAtLogin) { model.launchAtLogin.toggle() } }
+                HStack { Text("Launch at login").font(.system(size: 12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.launchAtLogin) { model.setLaunchAtLogin(!model.launchAtLogin) } }
                 HStack { Text("Keep running in system tray").font(.system(size: 12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.keepInTray) { model.keepInTray.toggle() } }
                 HStack { Text("Show shortcuts in tray menu").font(.system(size: 12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showTrayShortcuts) { model.showTrayShortcuts.toggle(); model.onTrayStateChanged?() } }
             }

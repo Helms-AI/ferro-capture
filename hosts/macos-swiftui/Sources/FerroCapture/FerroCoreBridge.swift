@@ -4,6 +4,7 @@ import FerroCaptureAcp
 import FerroCaptureKit
 import Foundation
 import Observation
+import ServiceManagement
 
 // MARK: - Isolated Streaming Draft (Prevents Full-Shell Re-Diffing at 40 Hz)
 
@@ -66,39 +67,45 @@ enum StudioTool: String, CaseIterable, Identifiable {
 @MainActor
 final class FerroCaptureAppModel {
     var activeScreen: String = "capture_hub"
-    var theme: UiThemeStyle = UiThemeStyle(from: .resolve("ferro"))
+    var theme: UiThemeStyle = UiThemeStyle(from: .resolve("ferro")) {
+        didSet { persistSettingsIfReady() }
+    }
     var statusNotice: String = ""
 
+    // Settings Persistence Store (`<stateDir>/settings.json`)
+    let settingsStore: AppSettingsStore
+    private var isSettingsReady: Bool = false
+
     // Hardware & Capture Readiness
-    var systemAudioOn: Bool = true
-    var micOn: Bool = true
+    var systemAudioOn: Bool = true { didSet { persistSettingsIfReady() } }
+    var micOn: Bool = true { didSet { persistSettingsIfReady() } }
     var webcamMode: String = "Off" {
         didSet {
             guard webcamMode != oldValue else { return }
             syncWebcamBubble()
         }
     }
-    var replaySeconds: Int = 60
-    var countdownSeconds: Int = 3
-    var hideDesktopIcons: Bool = true
+    var replaySeconds: Int = 60 { didSet { persistSettingsIfReady() } }
+    var countdownSeconds: Int = 3 { didSet { persistSettingsIfReady() } }
+    var hideDesktopIcons: Bool = true { didSet { persistSettingsIfReady() } }
     var isRecording: Bool = false
     var recordingElapsedSec: Double = 0
     private var recordingTimerTask: Task<Void, Never>?
 
     // Capture & Audio Defaults
-    var defaultImageFormat: String = "PNG"
-    var defaultRetinaScale: String = "2×"
-    var includeWindowShadow: Bool = true
-    var autoCopyToClipboard: Bool = true
-    var filenameTemplate: String = "{date}_{time}_{app}.{ext}"
-    var videoCodec: String = "H.264 Hardware"
-    var videoFps: String = "60 fps"
-    var separateAudioTracks: Bool = true
+    var defaultImageFormat: String = "PNG" { didSet { persistSettingsIfReady() } }
+    var defaultRetinaScale: String = "2×" { didSet { persistSettingsIfReady() } }
+    var includeWindowShadow: Bool = true { didSet { persistSettingsIfReady() } }
+    var autoCopyToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
+    var filenameTemplate: String = "{date}_{time}_{app}.{ext}" { didSet { persistSettingsIfReady() } }
+    var videoCodec: String = "H.264 Hardware" { didSet { persistSettingsIfReady() } }
+    var videoFps: String = "60 fps" { didSet { persistSettingsIfReady() } }
+    var separateAudioTracks: Bool = true { didSet { persistSettingsIfReady() } }
 
     // Hotkeys & Tray
-    var launchAtLogin: Bool = true
-    var keepInTray: Bool = true
-    var showTrayShortcuts: Bool = true
+    var launchAtLogin: Bool = true { didSet { persistSettingsIfReady() } }
+    var keepInTray: Bool = true { didSet { persistSettingsIfReady() } }
+    var showTrayShortcuts: Bool = true { didSet { persistSettingsIfReady() } }
     var hotkeys: HotkeyRegistry = HotkeyRegistry(preset: .ferro)
     var hotkeySearchQuery: String = ""
     var recordingHotkeyAction: HotkeyAction?
@@ -110,7 +117,7 @@ final class FerroCaptureAppModel {
     var vaultTypeFilter: String = "All types"
     var vaultProviderFilter: String = "All providers"
     var pendingUploadsCount: Int = 0
-    var defaultProvider: StorageProviderId = .oneDrive
+    var defaultProvider: StorageProviderId = .oneDrive { didSet { persistSettingsIfReady() } }
     var storageOverrideProvider: StorageProviderId = .googleDrive
     var connectedProviders: Set<StorageProviderId> = [.local, .icloud]
     var customClientIdOverride: String = ""
@@ -122,7 +129,7 @@ final class FerroCaptureAppModel {
     let connectionStore: ProviderConnectionStore
     let oauthOrchestrator: OAuthPkceOrchestrator
     let uploadService: StorageUploadService
-    var localVaultPath: String
+    var localVaultPath: String { didSet { persistSettingsIfReady() } }
     var configuringProviderId: StorageProviderId?
     var managingProviderId: StorageProviderId?
     var providerEndpointInput: String = ""
@@ -143,8 +150,8 @@ final class FerroCaptureAppModel {
     }
 
     // AI Studio (`FerroCaptureAcp`)
-    var aiProposeMode: Bool = true
-    var aiOfflineOnly: Bool = true
+    var aiProposeMode: Bool = true { didSet { persistSettingsIfReady() } }
+    var aiOfflineOnly: Bool = true { didSet { persistSettingsIfReady() } }
     var aiPrompt: String = ""
     var aiProviderLabel: String = "Offline Vision & Regex"
     var probedAiProviders: [AcpProbedProvider] = []
@@ -203,16 +210,16 @@ final class FerroCaptureAppModel {
     ]
 
     // Video Studio & Live Privacy
-    var videoAutoZoom: Bool = true
-    var videoMotionBlur: Bool = true
-    var videoClickRipples: Bool = false
-    var videoCursorSmoothing: Double = 0.78
+    var videoAutoZoom: Bool = true { didSet { persistSettingsIfReady() } }
+    var videoMotionBlur: Bool = true { didSet { persistSettingsIfReady() } }
+    var videoClickRipples: Bool = false { didSet { persistSettingsIfReady() } }
+    var videoCursorSmoothing: Double = 0.78 { didSet { persistSettingsIfReady() } }
     var videoPlaybackSpeed: String = "1.0×"
     var videoIsPlaying: Bool = false
     var videoPlayheadFraction: Double = 0.36
-    var videoWebcamLayout: String = "Circle · Bottom Right"
-    var videoExportFormat: String = "MP4 · H.264 Hardware"
-    var videoSizeTarget: String = "GitHub ≤ 10 MB"
+    var videoWebcamLayout: String = "Circle · Bottom Right" { didSet { persistSettingsIfReady() } }
+    var videoExportFormat: String = "MP4 · H.264 Hardware" { didSet { persistSettingsIfReady() } }
+    var videoSizeTarget: String = "GitHub ≤ 10 MB" { didSet { persistSettingsIfReady() } }
     var videoZoomKeyframes: [String] = ["1.4×", "1.6× Click", "1.5×"]
     var videoReframeSummary: String = ""
     var activeVideoURL: URL?
@@ -273,9 +280,19 @@ final class FerroCaptureAppModel {
     }
 
     init() {
-        let store = try? LocalVaultStore()
+        let defaultStateDir = StorageProviderCatalog.defaultStateDirectory()
+        let appSettingsStore = AppSettingsStore(stateDirectory: defaultStateDir)
+        self.settingsStore = appSettingsStore
+        let saved = appSettingsStore.load()
+
+        let store: LocalVaultStore?
+        if let customPath = saved.localVaultPath, !customPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            store = (try? LocalVaultStore(rootDirectory: URL(fileURLWithPath: customPath))) ?? (try? LocalVaultStore())
+        } else {
+            store = try? LocalVaultStore()
+        }
         self.vault = store
-        let stateDir = store?.rootDirectory ?? StorageProviderCatalog.defaultStateDirectory()
+        let stateDir = store?.rootDirectory ?? defaultStateDir
         self.localVaultPath = stateDir.path
         self.vaultEntries = store?.allEntries() ?? []
 
@@ -286,6 +303,37 @@ final class FerroCaptureAppModel {
         self.uploadService = StorageUploadService(orchestrator: orch, stateDirectory: stateDir)
         self.connectedProviders = orch.connectedProviderIds()
         self.pendingUploadsCount = uploadService.queuedCount()
+
+        self.launchAtLogin = saved.launchAtLogin
+        self.keepInTray = saved.keepInTray
+        self.showTrayShortcuts = saved.showTrayShortcuts
+        self.defaultImageFormat = saved.defaultImageFormat
+        self.defaultRetinaScale = saved.defaultRetinaScale
+        self.includeWindowShadow = saved.includeWindowShadow
+        self.autoCopyToClipboard = saved.autoCopyToClipboard
+        self.filenameTemplate = saved.filenameTemplate
+        self.videoCodec = saved.videoCodec
+        self.videoFps = saved.videoFps
+        self.separateAudioTracks = saved.separateAudioTracks
+        self.systemAudioOn = saved.systemAudioOn
+        self.micOn = saved.micOn
+        self.replaySeconds = saved.replaySeconds
+        self.countdownSeconds = saved.countdownSeconds
+        self.hideDesktopIcons = saved.hideDesktopIcons
+        self.theme = UiThemeStyle(from: .resolve(saved.themeId))
+        if let pid = StorageProviderId(rawValue: saved.defaultProviderId) {
+            self.defaultProvider = pid
+        }
+        self.aiOfflineOnly = saved.aiOfflineOnly
+        self.aiProposeMode = saved.aiProposeMode
+        self.videoAutoZoom = saved.videoAutoZoom
+        self.videoMotionBlur = saved.videoMotionBlur
+        self.videoClickRipples = saved.videoClickRipples
+        self.videoCursorSmoothing = saved.videoCursorSmoothing
+        self.videoWebcamLayout = saved.videoWebcamLayout
+        self.videoExportFormat = saved.videoExportFormat
+        self.videoSizeTarget = saved.videoSizeTarget
+        self.isSettingsReady = true
 
         loadPersistedPolicy(from: stateDir)
         loadPersistedHotkeys(from: stateDir)
@@ -396,6 +444,77 @@ final class FerroCaptureAppModel {
         sendCoreCommand(#"{"op":"nav","screen":"\#(screen)"}"#)
     }
 
+    func currentAppSettings() -> AppSettings {
+        AppSettings(
+            launchAtLogin: launchAtLogin,
+            keepInTray: keepInTray,
+            showTrayShortcuts: showTrayShortcuts,
+            defaultImageFormat: defaultImageFormat,
+            defaultRetinaScale: defaultRetinaScale,
+            includeWindowShadow: includeWindowShadow,
+            autoCopyToClipboard: autoCopyToClipboard,
+            filenameTemplate: filenameTemplate,
+            videoCodec: videoCodec,
+            videoFps: videoFps,
+            separateAudioTracks: separateAudioTracks,
+            systemAudioOn: systemAudioOn,
+            micOn: micOn,
+            replaySeconds: replaySeconds,
+            countdownSeconds: countdownSeconds,
+            hideDesktopIcons: hideDesktopIcons,
+            themeId: theme.id,
+            defaultProviderId: defaultProvider.rawValue,
+            localVaultPath: localVaultPath,
+            aiOfflineOnly: aiOfflineOnly,
+            aiProposeMode: aiProposeMode,
+            videoAutoZoom: videoAutoZoom,
+            videoMotionBlur: videoMotionBlur,
+            videoClickRipples: videoClickRipples,
+            videoCursorSmoothing: videoCursorSmoothing,
+            videoWebcamLayout: videoWebcamLayout,
+            videoExportFormat: videoExportFormat,
+            videoSizeTarget: videoSizeTarget
+        )
+    }
+
+    private func persistSettingsIfReady() {
+        guard isSettingsReady else { return }
+        try? settingsStore.save(currentAppSettings())
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if enabled {
+                try service.register()
+                launchAtLogin = true
+                statusNotice = "Launch at login enabled"
+            } else {
+                try service.unregister()
+                launchAtLogin = false
+                statusNotice = "Launch at login disabled"
+            }
+        } catch {
+            let isDevBundle = !Bundle.main.bundleURL.path.hasPrefix("/Applications/")
+            let hint = isDevBundle ? " (move FerroCapture.app to /Applications to enable login items)" : ""
+            launchAtLogin = service.status == .enabled
+            statusNotice = "Launch at login unavailable: \(error.localizedDescription)\(hint)"
+        }
+        persistSettingsIfReady()
+    }
+
+    private func copyCaptureToClipboard(url: URL, data: Data, fileExtension: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        if fileExtension == "png" {
+            pb.setData(data, forType: .png)
+        } else if let img = NSImage(contentsOf: url) {
+            pb.writeObjects([img])
+        } else {
+            pb.setData(data, forType: .png)
+        }
+    }
+
     func setTheme(_ themeId: String) {
         theme = UiThemeStyle(from: .resolve(themeId))
         sendCoreCommand(#"{"op":"theme","theme_id":"\#(themeId)"}"#)
@@ -410,44 +529,67 @@ final class FerroCaptureAppModel {
         }
         guard let vault else { return }
         statusNotice = "Capturing \(mode)…"
-        let outURL = vault.rootDirectory.appendingPathComponent(
-            LocalVaultStore.formatFilename(template: filenameTemplate, app: mode, ext: defaultImageFormat.lowercased())
-        )
+        let template = filenameTemplate
+        let formatLabel = defaultImageFormat
+        let scaleLabel = defaultRetinaScale
+        let includeShadow = includeWindowShadow
+        let autoCopy = autoCopyToClipboard
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-capture-\(UUID().uuidString).png")
         Task { @MainActor [weak self] in
             struct CaptureResult: Sendable {
                 let entry: VaultEntry
                 let refreshed: [VaultEntry]
-                let bytes: Int
+                let finalized: FinalizedCapture
             }
             do {
                 let result = try await Task.detached(priority: .userInitiated) { () throws -> CaptureResult in
-                    try CaptureEngine.runScreenCapture(outputURL: outURL, mode: mode)
-                    let attrs = (try? FileManager.default.attributesOfItem(atPath: outURL.path)) ?? [:]
-                    let bytes = (attrs[.size] as? Int) ?? 0
-                    let ocr = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
+                    try CaptureEngine.runScreenCapture(
+                        outputURL: tempURL,
+                        mode: mode,
+                        includeWindowShadow: includeShadow
+                    )
+                    let finalized = try CaptureDefaultsProcessor.finalizeCapture(
+                        tempPNGURL: tempURL,
+                        targetDirectory: vault.rootDirectory,
+                        filenameTemplate: template,
+                        appSlug: mode,
+                        formatLabel: formatLabel,
+                        retinaScaleLabel: scaleLabel,
+                        sourceBackingScale: backingScale
+                    )
+                    let ocr = (try? CaptureEngine.extractText(fromImageURL: finalized.finalURL)) ?? ""
                     let clean = PiiScanner.scan(text: ocr).redactedText
-                    let dims = CaptureEngine.imageDimensions(at: outURL)
                     let entry = try vault.recordEntry(
-                        fileName: outURL.lastPathComponent,
-                        filePath: outURL.path,
+                        fileName: finalized.finalURL.lastPathComponent,
+                        filePath: finalized.finalURL.path,
                         mediaType: .image,
-                        width: dims?.width ?? 0,
-                        height: dims?.height ?? 0,
-                        byteCount: bytes,
+                        width: finalized.width,
+                        height: finalized.height,
+                        byteCount: finalized.data.count,
                         appName: "FerroCapture",
                         ocrText: clean,
                         providerId: .local
                     )
                     let refreshed = vault.allEntries()
-                    return CaptureResult(entry: entry, refreshed: refreshed, bytes: bytes)
+                    return CaptureResult(entry: entry, refreshed: refreshed, finalized: finalized)
                 }.value
                 guard let self else { return }
                 self.vaultEntries = result.refreshed
                 self.activeStudioImagePath = result.entry.filePath
-                self.statusNotice = "Saved \(outURL.lastPathComponent) (\(CaptureEngine.formatByteCount(result.bytes)))"
+                if autoCopy {
+                    self.copyCaptureToClipboard(
+                        url: result.finalized.finalURL,
+                        data: result.finalized.data,
+                        fileExtension: result.finalized.fileExtension
+                    )
+                }
+                let fallbackNote = result.finalized.isFallback ? " (encoded as .\(result.finalized.fileExtension))" : ""
+                self.statusNotice = "Saved \(result.finalized.finalURL.lastPathComponent) (\(CaptureEngine.formatByteCount(result.finalized.data.count)))\(fallbackNote)"
                 self.presentQuickShelf(for: result.entry)
                 self.onTrayStateChanged?()
             } catch {
+                try? FileManager.default.removeItem(at: tempURL)
                 self?.statusNotice = error.localizedDescription
             }
         }
@@ -492,44 +634,59 @@ final class FerroCaptureAppModel {
 
     private func captureRegionRect(_ rect: CGRect, runOcr: Bool, pinResult: Bool) {
         guard let vault else { return }
-        let outURL = vault.rootDirectory.appendingPathComponent(
-            LocalVaultStore.formatFilename(template: filenameTemplate, app: "region", ext: "png")
-        )
+        let template = filenameTemplate
+        let formatLabel = defaultImageFormat
+        let scaleLabel = defaultRetinaScale
+        let includeShadow = includeWindowShadow
+        let autoCopy = autoCopyToClipboard
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-region-\(UUID().uuidString).png")
         Task { @MainActor [weak self] in
             struct RegionCaptureResult: Sendable {
                 let entry: VaultEntry
                 let refreshed: [VaultEntry]
-                let bytes: Int
+                let finalized: FinalizedCapture
                 let qr: [String]
                 let clean: String
             }
             do {
                 let result = try await Task.detached(priority: .userInitiated) { () throws -> RegionCaptureResult in
-                    try CaptureEngine.captureRegionToFile(rect: rect, outputURL: outURL)
-                    let attrs = (try? FileManager.default.attributesOfItem(atPath: outURL.path)) ?? [:]
-                    let bytes = (attrs[.size] as? Int) ?? 0
-                    let ocr = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
-                    let qr = (try? CaptureEngine.decodeQrCodes(fromImageURL: outURL)) ?? []
+                    try CaptureEngine.captureRegionToFile(
+                        rect: rect,
+                        outputURL: tempURL,
+                        includeWindowShadow: includeShadow
+                    )
+                    let finalized = try CaptureDefaultsProcessor.finalizeCapture(
+                        tempPNGURL: tempURL,
+                        targetDirectory: vault.rootDirectory,
+                        filenameTemplate: template,
+                        appSlug: "region",
+                        formatLabel: formatLabel,
+                        retinaScaleLabel: scaleLabel,
+                        sourceBackingScale: backingScale
+                    )
+                    let ocr = (try? CaptureEngine.extractText(fromImageURL: finalized.finalURL)) ?? ""
+                    let qr = (try? CaptureEngine.decodeQrCodes(fromImageURL: finalized.finalURL)) ?? []
                     let combinedText = qr.isEmpty ? ocr : (ocr + "\nQR: " + qr.joined(separator: " | "))
                     let clean = PiiScanner.scan(text: combinedText).redactedText
-                    let dims = CaptureEngine.imageDimensions(at: outURL)
                     let entry = try vault.recordEntry(
-                        fileName: outURL.lastPathComponent,
-                        filePath: outURL.path,
+                        fileName: finalized.finalURL.lastPathComponent,
+                        filePath: finalized.finalURL.path,
                         mediaType: runOcr && !pinResult ? .ocr : .image,
-                        width: dims?.width ?? Int(rect.width),
-                        height: dims?.height ?? Int(rect.height),
-                        byteCount: bytes,
+                        width: finalized.width,
+                        height: finalized.height,
+                        byteCount: finalized.data.count,
                         appName: "FerroCapture",
                         ocrText: clean,
                         providerId: .local
                     )
                     let refreshed = vault.allEntries()
-                    return RegionCaptureResult(entry: entry, refreshed: refreshed, bytes: bytes, qr: qr, clean: clean)
+                    return RegionCaptureResult(entry: entry, refreshed: refreshed, finalized: finalized, qr: qr, clean: clean)
                 }.value
                 guard let self else { return }
                 self.vaultEntries = result.refreshed
                 self.activeStudioImagePath = result.entry.filePath
+                let outURL = result.finalized.finalURL
                 if runOcr && !result.clean.isEmpty {
                     let pb = NSPasteboard.general
                     pb.clearContents()
@@ -538,7 +695,15 @@ final class FerroCaptureAppModel {
                         ? "Copied OCR text from \(outURL.lastPathComponent)"
                         : "Decoded QR & copied text from \(outURL.lastPathComponent)"
                 } else {
-                    self.statusNotice = "Saved \(outURL.lastPathComponent) (\(CaptureEngine.formatByteCount(result.bytes)))"
+                    if autoCopy {
+                        self.copyCaptureToClipboard(
+                            url: outURL,
+                            data: result.finalized.data,
+                            fileExtension: result.finalized.fileExtension
+                        )
+                    }
+                    let fallbackNote = result.finalized.isFallback ? " (encoded as .\(result.finalized.fileExtension))" : ""
+                    self.statusNotice = "Saved \(outURL.lastPathComponent) (\(CaptureEngine.formatByteCount(result.finalized.data.count)))\(fallbackNote)"
                 }
                 if pinResult {
                     self.overlays.showPinWindow(
@@ -552,6 +717,7 @@ final class FerroCaptureAppModel {
                 }
                 self.onTrayStateChanged?()
             } catch {
+                try? FileManager.default.removeItem(at: tempURL)
                 self?.statusNotice = error.localizedDescription
             }
         }
@@ -865,10 +1031,10 @@ final class FerroCaptureAppModel {
             return
         }
         guard let vault else { return }
-        let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "replay", ext: "mp4")
+        let codec = VideoCodec.from(raw: videoCodec)
+        let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "replay", ext: codec.fileExtension)
         let outURL = vault.rootDirectory.appendingPathComponent(name)
         let rec = recorder
-        let codec: VideoCodec = videoCodec.lowercased().contains("hevc") ? .hevc : .h264
         Task { [weak self] in
             do {
                 let result = try await rec.saveRetroactiveReplay(lastSeconds: window.seconds, to: outURL, codec: codec)
@@ -924,6 +1090,7 @@ final class FerroCaptureAppModel {
         replaySeconds = 60
         countdownSeconds = 3
         hideDesktopIcons = true
+        persistSettingsIfReady()
         statusNotice = "Reset Capture & Audio defaults"
     }
 
@@ -1006,16 +1173,21 @@ final class FerroCaptureAppModel {
         }
         sendCoreCommand(#"{"op":"toggle","id":"recording_active"}"#)
         if let vault {
-            let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "recording", ext: "mp4")
+            let resolvedCodec = VideoCodec.from(raw: videoCodec)
+            let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "recording", ext: resolvedCodec.fileExtension)
             let outURL = vault.rootDirectory.appendingPathComponent(name)
             let window: RollingReplayWindow = replaySeconds <= 30 ? .sec30 : (replaySeconds >= 120 ? .sec120 : .sec60)
+            let singleAudioNote = (systemAudioOn && micOn && !separateAudioTracks)
+                ? " (single audio track — separate mic track off)"
+                : ""
             let cfg = RecorderConfig(
                 width: 1920,
                 height: 1080,
                 fps: videoFps.contains("30") ? 30 : (videoFps.contains("24") ? 24 : 60),
-                codec: videoCodec.lowercased().contains("hevc") ? "hevc" : "h264",
+                codec: resolvedCodec.rawValue,
                 captureSystemAudio: systemAudioOn,
                 captureMic: micOn,
+                separateAudioTracks: separateAudioTracks,
                 target: target ?? .display(displayID: nil),
                 replayWindow: window
             )
@@ -1023,7 +1195,7 @@ final class FerroCaptureAppModel {
                 do {
                     _ = try await self?.recorder.startRecording(config: cfg, outputURL: outURL)
                     await MainActor.run {
-                        self?.statusNotice = "Recording \(name)"
+                        self?.statusNotice = "Recording \(name)\(singleAudioNote)"
                     }
                 } catch {
                     await MainActor.run {

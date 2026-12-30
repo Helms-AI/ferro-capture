@@ -793,4 +793,74 @@ final class VideoLiveTests: XCTestCase {
         XCTAssertFalse(joined.contains("Google Drive"))
         XCTAssertFalse(joined.contains("OAuth 2.0 PKCE"))
     }
+
+    // MARK: - 18. ProRes 422 Codec & Separate Audio Tracks
+
+    func testProRes422CodecSettingsAndMovContainerPlan() async throws {
+        XCTAssertEqual(VideoCodec.from(raw: "ProRes 422"), .proRes422)
+        XCTAssertEqual(VideoCodec.from(raw: "prores422"), .proRes422)
+        XCTAssertEqual(VideoCodec.from(raw: "apcn"), .proRes422)
+        XCTAssertEqual(VideoCodec.proRes422.avCodecType, .proRes422)
+        XCTAssertEqual(VideoCodec.proRes422.fileExtension, "mov")
+        XCTAssertEqual(VideoCodec.proRes422.avFileType, .mov)
+        XCTAssertEqual(VideoCodec.h264.fileExtension, "mp4")
+        XCTAssertEqual(VideoCodec.hevc.avFileType, .mp4)
+
+        let cfg = RecorderConfig(
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            codec: "ProRes 422",
+            captureSystemAudio: true,
+            captureMic: true,
+            separateAudioTracks: false
+        )
+        XCTAssertEqual(cfg.resolvedCodec, .proRes422)
+        XCTAssertFalse(cfg.separateAudioTracks)
+        let settings = cfg.videoCompressionSettings()
+        XCTAssertEqual(settings[AVVideoCodecKey] as? String, AVVideoCodecType.proRes422.rawValue)
+        XCTAssertNil(settings[AVVideoCompressionPropertiesKey], "ProRes 422 must omit inter-frame bitrate compression properties")
+
+        let coordinator = ScreenRecorderCoordinator()
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-prores-plan-\(UUID().uuidString).mov")
+        let planMerged = coordinator.makeAssetWriterPlan(config: cfg, outputURL: outURL)
+        XCTAssertEqual(planMerged.videoCodec, .proRes422)
+        XCTAssertTrue(planMerged.hasSystemAudioTrack)
+        XCTAssertFalse(planMerged.hasMicrophoneTrack, "Disabling separateAudioTracks must omit separate mic track when system audio is active")
+        XCTAssertFalse(planMerged.separateAudioTracks)
+
+        var cfgSeparate = cfg
+        cfgSeparate.separateAudioTracks = true
+        let planSep = coordinator.makeAssetWriterPlan(config: cfgSeparate, outputURL: outURL)
+        XCTAssertTrue(planSep.hasSystemAudioTrack)
+        XCTAssertTrue(planSep.hasMicrophoneTrack)
+        XCTAssertTrue(planSep.separateAudioTracks)
+
+        var cfgMicOnly = cfg
+        cfgMicOnly.captureSystemAudio = false
+        let planMicOnly = coordinator.makeAssetWriterPlan(config: cfgMicOnly, outputURL: outURL)
+        XCTAssertFalse(planMicOnly.hasSystemAudioTrack)
+        XCTAssertTrue(planMicOnly.hasMicrophoneTrack, "Mic-only capture keeps its single audio track even when separateAudioTracks is false")
+
+        // Real AVAssetWriter ProRes 422 .mov export
+        let ring = RollingReplayBuffer(window: .sec30, maxBytes: 8 * 1024 * 1024, maxFrames: 60)
+        XCTAssertTrue(ring.push(image: makeGradientFrame(width: 160, height: 120, seed: 11), timestampSec: 0.0))
+        XCTAssertTrue(ring.push(image: makeGradientFrame(width: 160, height: 120, seed: 12), timestampSec: 0.5))
+        let movURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-prores-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: movURL) }
+
+        let result = try await ring.saveRetroactiveReplay(
+            lastSeconds: 5.0,
+            to: movURL,
+            fps: 10,
+            width: 160,
+            height: 120,
+            codec: .proRes422
+        )
+        XCTAssertEqual(result.codec, VideoCodec.proRes422.rawValue)
+        XCTAssertGreaterThan(result.byteCount, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: movURL.path))
+    }
 }

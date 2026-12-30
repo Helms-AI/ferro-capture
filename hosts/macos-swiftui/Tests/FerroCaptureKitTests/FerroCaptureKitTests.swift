@@ -633,4 +633,186 @@ final class FerroCaptureKitTests: XCTestCase {
             XCTAssertGreaterThan(first.height, 0.02)
         }
     }
+
+    // MARK: - Slice 02: AppSettingsStore & Capture Defaults
+
+    func testAppSettingsStoreRoundTripDefaultsAndPartialFallback() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-settings-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = AppSettingsStore(stateDirectory: tmpDir)
+        XCTAssertEqual(store.fileURL.lastPathComponent, "settings.json")
+
+        // Missing file returns defaults cleanly
+        let initial = store.load()
+        XCTAssertEqual(initial, AppSettings.default)
+        XCTAssertEqual(initial.defaultImageFormat, "PNG")
+        XCTAssertEqual(initial.defaultRetinaScale, "2×")
+        XCTAssertTrue(initial.includeWindowShadow)
+        XCTAssertTrue(initial.autoCopyToClipboard)
+        XCTAssertEqual(initial.filenameTemplate, "{date}_{time}_{app}.{ext}")
+        XCTAssertEqual(initial.videoCodec, "H.264 Hardware")
+        XCTAssertEqual(initial.videoFps, "60 fps")
+        XCTAssertTrue(initial.separateAudioTracks)
+        XCTAssertTrue(initial.launchAtLogin)
+        XCTAssertTrue(initial.keepInTray)
+        XCTAssertTrue(initial.showTrayShortcuts)
+        XCTAssertEqual(initial.themeId, "ferro")
+
+        // Round-trip every persisted setting field
+        var custom = AppSettings.default
+        custom.launchAtLogin = false
+        custom.keepInTray = false
+        custom.showTrayShortcuts = false
+        custom.defaultImageFormat = "JPEG"
+        custom.defaultRetinaScale = "1×"
+        custom.includeWindowShadow = false
+        custom.autoCopyToClipboard = false
+        custom.filenameTemplate = "{app}-{date}.{ext}"
+        custom.videoCodec = "ProRes 422"
+        custom.videoFps = "30 fps"
+        custom.separateAudioTracks = false
+        custom.systemAudioOn = false
+        custom.micOn = false
+        custom.replaySeconds = 120
+        custom.countdownSeconds = 5
+        custom.hideDesktopIcons = false
+        custom.themeId = "nord"
+        custom.defaultProviderId = StorageProviderId.googleDrive.rawValue
+        custom.localVaultPath = "/tmp/custom-vault"
+        custom.aiOfflineOnly = false
+        custom.aiProposeMode = false
+        custom.videoAutoZoom = false
+        custom.videoMotionBlur = false
+        custom.videoClickRipples = true
+        custom.videoCursorSmoothing = 0.42
+        custom.videoWebcamLayout = "Hidden"
+        custom.videoExportFormat = "MOV · HEVC"
+        custom.videoSizeTarget = "Slack ≤ 8 MB"
+
+        try store.save(custom)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL.path))
+        let reloaded = store.load()
+        XCTAssertEqual(reloaded, custom)
+
+        // Partial legacy JSON falls back missing keys to defaults
+        try Data(#"{"defaultImageFormat":"WebP","replaySeconds":30}"#.utf8).write(to: store.fileURL, options: .atomic)
+        let partial = store.load()
+        XCTAssertEqual(partial.defaultImageFormat, "WebP")
+        XCTAssertEqual(partial.replaySeconds, 30)
+        XCTAssertEqual(partial.videoCodec, "H.264 Hardware")
+        XCTAssertTrue(partial.includeWindowShadow)
+
+        // Corrupt JSON falls back safely to defaults
+        try Data("{not valid json".utf8).write(to: store.fileURL, options: .atomic)
+        XCTAssertEqual(store.load(), AppSettings.default)
+
+        // Reset restores and persists defaults
+        try store.save(custom)
+        let reset = try store.reset()
+        XCTAssertEqual(reset, AppSettings.default)
+        XCTAssertEqual(store.load(), AppSettings.default)
+    }
+
+    func testCaptureEngineWindowShadowArguments() {
+        let outURL = URL(fileURLWithPath: "/tmp/test-window.png")
+        let withShadow = CaptureEngine.screenCaptureArguments(
+            outputURL: outURL,
+            mode: "window",
+            windowId: 42,
+            includeWindowShadow: true
+        )
+        XCTAssertFalse(withShadow.contains("-o"))
+        XCTAssertTrue(withShadow.contains("-l"))
+        XCTAssertTrue(withShadow.contains("42"))
+        XCTAssertEqual(withShadow.last, "/tmp/test-window.png")
+
+        let noShadow = CaptureEngine.screenCaptureArguments(
+            outputURL: outURL,
+            mode: "window",
+            windowId: 42,
+            includeWindowShadow: false
+        )
+        XCTAssertTrue(noShadow.contains("-o"))
+        XCTAssertTrue(noShadow.contains("-l"))
+
+        let regionArgs = CaptureEngine.screenCaptureArguments(
+            outputURL: outURL,
+            mode: "region",
+            region: "10,20,300,200",
+            includeWindowShadow: false
+        )
+        XCTAssertFalse(regionArgs.contains("-o"))
+        XCTAssertTrue(regionArgs.contains("-R"))
+        XCTAssertTrue(regionArgs.contains("10,20,300,200"))
+    }
+
+    func testCaptureDefaultsProcessorFormatsScaleAndTemplate() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-defaults-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        let src = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 400, height: 200, hex: "#334155"))
+        let pngBytes = try XCTUnwrap(ImageStudioRenderer.encode(src, format: .png))
+        let fixedDate = Date(timeIntervalSince1970: 1_798_560_000)
+
+        // 1. JPEG with 1x scale from 2x backing display
+        let tempJpegSrc = tmpDir.appendingPathComponent(".tmp-jpeg.png")
+        try pngBytes.write(to: tempJpegSrc)
+        let jpegOut = try CaptureDefaultsProcessor.finalizeCapture(
+            tempPNGURL: tempJpegSrc,
+            targetDirectory: tmpDir,
+            filenameTemplate: "{app}_shot.{ext}",
+            appSlug: "region",
+            formatLabel: "JPEG",
+            retinaScaleLabel: "1×",
+            sourceBackingScale: 2.0,
+            date: fixedDate
+        )
+        XCTAssertEqual(jpegOut.fileExtension, "jpg")
+        XCTAssertEqual(jpegOut.finalURL.lastPathComponent, "region_shot.jpg")
+        XCTAssertEqual(jpegOut.width, 200)
+        XCTAssertEqual(jpegOut.height, 100)
+        XCTAssertEqual(jpegOut.data.prefix(2), Data([0xFF, 0xD8]))
+        XCTAssertFalse(jpegOut.isFallback)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempJpegSrc.path))
+
+        // 2. PNG with 2x scale preserves original dimensions
+        let tempPngSrc = tmpDir.appendingPathComponent(".tmp-png.png")
+        try pngBytes.write(to: tempPngSrc)
+        let pngOut = try CaptureDefaultsProcessor.finalizeCapture(
+            tempPNGURL: tempPngSrc,
+            targetDirectory: tmpDir,
+            filenameTemplate: "{app}_2x.{ext}",
+            appSlug: "window",
+            formatLabel: "PNG",
+            retinaScaleLabel: "2×",
+            sourceBackingScale: 2.0,
+            date: fixedDate
+        )
+        XCTAssertEqual(pngOut.fileExtension, "png")
+        XCTAssertEqual(pngOut.finalURL.lastPathComponent, "window_2x.png")
+        XCTAssertEqual(pngOut.width, 400)
+        XCTAssertEqual(pngOut.height, 200)
+        XCTAssertFalse(pngOut.isFallback)
+
+        // 3. WebP encodes honestly (webp or fallback heic/jpg with matching extension)
+        let tempWebpSrc = tmpDir.appendingPathComponent(".tmp-webp.png")
+        try pngBytes.write(to: tempWebpSrc)
+        let webpOut = try CaptureDefaultsProcessor.finalizeCapture(
+            tempPNGURL: tempWebpSrc,
+            targetDirectory: tmpDir,
+            filenameTemplate: "{app}_web.{ext}",
+            appSlug: "region",
+            formatLabel: "WebP",
+            retinaScaleLabel: "2×",
+            sourceBackingScale: 2.0,
+            date: fixedDate
+        )
+        XCTAssertTrue(["webp", "heic", "jpg"].contains(webpOut.fileExtension))
+        XCTAssertTrue(webpOut.finalURL.lastPathComponent.hasSuffix(".\(webpOut.fileExtension)"))
+        XCTAssertGreaterThan(webpOut.data.count, 100)
+    }
 }
