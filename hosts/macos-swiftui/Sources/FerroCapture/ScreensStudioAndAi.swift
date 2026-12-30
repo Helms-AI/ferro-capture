@@ -125,7 +125,7 @@ struct ImageStudioScreen: View {
                             model.deleteSelectedAnnotation()
                         }
                     }
-                    FerroActionButton(title: "Demo Sanitize", height: 26, horizontalPadding: 8) { model.addStudioAnnotation(.demoSanitize) }
+                    FerroActionButton(title: "Demo Sanitize", height: 26, horizontalPadding: 8) { model.runDemoSanitizeStudio() }
                     FerroActionButton(title: "AI Annotate", height: 26, horizontalPadding: 8) { model.runAiAnnotateStudio() }
                     FerroActionButton(title: "Auto-Redact Secrets", height: 26, horizontalPadding: 8) { model.autoRedactStudioSecrets() }
                     HStack(spacing: 1) {
@@ -1614,6 +1614,14 @@ struct AiStudioScreen: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroCaptureAppModel
 
+    private var displayedAssistantText: String {
+        let draft = model.aiDraft.visibleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !draft.isEmpty || model.aiDraft.isActive {
+            return model.aiDraft.visibleText
+        }
+        return model.aiSummaryText
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Sub-bar (44pt exact)
@@ -1634,12 +1642,18 @@ struct AiStudioScreen: View {
                 .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                FerroStatusLabel(text: "Privacy Shield: 100% Offline", color: theme.success)
-                Text("ACP · Claude · Codex · Ollama")
-                    .font(theme.monoFont(11))
-                    .foregroundStyle(theme.textMuted)
+                HStack(spacing: 8) {
+                    FerroToggleSwitch(isOn: model.aiOfflineOnly) {
+                        model.aiOfflineOnly.toggle()
+                    }
+                    .accessibilityLabel("Offline-only mode")
+                    FerroStatusLabel(
+                        text: AiComposerPolicy.offlineStatusLabel(offlineOnly: model.aiOfflineOnly),
+                        color: model.aiOfflineOnly ? theme.success : theme.warning
+                    )
+                }
             }
             .padding(.horizontal, 24)
             .frame(height: 44)
@@ -1666,124 +1680,72 @@ struct AiStudioScreen: View {
                             }
                         }
 
-                        // Right-Aligned User Bubble
-                        HStack {
-                            Spacer()
-                            Text(model.lastAiUserPrompt)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(theme.textPrimary)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 12)
-                                .frame(maxWidth: 560, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.elevated))
-                                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+                        // Right-Aligned User Bubble (only when user submitted or triggered a prompt)
+                        if !model.lastAiUserPrompt.isEmpty {
+                            HStack {
+                                Spacer()
+                                Text(model.lastAiUserPrompt)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+                                    .frame(maxWidth: 560, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.elevated))
+                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+                            }
                         }
 
                         // Assistant Surface Card
                         VStack(alignment: .leading, spacing: 14) {
-                            Text("▸ \(model.aiReasoningSummary)")
-                                .font(theme.monoFont(11))
-                                .foregroundStyle(theme.success)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-
-                            Text(model.aiSummaryText)
-                                .font(.system(size: 13))
-                                .foregroundStyle(theme.textPrimary)
-                                .lineSpacing(3)
-
-                            HStack(alignment: .top, spacing: 12) {
-                                // Proposal 1: Demo Data Sanitizer
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack {
-                                        Text("Proposal · Demo Data Sanitizer")
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                            .foregroundStyle(theme.textPrimary)
-                                        Spacer()
-                                        FerroCategoryTag(label: "FERRO_PROPOSAL")
-                                    }
-                                    Text(verbatim: "- Acme BioLabs Inc → Northwind Demo Co\n- ryan@acme-ops.io → alex@example.dev\n- sk-live-94827… → [matched-bg blur]")
-                                        .font(theme.monoFont(11))
-                                        .foregroundStyle(theme.textSecondary)
-                                        .padding(10)
-                                        .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
-                                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                                    HStack(spacing: 8) {
-                                        FerroActionButton(
-                                            title: model.demoSanitizerApplied ? "Applied ✓" : "Approve & Apply",
-                                            height: 28,
-                                            isPrimary: !model.demoSanitizerApplied && model.pendingPipelineProposal == nil
-                                        ) {
-                                            model.approveDemoSanitizer()
-                                        }
-                                        FerroActionButton(title: "Preview Diff", height: 28) {
-                                            model.runOfflineAiHelper(mode: "before_after")
-                                        }
-                                    }
+                            HStack(spacing: 8) {
+                                Text("▸ \(model.aiDraft.traceLabel)")
+                                    .font(theme.monoFont(11))
+                                    .foregroundStyle(model.aiDraft.isActive ? theme.warning : theme.success)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if model.aiDraft.isActive {
+                                    ProgressView()
+                                        .controlSize(.mini)
                                 }
-                                .padding(14)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.canvas.opacity(0.6)))
-                                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-
-                                // Proposal 2: 5-Step SOP Guide
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack {
-                                        Text("Proposal · 5-Step SOP Guide")
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                            .foregroundStyle(theme.textPrimary)
-                                        Spacer()
-                                        FerroCategoryTag(label: "Markdown + PNG")
-                                    }
-                                    Text(verbatim: "1. Open Storage Providers (00:08)\n2. Click Sign In on OneDrive (00:22)\n3. Confirm PKCE browser prompt (00:44)\n4-5. Verify /Apps/FerroCapture & share")
-                                        .font(theme.monoFont(11))
-                                        .foregroundStyle(theme.textSecondary)
-                                        .padding(10)
-                                        .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
-                                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                                    HStack(spacing: 8) {
-                                        FerroActionButton(title: "Export Markdown", height: 28) {
-                                            model.exportSopMarkdown()
-                                        }
-                                        FerroActionButton(title: "Preview Guide", height: 28) {
-                                            model.runOfflineAiHelper(mode: "sop")
-                                        }
-                                    }
-                                }
-                                .padding(14)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.canvas.opacity(0.6)))
-                                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
                             }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
-                            if let proposal = model.pendingPipelineProposal {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack {
-                                        Text("Proposal · \(proposal.name)").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                        Spacer()
-                                        FerroCategoryTag(label: "FERRO_PROPOSAL")
-                                    }
-                                    Text(proposal.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "  →  "))
-                                        .font(theme.monoFont(11.5))
-                                        .foregroundStyle(theme.textSecondary)
-                                    HStack(spacing: 8) {
-                                        FerroActionButton(title: "Approve & Apply", height: 28, isPrimary: true) {
-                                            model.approvePendingPipeline()
-                                        }
-                                        FerroActionButton(title: "Dismiss", height: 28) {
-                                            model.pendingPipelineProposal = nil
-                                        }
+                            Text(displayedAssistantText.isEmpty && model.aiDraft.isActive ? "Waiting for first token…" : displayedAssistantText)
+                                .font(.system(size: 13))
+                                .foregroundStyle(displayedAssistantText.isEmpty ? theme.textMuted : theme.textPrimary)
+                                .lineSpacing(3)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if !model.aiDraft.proposals.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ForEach(Array(model.aiDraft.proposals.enumerated()), id: \.element.id) { idx, proposal in
+                                        proposalCard(proposal, isPrimaryCta: idx == 0)
                                     }
                                 }
-                                .padding(14)
-                                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.canvas))
-                                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
                                 .id("ai_proposal_anchor")
+                            } else {
+                                // Clean compact starter hints when no pending proposals exist
+                                HStack(spacing: 8) {
+                                    Text("Quick proposals:")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(theme.textMuted)
+                                    FerroActionButton(title: "Demo Sanitizer", height: 26) {
+                                        model.triggerProposalStarter(kind: .demoSanitize)
+                                    }
+                                    FerroActionButton(title: "5-Step SOP Guide", height: 26) {
+                                        model.triggerProposalStarter(kind: .sopGuide)
+                                    }
+                                    FerroActionButton(title: "Build Pipeline", height: 26) {
+                                        model.triggerProposalStarter(kind: .pipeline)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.top, 2)
                             }
                         }
                         .padding(18)
@@ -1796,7 +1758,7 @@ struct AiStudioScreen: View {
                     .frame(maxWidth: .infinity)
                 }
                 .clipped()
-                .onChange(of: model.pendingPipelineProposal?.id) { _, newId in
+                .onChange(of: model.aiDraft.proposals.last?.id) { _, newId in
                     guard newId != nil else { return }
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo("ai_proposal_anchor", anchor: .bottom)
@@ -1814,8 +1776,11 @@ struct AiStudioScreen: View {
                         FerroActionButton(title: "Stacktrace Pack", height: 26) { model.runOfflineAiHelper(mode: "stack") }
                         FerroActionButton(title: "Before / After", height: 26) { model.runOfflineAiHelper(mode: "before_after") }
                         FerroActionButton(title: "Build Pipeline", height: 26) { model.buildSamplePipelineProposal() }
-                        Spacer()
-                        Text("0 bytes sent to cloud").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
+                        Spacer(minLength: 6)
+                        Text(model.aiComposerFooterNote)
+                            .font(theme.monoFont(10.5))
+                            .foregroundStyle(theme.textMuted)
+                            .lineLimit(1)
                     }
                     HStack(spacing: 8) {
                         TextField("Ask AI about this capture…", text: $model.aiPrompt)
@@ -1826,7 +1791,22 @@ struct AiStudioScreen: View {
                             .frame(height: 32)
                             .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                        FerroActionButton(title: "Send", height: 32) {
+                            .onSubmit {
+                                model.submitAiPrompt()
+                            }
+                        if model.aiDraft.isActive {
+                            FerroActionButton(title: "Stop", height: 32) {
+                                model.stopAiStream()
+                            }
+                        }
+                        FerroActionButton(title: "Clear", height: 32) {
+                            model.clearAiThread()
+                        }
+                        FerroActionButton(
+                            title: "Send",
+                            height: 32,
+                            isPrimary: model.aiDraft.proposals.isEmpty && !model.aiDraft.isActive
+                        ) {
                             model.submitAiPrompt()
                         }
                     }
@@ -1842,6 +1822,43 @@ struct AiStudioScreen: View {
             .background(theme.canvas)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func proposalCard(_ proposal: FerroCaptureProposal, isPrimaryCta: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Proposal · \(proposal.title)")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                FerroCategoryTag(label: proposal.kind.rawValue)
+            }
+            Text(proposal.summary)
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.textSecondary)
+            if !proposal.changes.isEmpty {
+                Text(proposal.changes.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+                    .font(theme.monoFont(11))
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            }
+            HStack(spacing: 8) {
+                FerroActionButton(title: "Approve & Apply", height: 28, isPrimary: isPrimaryCta) {
+                    model.approveProposal(proposal)
+                }
+                FerroActionButton(title: "Dismiss", height: 28) {
+                    model.dismissProposal(proposal.id)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.canvas.opacity(0.65)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
     }
 
     private func contextChip(_ label: String) -> some View {

@@ -142,6 +142,123 @@ public enum AiTransportError: LocalizedError, Sendable {
     }
 }
 
+// MARK: - Composer Policy, Proposal State & Real Demo Sanitizer
+
+public enum AiComposerPolicy {
+    public static func offlineStatusLabel(offlineOnly: Bool) -> String {
+        offlineOnly ? "100% Offline" : "Live Local / CLI"
+    }
+
+    public static func isProviderAllowed(provider: AcpProbedProvider, offlineOnly: Bool) -> Bool {
+        guard offlineOnly else { return true }
+        let transport = provider.descriptor.transport
+        return transport == .ollamaHttp || transport == .localDeterministic
+    }
+
+    public static func footerNote(offlineOnly: Bool, provider: AcpProbedProvider?) -> String {
+        guard !offlineOnly, let provider else {
+            return "0 bytes sent to cloud"
+        }
+        switch provider.descriptor.transport {
+        case .ollamaHttp, .localDeterministic:
+            return "0 bytes sent to cloud"
+        case .streamingCli, .stdioAcp:
+            return "Streaming via \(provider.effectiveDisplayName)"
+        }
+    }
+}
+
+public enum AiProposalState {
+    public static func dismiss(id: String, from proposals: [FerroCaptureProposal]) -> [FerroCaptureProposal] {
+        proposals.filter { $0.id != id }
+    }
+
+    public static func approve(
+        id: String,
+        in proposals: [FerroCaptureProposal],
+        sourceText: String,
+        existingShortcuts: Set<String> = []
+    ) -> (remaining: [FerroCaptureProposal], result: ProposalExecutionResult?) {
+        guard let proposal = proposals.first(where: { $0.id == id }) else {
+            return (proposals, nil)
+        }
+        let result = ProposalExecutor.execute(
+            proposal,
+            sourceText: sourceText,
+            existingShortcuts: existingShortcuts
+        )
+        let remaining = proposals.filter { $0.id != id }
+        return (remaining, result)
+    }
+}
+
+public enum DemoSanitizer {
+    private static let demoEmails = ["alex@example.dev", "morgan@example.dev", "jordan@example.dev", "casey@example.dev"]
+
+    public static func replacementText(for kind: PiiKind, index: Int) -> String {
+        switch kind {
+        case .email:
+            return demoEmails[index % demoEmails.count]
+        case .apiKey:
+            return "[demo-api-key]"
+        case .awsKey:
+            return "[demo-aws-key]"
+        case .githubToken:
+            return "[demo-gh-token]"
+        case .bearerToken:
+            return "[demo-bearer]"
+        case .ipv4:
+            return "192.0.2.\(10 + (index % 200))"
+        }
+    }
+
+    public static func buildAnnotations(from regions: [DetectedPiiRegion]) -> [VectorAnnotation] {
+        let padX = 0.006
+        let padY = 0.004
+        return regions.enumerated().map { idx, region in
+            let nx = max(0.0, region.x - padX)
+            let ny = max(0.0, region.y - padY)
+            let nw = min(1.0 - nx, max(0.06, region.width + padX * 2))
+            let nh = min(1.0 - ny, max(0.032, region.height + padY * 2))
+            return VectorAnnotation(
+                kind: .demoSanitize,
+                x: nx,
+                y: ny,
+                width: nw,
+                height: nh,
+                text: replacementText(for: region.kind, index: idx)
+            )
+        }
+    }
+
+    public static func buildProposal(from ocrText: String, regions: [DetectedPiiRegion] = []) -> FerroCaptureProposal? {
+        if !regions.isEmpty {
+            let changes = regions.enumerated().map { idx, region in
+                "\(region.maskedPreview) -> \(replacementText(for: region.kind, index: idx))"
+            }
+            return FerroCaptureProposal(
+                id: "prop-demo-sanitize",
+                kind: .demoSanitize,
+                title: "Demo Data Sanitizer",
+                summary: "Replace \(regions.count) detected secret/PII region(s) non-destructively",
+                changes: changes
+            )
+        }
+        let scan = PiiScanner.scan(text: ocrText)
+        guard !scan.findings.isEmpty else { return nil }
+        let changes = scan.findings.enumerated().map { idx, finding in
+            "\(finding.maskedPreview) -> \(replacementText(for: finding.kind, index: idx))"
+        }
+        return FerroCaptureProposal(
+            id: "prop-demo-sanitize",
+            kind: .demoSanitize,
+            title: "Demo Data Sanitizer",
+            summary: "Replace \(scan.findings.count) detected secret/PII hit(s) non-destructively",
+            changes: changes
+        )
+    }
+}
+
 // MARK: - Approval-Gated Proposal Execution
 
 public struct ProposalExecutionResult: Sendable, Equatable {
@@ -181,18 +298,24 @@ public enum ProposalExecutor {
         switch proposal.kind {
         case .demoSanitize:
             let pii = PiiScanner.scan(text: sourceText)
-            var annotations: [VectorAnnotation] = [
-                VectorAnnotation(kind: .demoSanitize, x: 0.04, y: 0.24, width: 0.36, height: 0.08, text: "Northwind"),
-                VectorAnnotation(kind: .blurRedact, x: 0.50, y: 0.39, width: 0.38, height: 0.09),
-            ]
-            if pii.findings.count > 1 {
-                annotations.append(VectorAnnotation(kind: .demoSanitize, x: 0.14, y: 0.62, width: 0.30, height: 0.08, text: "demo@northwind.test"))
+            let annotations: [VectorAnnotation] = pii.findings.enumerated().map { idx, finding in
+                VectorAnnotation(
+                    kind: .demoSanitize,
+                    x: 0.06,
+                    y: min(0.86, 0.22 + Double(idx) * 0.12),
+                    width: 0.34,
+                    height: 0.08,
+                    text: DemoSanitizer.replacementText(for: finding.kind, index: idx)
+                )
             }
+            let summary = pii.findings.isEmpty
+                ? "No secrets or PII detected to sanitize"
+                : "Applied \(proposal.title) (\(pii.findings.count) PII/secret hit(s) sanitized)"
             return ProposalExecutionResult(
                 proposalId: proposal.id,
                 kind: proposal.kind,
                 title: proposal.title,
-                statusMessage: "Applied \(proposal.title) (\(max(1, proposal.changes.count)) replacements, \(pii.findings.count) PII hits masked)",
+                statusMessage: summary,
                 generatedMarkdown: pii.redactedText,
                 suggestedAnnotations: annotations
             )
@@ -562,19 +685,24 @@ public enum AiAssistService {
 
         if let provider, provider.isAvailable {
             let transport = provider.descriptor.transport
-            let canRun: Bool = {
-                if !offlineOnly { return true }
-                return transport == .ollamaHttp || transport == .localDeterministic
-            }()
+            let canRun = AiComposerPolicy.isProviderAllowed(provider: provider, offlineOnly: offlineOnly)
 
             if canRun && transport != .localDeterministic {
                 final class StreamBuffer: @unchecked Sendable {
-                    var text = ""
+                    private let lock = NSLock()
+                    private var value = ""
+
+                    func appendAndSnapshot(_ delta: String) -> String {
+                        lock.lock()
+                        defer { lock.unlock() }
+                        value += delta
+                        return value
+                    }
                 }
                 let buf = StreamBuffer()
                 let emit: @Sendable (String) -> Void = { delta in
-                    buf.text += delta
-                    let extracted = ProposalParser.extract(from: buf.text, allowProposals: allowProposals)
+                    let snapshot = buf.appendAndSnapshot(delta)
+                    let extracted = ProposalParser.extract(from: snapshot, allowProposals: allowProposals)
                     onPartialVisibleText(extracted.cleanedText)
                 }
 
@@ -760,15 +888,24 @@ public enum AiAssistService {
                 ))
             }
         } else if lower.contains("sanitize") || lower.contains("redact") || lower.contains("demo") {
-            visible = "Scanned locally with PiiScanner (\(findingCount) finding(s)). Ready to apply Demo Data Sanitizer overlays."
-            if allowProposals {
-                proposals.append(FerroCaptureProposal(
-                    id: "prop-demo-sanitize",
-                    kind: .demoSanitize,
-                    title: "Demo Data Sanitizer",
-                    summary: "Replace customer identifiers and blur secret tokens non-destructively",
-                    changes: ["Acme Corp -> Northwind", "sk-live-•••• -> [blur]", "customer@acme.io -> demo@northwind.test"]
-                ))
+            if let sanProp = DemoSanitizer.buildProposal(from: redactedContext) {
+                visible = "Scanned locally with PiiScanner (\(sanProp.changes.count) finding(s)). Review the replacement proposal below before applying."
+                if allowProposals {
+                    proposals.append(sanProp)
+                }
+            } else {
+                visible = findingCount > 0
+                    ? "Scanned locally with PiiScanner (\(findingCount) finding(s)). Run Demo Sanitize on an image to place bounding-box replacements."
+                    : "No secrets or PII detected in the active capture text to sanitize."
+                if allowProposals && findingCount > 0 {
+                    proposals.append(FerroCaptureProposal(
+                        id: "prop-demo-sanitize",
+                        kind: .demoSanitize,
+                        title: "Demo Data Sanitizer",
+                        summary: "Scan the active Studio image with Vision OCR and place matched-background replacements",
+                        changes: ["Scan active image with Vision + PiiScanner", "Replace detected emails/tokens/IPs"]
+                    ))
+                }
             }
         } else if lower.contains("bug") {
             visible = buildBugReport(title: "Captured Issue", observedText: redactedContext, appName: appName)
