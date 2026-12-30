@@ -33,8 +33,9 @@ Users store captures locally by default or sign straight into their own OAuth cl
 ## Delivery Milestones
 
 ### Milestone 1 — Core Capture, Local Vault & OAuth Storage (macOS First)
-- `ferro-capture-core` pure-Ferro MVU core (`100.1 KB` macOS arm64, `112.9 KB` Linux aarch64, `108.3 KB` Windows x86_64 — all `< 250 KB`) + `plugger.lock` + `ferro-ui` 6 live themes + `78/78` `UiAuditVisitor` envelopes `audit_ok: true`.
+- `ferro-capture-core` pure-Ferro MVU core (`100.1 KB` / `102,528 B` macOS arm64, `118.7 KB` / `121,592 B` Linux aarch64, `112.9 KB` / `115,651 B` Windows x86_64 — all `< 250 KB`) + `plugger.lock` + `ferro-ui` 6 live themes + `78/78` `UiAuditVisitor` envelopes `audit_ok: true`.
 - Global hotkey daemon (23 actions, 4 presets) + `NSStatusItem` menu-bar HUD with live MCP activity pulse (`audit.jsonl` watcher) and tray-only idle thumbnail cache eviction (PR #14).
+- macOS Privacy & Security permissions panel (`MacPermissionsService` + native AppKit `NSDraggingSource` draggable `FerroCapture.app` icon chip, 5 System Settings deep links, `Reveal in Finder`, `Refresh`, `Relaunch`, auto-refresh on activation; PR #20) and inline `● Screen Recording needed` + `Grant Access` in Capture Hub header (`cy = 25.0 pt`, PR #21).
 - Region capture (with 8× pixel magnifier loupe & live coordinate/dimension HUD), Smart Window / UI element auto-detect, Fullscreen / Active Display / All Displays, Repeat Last Region, self-timer, auto-hide desktop icons.
 - Default image editor registration (`CFBundleDocumentTypes` `Editor` role, `application(_:open:)` / `.onOpenURL`), post-capture auto-open in Studio (`openInEditorAfterCapture`), and dual clipboard copy (`autoCopyToClipboard` + `autoCopyVideoToClipboard`, PR #16).
 - Precision utilities: pixel distance ruler, screen crosshair, eyedropper color picker (`HEX`, `RGB`, `HSL`, `OKLCH`).
@@ -64,15 +65,15 @@ Users store captures locally by default or sign straight into their own OAuth cl
 - **Linux GTK4/Wayland + X11 (`hosts/linux-gtk4-wayland/`, PR #17 `e875293`):** Full multi-view GTK4 app across 6 themes (zero fake data), default image editor (`xdg-mime`), auto-open & clipboard, `ferro_capture_cli.py` + `plugin/runtime/ferro-capture-linux-x86_64`, and `scripts/package-linux.sh`. Live-verified on `mass-laptop01` (`27/27` tests, X11 `import` + `xclip` roundtrip `8,960 B`, tarball `286 KB`, GTK4 Xvfb screenshots).
 - **Windows WinUI 3 (`hosts/windows-winui3/`, PR #15 `c45526d`):** Complete MSIX project (`FerroCapture.csproj`, `Package.appxmanifest`, `App.xaml[.cs]`, modular zero-fake-data `Views/`), real segmented rolling replay & pause/resume recording, native OCR + fallback, Win32 clipboard, default editor registration, and `WindowsCliMcpHost`. Verified `9/9` xUnit tests on `mass-laptop01` (.NET 8.0.34); live Win11 VM GUI build pending authorized `win11-ide` access.
 - **Completeness Ratchet (PR #18 `0746919`):** `34/34` checks permanently locked at `"currentCeiling": 0` (including zero fake studio strings, CLI `mcp-policy.json` loading, `CFBundleDocumentTypes` + open-URL handling, and post-capture editor/video-clipboard settings).
-- **Release Signing:** Use `FERRO_CODESIGN_IDENTITY` (local certificate or Apple Developer ID Application; defaults to `-` ad-hoc for CI) so macOS TCC permissions persist across rebuilds.
+- **Release Signing & Open Notes:** Optional `FERRO_CODESIGN_IDENTITY` wired in `scripts/bundle-macos.sh` (defaults to `-` ad-hoc for CI); `googleDrive` & `googlePhotos` verified `Connected` on macOS, while GitHub Actions Secrets are not yet populated (`no secrets found`), `win11-ide` VM GUI build awaits authorized SSH/RDP access, and Developer ID signing/notarization + `v0.2.0` release tag await operator approval.
 
 ## Performance Budgets
 
 | Metric | Target | Current (`v0.2.0` Ledger) |
 | :--- | :--- | :--- |
-| Idle memory (resident, menu bar / tray) | `< 45 MB` (core child `< 2 MB`) | `240.8 MB` full SwiftUI+Vision+SCK+AVFoundation+SFSpeech app (`< 2 MB` core) |
+| Idle memory (resident, menu bar / tray) | `< 45 MB` (core child `< 2 MB`) | **`137.6 MB`** (`140,880 KB`) SwiftUI+Vision+SCK+AVFoundation+SFSpeech app / **`1.3 MB`** (`1,328 KB`) core child (PID `10261`, `e59ed10`) |
 | Idle CPU | `< 0.1%` | **`0.0%`** steady-state idle |
-| Pure-Ferro core binary (`ferro-capture-core`) | `< 250 KB` | **`100.1 KB`** macOS / **`112.9 KB`** Linux / **`108.3 KB`** Win64 |
+| Pure-Ferro core binary (`ferro-capture-core`) | `< 250 KB` | **`100.1 KB`** (`102,528 B`) macOS / **`118.7 KB`** (`121,592 B`) Linux / **`112.9 KB`** (`115,651 B`) Win64 |
 | Global hotkey → crosshair overlay | `< 50 ms` | Measured on live macOS host |
 | Hardware 4K 60fps recording overhead | Zero software-encode CPU spikes | VideoToolbox hardware H.264/HEVC |
 | Theme hot-swap latency | `< 16 ms` (single frame, all 6 themes) | Single-frame `@ferro/theme@1` swap |

@@ -9,16 +9,16 @@ Zero proprietary cloud hosting. Zero memberships. Zero subscriptions. Zero Elect
 | Binary | Role | Edited in This Repo? |
 | :--- | :--- | :---: |
 | **`ferro`** | External Ferro language compiler toolchain (`Helms-AI/ferro`) | **No** (read-only toolchain) |
-| **`ferro-capture-core`** | Compiled pure-Ferro MVU core (`100.1 KB`, `308 ms` build, synced with `ferro-ui@73a6693`; cross-compiled for `linux-aarch64` & `windows-x86_64`) | **Yes** (`src/main.ferro`) |
+| **`ferro-capture-core`** | Compiled pure-Ferro MVU core (`100.1 KB` / `102,528 B`, `487 ms` build; cross-compiled for `linux-aarch64` & `windows-x86_64`) | **Yes** (`src/main.ferro`) |
 | **`ferro-capture`** / **`FerroCapture.app`** | Native SwiftUI 6 desktop app + AI-native CLI & stdio MCP launcher (`plugin/runtime/ferro-capture`) | **Yes** (`hosts/macos-swiftui/`, `plugin/`) |
 
 ## Highlights (`v0.2.0`)
 
 - **Pure-Ferro MVU Core (`ferro-capture-core`):** All 11 screens and all 6 official `@ferro/theme@1` themes (`ferro`, `ferro-light`, `obsidian`, `paper`, `helms`, `high-contrast`) audited via `UiAuditVisitor` over `stdio_ndjson`, verified across 3 targets (all `< 250 KB`):
-  - `macos-arm64`: `.build/ferro-capture-core` (`100.1 KB`, `308 ms`, Mach-O arm64)
-  - `linux-aarch64`: `.build/ferro-capture-core-linux.o` (`112.9 KB`, `332 ms`, ELF aarch64)
-  - `windows-x86_64`: `.build/ferro-capture-core-win64.obj` (`108.3 KB`, `324 ms`, amd64 COFF)
-- **macOS SwiftUI 6 Host (`hosts/macos-swiftui/`):** Frameless shell with **zero fake/sample data** (honest empty states + disabled CTAs with inline reasons, PR #16), `CFBundleDocumentTypes` (`Editor` role) default image editor + `.onOpenURL` / `application(_:open:)`, post-capture auto-open (`openInEditorAfterCapture`), dual clipboard (`autoCopyToClipboard` + `autoCopyVideoToClipboard`), live `NSStatusItem` tray menu with `audit.jsonl` MCP activity pulse and tray-only idle thumbnail cache eviction (PR #14), 23 global Carbon hotkeys, native capture (`screencapture` / `ScreenCaptureKit`), offline Apple `Vision` OCR & QR decoding, precompiled `PiiScanner`, Image/Video Studios (real per-track waveforms & playback speed export), Rolling Replay Buffer, Smart GIF, Scroll Stitch, and `LocalVaultStore`.
+  - `macos-arm64`: `.build/ferro-capture-core` (`100.1 KB` / `102,528 B`, `487 ms`, Mach-O arm64)
+  - `linux-aarch64`: `.build/ferro-capture-core-linux.o` (`118.7 KB` / `121,592 B`, `493 ms`, ELF aarch64)
+  - `windows-x86_64`: `.build/ferro-capture-core-win64.obj` (`112.9 KB` / `115,651 B`, `464 ms`, amd64 COFF)
+- **macOS SwiftUI 6 Host (`hosts/macos-swiftui/`):** Frameless shell with **zero fake/sample data** (honest empty states + disabled CTAs with inline reasons, PR #16), `MacPermissionsService` + native AppKit `NSDraggingSource` draggable `FerroCapture.app` icon chip in Settings → Capture & Audio (PR #20) and inline `● Screen Recording needed` + `Grant Access` header link (PR #21), `CFBundleDocumentTypes` (`Editor` role) default image editor + `.onOpenURL` / `application(_:open:)`, post-capture auto-open (`openInEditorAfterCapture`), dual clipboard (`autoCopyToClipboard` + `autoCopyVideoToClipboard`), live `NSStatusItem` tray menu with `audit.jsonl` MCP activity pulse and tray-only idle thumbnail cache eviction (PR #14), 23 global Carbon hotkeys, native capture (`screencapture` / `ScreenCaptureKit`), offline Apple `Vision` OCR & QR decoding, precompiled `PiiScanner`, Image/Video Studios (real per-track waveforms & playback speed export), Rolling Replay Buffer, Smart GIF, Scroll Stitch, and `LocalVaultStore`.
 - **Universal Global Hotkeys (`@ferro/hotkeys@1`):** All **23 actions** across 4 categories with live conflict detection and 4 presets (`Ferro Default`, `macOS Native`, `CleanShot`, `ShareX`) — mirrored across macOS, Windows, and Linux hosts.
 - **9 Storage Providers (`@ferro/storage@1`):** Local Folder, Google Drive (`drive.file`), Google Photos (`photoslibrary.appendonly` + `photoslibrary.readonly.appcreateddata`, `supportsShareLink: false`), Apple iCloud Drive / Photos (macOS-only in pickers), Nextcloud / WebDAV, and S3-Compatible BYO are active; Microsoft OneDrive, Dropbox, and Box are labeled **Coming Soon** until OAuth credentials are supplied via build-time `FERRO_OAUTH_*` injection or BYO override (PR #13; zero committed placeholder client IDs), with RFC 7636 PKCE (`S256`), OS secret store abstractions (Keychain / Credential Locker / `libsecret`), and idempotent upload router + DLQ.
 - **4-Transport AI Core (`FerroCaptureAcp`):** Local Ollama `/api/chat` streaming, ACP stdio (`claude-code-acp`, `codex-acp`), streaming CLIs (`claude`, `codex`), and offline deterministic helpers (`Bug Report`, `Stacktrace Pack`, `Design X-Ray`, `SOP Guide`) with `FERRO_PROPOSAL` parsing.
@@ -101,9 +101,10 @@ For local development or distribution builds, set `FERRO_CODESIGN_IDENTITY` to a
 - Phase 2 (Logo & Branding): **Locked** (Concept D2 — Shutter + Viewfinder + Tally)
 - Phase 3 (Mockups): **Complete** (11 interactive surfaces + Ferro Light parity)
 - Phase 4 (`v0.2.0` Release Prep):
-  - `ferro-capture-core` (`100.1 KB` macOS, `112.9 KB` Linux, `108.3 KB` Win64; `78/78` `audit_ok: true`): **Verified**
-  - macOS `FerroCapture.app` (zero fake data, default image editor, auto-open, dual clipboard, `mcp-policy.json` CLI/MCP guard, tray MCP pulse, idle cache eviction, Google-only active OAuth): **Verified** (`90/90` PR #14, `91/91` PR #16)
+  - `ferro-capture-core` (`100.1 KB` macOS, `118.7 KB` Linux, `112.9 KB` Win64; `78/78` `audit_ok: true`): **Verified**
+  - macOS `FerroCapture.app` (zero fake data, default image editor, auto-open, dual clipboard, `mcp-policy.json` CLI/MCP guard, tray MCP pulse, idle cache eviction, `MacPermissionsService` + draggable icon chip + inline `Grant Access`, Google Drive & Photos verified `Connected`): **Verified** (`100/100` Swift tests; `137.6 MB` app RSS / `1.3 MB` core RSS / `0.0%` CPU on `e59ed10`)
   - Completeness ratchet (`scripts/ratchet-completeness.sh`): **`34 / 34` PASS locked at `"currentCeiling": 0`** (PR #18)
   - Universal Plugin (`plugin/` — 11 valid JSONs, `0.2.0` lockstep, `35` macOS / `30` Linux CLI/MCP commands): **Verified**
   - Linux GTK4/Wayland + X11 (`hosts/linux-gtk4-wayland/`, PR #17): **Live-verified on `mass-laptop01`** (`27/27` tests, X11 `import` + `xclip`, tarball `286 KB`, Xvfb screenshots)
   - Windows WinUI 3 (`hosts/windows-winui3/`, PR #15): **Portable tests verified on `mass-laptop01` (`9/9` xUnit, .NET 8.0.34); native MSIX GUI build pending authorized `win11-ide` VM access**
+  - Open release items: GitHub Actions Secrets not yet populated (`no secrets found`), Developer ID signing/notarization & `v0.2.0` tag pending operator approval.
