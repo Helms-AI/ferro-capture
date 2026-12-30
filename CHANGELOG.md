@@ -25,13 +25,19 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - **Google-Only Active OAuth & Completeness Ratchet Lock (PR #13 `54637c8`, PR #18 `0746919`):**
   - Enabled Google Drive and Google Photos out of the box via build-time `FERRO_OAUTH_*` injection (`docs/OAUTH_APP_REGISTRATION.md`) while marking unconfigured OneDrive, Dropbox, and Box providers `Coming Soon` (with zero committed placeholder client IDs).
   - Extended `scripts/ratchet-completeness.sh` from 30 to **34 permanent checks** locked at `.ratchet/full-implementation.json` `"currentCeiling": 0` (locking zero-fake studio strings, CLI `mcp-policy.json` loading, `CFBundleDocumentTypes` + open-URL handling, and post-capture editor/video-clipboard settings).
+- **macOS Privacy & Security Permissions & Drag-and-Drop (PR #20 `d2ae3bf`, PR #21 `e59ed10`):**
+  - Added `MacPermissionsService` (`Screen Recording`, `Accessibility`, `Microphone`, `Camera`, `Speech Recognition` live probes, exact System Settings deep links, request helpers, `Reveal in Finder`, `Refresh`, `Relaunch`, and auto-refresh on activation) plus native AppKit `NSDraggingSource` draggable `FerroCapture.app` icon chip in Settings → Capture & Audio.
+  - Added inline `● Screen Recording needed` + quiet `Grant Access` link inside the `Capture Modes` header row (0 added vertical height, preserving `cy = 25.0 pt` top bar and full bottom audio/replay bar at `1260×780`).
+  - Added optional `FERRO_CODESIGN_IDENTITY` env var in `scripts/bundle-macos.sh` (defaults to `-` ad-hoc for CI) so macOS TCC permissions persist across rebuilds.
+  - Expanded Swift test suite to **`100/100`** passing (`MacPermissionsTests`: 4).
 - **Initial `v0.2.0` Foundation (PR #2–#12):**
-  - Pure-Ferro MVU core (`ferro-capture-core`: `100.1 KB` macOS arm64, `112.9 KB` Linux aarch64, `108.3 KB` Win64 — all `< 250 KB`), 6 `@ferro/theme@1` themes, 23 global hotkeys, 4-transport `FerroCaptureAcp` engine, `plugin/` (11 valid JSON manifests, `35` macOS CLI/MCP commands), full `AppSettingsStore` + `SMAppService`, storage upload parity (chunked upload, folders, share links), Capture Hub live overlays, Image/Video Studios, Vault, Pipeline Builder, and cross-platform CI verification script (`scripts/verify-crossplatform-ci.sh`).
+  - Pure-Ferro MVU core (`ferro-capture-core`: `100.1 KB` / `102,528 B` macOS arm64, `118.7 KB` / `121,592 B` Linux aarch64, `112.9 KB` / `115,651 B` Win64 — all `< 250 KB`), 6 `@ferro/theme@1` themes, 23 global hotkeys, 4-transport `FerroCaptureAcp` engine, `plugin/` (11 valid JSON manifests, `35` macOS CLI/MCP commands), full `AppSettingsStore` + `SMAppService`, storage upload parity (chunked upload, folders, share links), Capture Hub live overlays, Image/Video Studios, Vault, Pipeline Builder, and cross-platform CI verification script (`scripts/verify-crossplatform-ci.sh`).
 
 ### Release Checklist (`v0.2.0`)
-1. Merge `docs/stage4-v020-prep` (this PR) and any final Stage 1D macOS permissions PR into `develop`.
+1. Merge `docs/stage4b-permissions-rss-sync` (this PR) into `develop`.
 2. Verify `VERSION` (`0.2.0`), `CHANGELOG.md`, `plugin/` manifests (`0.2.0` lockstep), and CLI `version` outputs match.
-3. Run `bash scripts/ratchet-completeness.sh --verbose` (`0`, 34/34 PASS), `node .rules/sync.mjs --check`, `sh scripts/verify-crossplatform-ci.sh`, and live macOS QA (`0.0 pt` top-bar drift, empty states, Open With image/video, `Test MCP`, idle CPU/RSS).
-4. Build signed release bundle on macOS using `FERRO_CODESIGN_IDENTITY="<Developer ID Application: ...>"` (defaults to `-` ad-hoc for CI; set a stable local or Developer ID certificate to preserve TCC permissions across rebuilds) and notarize when distributing publicly.
-5. Cut `release/v0.2.0` from `develop`, merge to `main`, tag `v0.2.0`, verify CI green (including `ferro / vendor`), and back-merge `main` into `develop`.
-6. Complete native WinUI 3 MSIX build & GUI smoke once authorized access to `win11-ide` is provided.
+3. Run `bash scripts/ratchet-completeness.sh --verbose` (`0`, 34/34 PASS), `node .rules/sync.mjs --check`, `sh scripts/verify-crossplatform-ci.sh`, and live macOS QA (verified `e59ed10`: `12/12` screens `0.0 pt` top-bar drift, `cy = 25.0 pt`, empty states, Open With PNG/MP4, `Test MCP healthy · 35 tools · 80 ms`, `137.6 MB` app RSS / `1.3 MB` core RSS / `0.0%` CPU).
+4. Populate GitHub Actions Secrets when ready (currently `no secrets found`; `googleDrive` & `googlePhotos` verified `Connected` on macOS via local build-time config).
+5. Build signed release bundle on macOS using `FERRO_CODESIGN_IDENTITY="<Developer ID Application: ...>"` (defaults to `-` ad-hoc for CI; set a stable local or Developer ID certificate to preserve TCC permissions across rebuilds) and notarize (pending operator approval).
+6. Cut `release/v0.2.0` from `develop`, merge to `main`, tag `v0.2.0` (pending operator approval), verify CI green (including `ferro / vendor`), and back-merge `main` into `develop`.
+7. Complete native WinUI 3 MSIX build & GUI smoke once authorized SSH/RDP access to `win11-ide` is provided.
