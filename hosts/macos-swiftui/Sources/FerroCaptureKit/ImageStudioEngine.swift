@@ -138,15 +138,25 @@ public enum ImageStudioRenderer {
     }
 
     // Lazily initialize CIContext on first pixelate call to keep idle RSS low.
-    private static let ciContextBox = OSAllocatedUnfairLock<CIContext?>(initialState: nil)
+    // CIContext is documented thread-safe; wrap in an @unchecked Sendable box for Swift 6.0 on macOS 15.
+    private final class LazyCIContextBox: @unchecked Sendable {
+        private let lock = OSAllocatedUnfairLock()
+        private var cached: CIContext?
+
+        func get() -> CIContext {
+            lock.withLock {
+                if let cached { return cached }
+                let created = CIContext(options: [.cacheIntermediates: false])
+                cached = created
+                return created
+            }
+        }
+    }
+
+    private static let ciContextBox = LazyCIContextBox()
 
     private static func sharedCIContext() -> CIContext {
-        ciContextBox.withLock { existing in
-            if let existing { return existing }
-            let created = CIContext(options: [.cacheIntermediates: false])
-            existing = created
-            return created
-        }
+        ciContextBox.get()
     }
 
     public static func loadCGImage(fromPath path: String) -> CGImage? {

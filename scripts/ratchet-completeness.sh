@@ -53,10 +53,10 @@ SCREENS_SETTINGS="$APP_DIR/ScreensSettings.swift"
 OVERLAYS="$APP_DIR/OverlayWindows.swift"
 
 # 1. ci-ratchet-wired
-if has_re '(ratchet-completeness\.sh|ratchet check)' .github/workflows/*.yml; then
+if has_re '(ratchet-completeness\.sh|ratchet-ci\.sh|ratchet check)' .github/workflows/*.yml; then
   pass_check "ci-ratchet-wired"
 else
-  fail_check "ci-ratchet-wired" ".github/workflows/*.yml does not invoke ratchet-completeness.sh or ratchet check"
+  fail_check "ci-ratchet-wired" ".github/workflows/*.yml does not invoke ratchet-completeness.sh, ratchet-ci.sh, or ratchet check"
 fi
 
 # 2. git-develop-synced
