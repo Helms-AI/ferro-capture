@@ -19,8 +19,8 @@
       "choice": "Deterministic command ratchet scripts/ratchet-completeness.sh counting 30 remaining functionality/OAuth/persistence/CI gaps monotonically from 30 down to 0, gated in GitHub Actions CI"
     },
     {
-      "topic": "Git & PR cadence",
-      "choice": "Sync with origin/main first (PR 0), adopt Ferro GitFlow develop branch, and execute serially 1 PR per slice in ~/.worktrees/ferro-capture/<slice> via ratchet-run until ceiling == 0"
+      "topic": "Git \u0026 PR cadence",
+      "choice": "Sync with origin/main first (PR 0), adopt Ferro GitFlow develop branch, and execute serially 1 PR per slice in ~/.worktrees/ferro-capture/\u003cslice\u003e via ratchet-run until ceiling == 0"
     }
   ],
   "ratchet": {
@@ -28,7 +28,7 @@
     "kind": "command",
     "command": "bash scripts/ratchet-completeness.sh",
     "baseline": 30,
-    "currentCeiling": 30,
+    "currentCeiling": 28,
     "target": 0
   },
   "adapter": {
@@ -60,7 +60,11 @@
         "Add scripts/ratchet-completeness.sh step to .github/workflows/ferro.yml"
       ],
       "expectedCeiling": 28,
-      "status": "pending"
+      "status": "merged",
+      "prNumber": 2,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/2",
+      "actualAfter": 28,
+      "mergedAt": "2026-12-30T01:11:50.355465Z"
     },
     {
       "id": "slice-02-settings-persistence-and-defaults",
@@ -188,5 +192,5 @@
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T00:28:42.040258Z"
+  "updatedAt": "2026-12-30T01:11:50.355465Z"
 }
