@@ -4,6 +4,7 @@ import CoreText
 import Darwin
 import Foundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 // MARK: - Vector Annotation & Beautifier Models
@@ -136,8 +137,17 @@ public enum ImageStudioRenderer {
         }
     }
 
-    // CIContext is documented thread-safe; reuse to avoid per-render GPU/CPU allocation.
-    nonisolated(unsafe) private static let sharedCIContext = CIContext(options: [.cacheIntermediates: false])
+    // Lazily initialize CIContext on first pixelate call to keep idle RSS low.
+    private static let ciContextBox = OSAllocatedUnfairLock<CIContext?>(initialState: nil)
+
+    private static func sharedCIContext() -> CIContext {
+        ciContextBox.withLock { existing in
+            if let existing { return existing }
+            let created = CIContext(options: [.cacheIntermediates: false])
+            existing = created
+            return created
+        }
+    }
 
     public static func loadCGImage(fromPath path: String) -> CGImage? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -576,7 +586,7 @@ public enum ImageStudioRenderer {
             filter.setValue(inputCI, forKey: kCIInputImageKey)
             filter.setValue(max(6.0, Double(min(sw, sh)) * 0.24), forKey: kCIInputScaleKey)
             if let outCI = filter.outputImage,
-               let pixelated = sharedCIContext.createCGImage(outCI, from: inputCI.extent) {
+               let pixelated = sharedCIContext().createCGImage(outCI, from: inputCI.extent) {
                 ctx.saveGState()
                 let clipPath = CGPath(roundedRect: destRect, cornerWidth: 3 * s, cornerHeight: 3 * s, transform: nil)
                 ctx.addPath(clipPath)

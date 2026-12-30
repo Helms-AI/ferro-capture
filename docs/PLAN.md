@@ -15,7 +15,7 @@ Users store captures locally by default or sign straight into their own OAuth cl
 | **App Deliverables** | `FerroCapture.app` (macOS), `ferro-capture.exe` (Windows), `ferro-capture` (Linux + universal plugin CLI/MCP launcher) |
 | **Compiled Core Binary Name** | **`ferro-capture-core`** (e.g., `.build/ferro-capture-core`, bundled at `Contents/Resources/ferro-capture-core`). **Distinct from the read-only external `ferro` compiler (`Helms-AI/ferro`), which we never modify** |
 | **AI Core (`FerroCaptureAcp`)** | Zero-subscription 4-transport ACP engine matching FerroDisk (Local Ollama vision/text, ACP stdio, streaming CLIs, offline deterministic fallback) + `Read-Only` / `Propose` (`FERRO_PROPOSAL`) guard + capture-native AI superpowers (see `docs/AI_AND_MCP.md`) |
-| **Universal Plugin & AI-Native CLI/MCP** | `ferro-capture@helms-ai` (`plugin/` matching `ferro-desktop`): 11 JSON manifests (5 plugin manifests in `0.2.0` lockstep), 1:1 GUI == CLI == stdio MCP (`30` implemented commands today; `45` planned full MVP target), process-level privacy gates, plus `help --json` / `help --llms` (`1,467 B`) / actionable JSON error envelopes |
+| **Universal Plugin & AI-Native CLI/MCP** | `ferro-capture@helms-ai` (`plugin/` matching `ferro-desktop`): 11 JSON manifests (5 plugin manifests in `0.2.0` lockstep), 1:1 GUI == CLI == stdio MCP (`35` live commands today; `4` workflows; `45` planned full MVP target), process-level privacy gates, plus `help --json` / `help --llms` (`1,753 B`) / actionable JSON error envelopes |
 | **Hosting / Accounts** | None. Zero FerroCapture cloud, zero accounts, zero subscriptions, zero telemetry |
 | **Storage Providers** | 9 built-in providers enabled by default: Local Folder, Google Drive (`drive.file`), Google Photos (`appendonly` + `readonly.appcreateddata`, `supportsShareLink: false`), Microsoft OneDrive (Personal + M365), Dropbox, Box, Apple iCloud Drive / Photos (macOS-only in pickers), Nextcloud / WebDAV, S3-Compatible BYO (AWS S3, Cloudflare R2, Backblaze B2, MinIO). Includes optional custom OAuth client ID override in Advanced Settings |
 | **Native Host Build Order** | **macOS SwiftUI 6 first** (mirroring `MangoDisk/ferro-app`), with `ferro-plugger` contracts and full typed host parity layers for Windows WinUI 3 and Linux GTK4/Wayland |
@@ -59,16 +59,16 @@ Users store captures locally by default or sign straight into their own OAuth cl
 - Cursor/click telemetry recorder + Screen-Studio-style auto-zoom on clicks, cursor path smoothing, dynamic 9:16 reframing.
 - On-device captions (`.srt`) and illustrated SOP Markdown export.
 - Composable ShareX-style visual post-capture pipelines.
-- Headless CLI + stdio MCP server (`30` commands verified today; expand toward `45` full MVP tools).
-- **Windows WinUI 3 (`hosts/windows-winui3/`)** and **Linux GTK4/Wayland (`hosts/linux-gtk4-wayland/`)** typed parity host layers complete (`6` themes, `23` hotkeys, full tray menus, `9` storage contracts); native Windows 11 / Linux Wayland build & runtime verification pending target OS hosts.
+- Headless CLI + stdio MCP server (`35` live commands verified today including `record-start`/`record-stop`/`replay-save`/`scroll-stitch`/`studio-export`/`video-silence-trim`; expand toward `45` full MVP tools).
+- **Windows WinUI 3 (`hosts/windows-winui3/`)** and **Linux GTK4/Wayland (`hosts/linux-gtk4-wayland/`)** typed parity host layers complete (`6` themes, `23` hotkeys, full tray menus, `9` storage contracts, real OS interop, `9/9` Linux unit tests passing); native Windows 11 / Linux Wayland runtime verification pending target OS hosts.
 
 ## Performance Budgets
 
 | Metric | Target | Current (`v0.2.0` Ledger) |
 | :--- | :--- | :--- |
-| Idle memory (resident, menu bar / tray) | `< 45 MB` (core child `< 2 MB`) | `140 MB` full SwiftUI+Vision+SCK app (`< 2 MB` core) |
-| Idle CPU | `< 0.1%` | `0.6%` post-navigation baseline |
-| Pure-Ferro core binary (`ferro-capture-core`) | `< 250 KB` | **`67.0 KB`** macOS / **`76.7 KB`** Linux / **`72.0 KB`** Win64 |
+| Idle memory (resident, menu bar / tray) | `< 45 MB` (core child `< 2 MB`) | `240.8 MB` full SwiftUI+Vision+SCK+AVFoundation+SFSpeech app (`< 2 MB` core) |
+| Idle CPU | `< 0.1%` | **`0.0%`** steady-state idle |
+| Pure-Ferro core binary (`ferro-capture-core`) | `< 250 KB` | **`100.1 KB`** macOS / **`112.9 KB`** Linux / **`108.3 KB`** Win64 |
 | Global hotkey → crosshair overlay | `< 50 ms` | Measured on live macOS host |
 | Hardware 4K 60fps recording overhead | Zero software-encode CPU spikes | VideoToolbox hardware H.264/HEVC |
 | Theme hot-swap latency | `< 16 ms` (single frame, all 6 themes) | Single-frame `@ferro/theme@1` swap |

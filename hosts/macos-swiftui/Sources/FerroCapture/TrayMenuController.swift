@@ -2,13 +2,6 @@ import AppKit
 import FerroCaptureKit
 import SwiftUI
 
-private struct TrayRegionCaptureOutput: Sendable {
-    let entry: VaultEntry
-    let refreshed: [VaultEntry]
-    let bytes: Int
-    let ocrClean: String
-}
-
 /// Persistent macOS `NSStatusItem` displaying the FerroCapture viewfinder glyph,
 /// categorized menu (`Open FerroCapture` + every capture/video/tool/pipeline action),
 /// and ownership of `GlobalHotkeyManager` registering all 23 global Carbon shortcuts.
@@ -131,16 +124,22 @@ final class TrayMenuController: NSObject {
                 try? await Task.sleep(for: .seconds(delay))
                 self?.model?.triggerCapture(mode: "display")
             }
-        case "record_video", "pause_resume_record":
+        case "record_video":
             model.toggleRecordingState()
+        case "pause_resume_record":
+            if model.isRecording {
+                let paused = model.recorder.togglePause()
+                model.statusNotice = paused ? "Recording paused" : "Recording resumed"
+                rebuildMenu()
+            } else {
+                model.statusNotice = "No active recording to pause"
+            }
         case "record_gif":
-            model.exportSmartGifDemo()
+            model.captureRegionGifOrExport()
         case "save_replay":
             model.saveRollingReplay()
         case "presenter_draw":
-            model.navigate("studio_image")
-            model.statusNotice = "Presenter draw & laser armed"
-            openMainWindow()
+            model.openPresenterOverlay()
         case "toggle_mic":
             model.micOn.toggle()
             model.statusNotice = model.micOn ? "Microphone unmuted" : "Microphone muted"
@@ -155,7 +154,7 @@ final class TrayMenuController: NSObject {
         case "pin_clipboard":
             pinClipboardContent()
         case "ruler_color_picker":
-            model.sampleEyedropperColor()
+            model.openPixelRulerOverlay()
         case "hide_desktop_icons":
             let hidden = CaptureEngine.toggleDesktopIcons()
             if model.hideDesktopIcons != hidden {
@@ -204,7 +203,7 @@ final class TrayMenuController: NSObject {
             model.statusNotice = "Recording region \(Int(rect.width))×\(Int(rect.height))"
         case .gif(let rect):
             lastRegionRect = rect
-            model.exportSmartGifDemo()
+            model.captureRegionGif(rect: rect)
         case .scrolling(let rect):
             lastRegionRect = rect
             model.triggerScrollStitch()
@@ -235,80 +234,77 @@ final class TrayMenuController: NSObject {
         let providers = model.providers
         let defaultProvider = model.defaultProvider
 
-        Task { @MainActor [weak self] in
+        Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let output = try await Task.detached(priority: .userInitiated) { () throws -> TrayRegionCaptureOutput in
-                    try CaptureEngine.captureRegionToFile(rect: rect, outputURL: outURL)
-                    let attrs = (try? FileManager.default.attributesOfItem(atPath: outURL.path)) ?? [:]
-                    let bytes = (attrs[.size] as? Int) ?? 0
-                    let ocrRaw = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
-                    let ocrClean = PiiScanner.scan(text: ocrRaw).redactedText
-                    let entry = try vault.recordEntry(
-                        fileName: fileName,
-                        filePath: outURL.path,
-                        mediaType: ocrOnly ? .ocr : .image,
-                        width: Int(rect.width.rounded()),
-                        height: Int(rect.height.rounded()),
-                        byteCount: bytes,
-                        appName: "FerroCapture",
-                        ocrText: ocrClean,
-                        providerId: .local
-                    )
-                    return TrayRegionCaptureOutput(
-                        entry: entry,
-                        refreshed: vault.allEntries(),
-                        bytes: bytes,
-                        ocrClean: ocrClean
-                    )
-                }.value
-                guard let self, let model = self.model else { return }
-                model.vaultEntries = output.refreshed
-                if ocrOnly {
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.setString(output.ocrClean, forType: .string)
-                    model.statusNotice = output.ocrClean.isEmpty
-                        ? "OCR found no text in region"
-                        : "Copied OCR text (\(output.ocrClean.count) chars)"
-                } else if pinAfter {
-                    let img = NSImage(contentsOf: outURL)
-                    model.overlays.showPinWindow(
-                        title: fileName,
-                        ocrText: output.ocrClean,
-                        theme: theme,
-                        image: img
-                    )
-                    model.statusNotice = "Pinned \(fileName)"
-                } else {
-                    model.statusNotice = "Saved \(fileName)"
-                    model.overlays.showQuickShelf(
-                        fileURL: outURL,
-                        fileName: fileName,
-                        mediaTag: ext.uppercased(),
-                        byteCount: output.bytes,
-                        providers: providers,
-                        theme: theme,
-                        onPin: { [weak model] in
-                            guard let model else { return }
-                            model.overlays.showPinWindow(
-                                title: fileName,
-                                ocrText: output.ocrClean,
-                                theme: model.theme,
-                                image: NSImage(contentsOf: outURL)
-                            )
-                        },
-                        onAnnotate: { [weak model, weak self] in
-                            model?.navigate("studio_image")
-                            self?.openMainWindow()
-                        },
-                        onUpload: { [weak model] providerId in
-                            model?.uploadVaultEntry(output.entry, to: providerId == .local ? defaultProvider : providerId)
-                        }
-                    )
+                try CaptureEngine.captureRegionToFile(rect: rect, outputURL: outURL)
+                let attrs = (try? FileManager.default.attributesOfItem(atPath: outURL.path)) ?? [:]
+                let bytes = (attrs[.size] as? Int) ?? 0
+                let ocrRaw = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
+                let ocrClean = PiiScanner.scan(text: ocrRaw).redactedText
+                let entry = try vault.recordEntry(
+                    fileName: fileName,
+                    filePath: outURL.path,
+                    mediaType: ocrOnly ? .ocr : .image,
+                    width: Int(rect.width.rounded()),
+                    height: Int(rect.height.rounded()),
+                    byteCount: bytes,
+                    appName: "FerroCapture",
+                    ocrText: ocrClean,
+                    providerId: .local
+                )
+                let refreshed = vault.allEntries()
+                await MainActor.run {
+                    guard let self, let model = self.model else { return }
+                    model.vaultEntries = refreshed
+                    if ocrOnly {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(ocrClean, forType: .string)
+                        model.statusNotice = ocrClean.isEmpty
+                            ? "OCR found no text in region"
+                            : "Copied OCR text (\(ocrClean.count) chars)"
+                    } else if pinAfter {
+                        let img = NSImage(contentsOf: outURL)
+                        model.overlays.showPinWindow(
+                            title: fileName,
+                            ocrText: ocrClean,
+                            theme: theme,
+                            image: img
+                        )
+                        model.statusNotice = "Pinned \(fileName)"
+                    } else {
+                        model.statusNotice = "Saved \(fileName)"
+                        model.overlays.showQuickShelf(
+                            fileURL: outURL,
+                            fileName: fileName,
+                            mediaTag: ext.uppercased(),
+                            byteCount: bytes,
+                            providers: providers,
+                            theme: theme,
+                            onPin: { [weak model] in
+                                guard let model else { return }
+                                model.overlays.showPinWindow(
+                                    title: fileName,
+                                    ocrText: ocrClean,
+                                    theme: model.theme,
+                                    image: NSImage(contentsOf: outURL)
+                                )
+                            },
+                            onAnnotate: { [weak model, weak self] in
+                                model?.navigate("studio_image")
+                                self?.openMainWindow()
+                            },
+                            onUpload: { [weak model] providerId in
+                                model?.uploadVaultEntry(entry, to: providerId == .local ? defaultProvider : providerId)
+                            }
+                        )
+                    }
+                    self.rebuildMenu()
                 }
-                self.rebuildMenu()
             } catch {
-                self?.model?.statusNotice = error.localizedDescription
+                await MainActor.run {
+                    self?.model?.statusNotice = error.localizedDescription
+                }
             }
         }
     }

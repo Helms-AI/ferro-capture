@@ -263,7 +263,16 @@ struct SettingsShellScreen: View {
                     HStack {
                         Text("Replay Ring Buffer").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
                         Spacer()
-                        FerroDropdown(selection: $model.replaySeconds, options: [30, 60, 120, 0], label: { $0 == 0 ? "Off" : "\($0) s" }, minWidth: 140, height: 28)
+                        FerroDropdown(
+                            selection: Binding<Int>(
+                                get: { model.replaySeconds },
+                                set: { model.setReplaySeconds($0) }
+                            ),
+                            options: [30, 60, 120, 0],
+                            label: { $0 == 0 ? "Off" : "\($0) s" },
+                            minWidth: 140,
+                            height: 28
+                        )
                     }
                     HStack {
                         Text("Self-Timer Countdown").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
@@ -625,7 +634,7 @@ struct SettingsShellScreen: View {
                     HStack {
                         Text("Install Universal Plugin").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         Spacer()
-                        FerroStatusLabel(text: "stdio MCP Ready · 30 tools", color: theme.success)
+                        FerroStatusLabel(text: "stdio MCP Ready · \(model.mcpToolCount) tools", color: theme.success)
                     }
                     HStack(spacing: 2) {
                         ForEach(harnesses, id: \.self) { h in
@@ -721,7 +730,7 @@ struct SettingsShellScreen: View {
                     HStack(spacing: 12) {
                         Text("TIME").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 72, alignment: .leading)
                         Text("HARNESS").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 96, alignment: .leading)
-                        Text("TOOL").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 150, alignment: .leading)
+                        Text("TOOL").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 184, alignment: .leading)
                         Text("TARGET").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(maxWidth: .infinity, alignment: .leading)
                         Text("STATUS").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 130, alignment: .leading)
                     }
@@ -731,11 +740,27 @@ struct SettingsShellScreen: View {
 
                     ForEach(model.auditLog) { row in
                         HStack(spacing: 12) {
-                            Text(row.timeLabel).font(theme.monoFont(11)).foregroundStyle(theme.textMuted).frame(width: 72, alignment: .leading)
+                            Text(formatAuditTime(row.timeLabel))
+                                .font(theme.monoFont(11))
+                                .foregroundStyle(theme.textMuted)
+                                .lineLimit(1)
+                                .frame(width: 72, alignment: .leading)
                             HStack { FerroCategoryTag(label: row.harness); Spacer(minLength: 0) }.frame(width: 96, alignment: .leading)
-                            Text(row.tool).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary).frame(width: 150, alignment: .leading)
-                            Text(row.target).font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                            FerroStatusLabel(text: row.status, color: row.isWarning ? theme.warning : theme.success).frame(width: 130, alignment: .leading)
+                            Text(row.tool)
+                                .font(theme.monoFont(11.5))
+                                .foregroundStyle(theme.textPrimary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(width: 184, alignment: .leading)
+                            Text(row.target)
+                                .font(theme.monoFont(11))
+                                .foregroundStyle(theme.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            FerroStatusLabel(text: row.status, color: row.isWarning ? theme.warning : theme.success)
+                                .lineLimit(1)
+                                .frame(width: 130, alignment: .leading)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 9)
                         .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
@@ -755,5 +780,14 @@ struct SettingsShellScreen: View {
                     .foregroundStyle(theme.success)
             }
         }
+    }
+
+    private func formatAuditTime(_ raw: String) -> String {
+        if let tIdx = raw.firstIndex(of: "T") {
+            let afterT = raw[raw.index(after: tIdx)...]
+            let clock = afterT.prefix(8)
+            if clock.count == 8 { return String(clock) }
+        }
+        return String(raw.prefix(8))
     }
 }

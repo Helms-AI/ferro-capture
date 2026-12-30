@@ -1,6 +1,10 @@
+import AVFoundation
 import CoreGraphics
+import CoreMedia
 import Foundation
 import ImageIO
+import os
+import Speech
 import UniformTypeIdentifiers
 
 // MARK: - Clip Splitting & Speed Multiplier Timeline
@@ -726,5 +730,907 @@ public enum SopGuideGenerator {
         let mStr = mm < 10 ? "0\(mm)" : "\(mm)"
         let sStr = ss < 10 ? "0\(ss)" : "\(ss)"
         return "\(mStr):\(sStr)"
+    }
+}
+
+// MARK: - Real AVAsset Video Exporter (Trim / Split / Speed / 9:16 Crop / Smart GIF)
+
+public enum VideoExportFormat: String, Codable, Sendable, CaseIterable, Identifiable {
+    case mp4H264
+    case movHevc
+    case smartGif
+
+    public var id: String { rawValue }
+
+    public var fileExtension: String {
+        switch self {
+        case .mp4H264: return "mp4"
+        case .movHevc: return "mov"
+        case .smartGif: return "gif"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .mp4H264: return "MP4 (H.264)"
+        case .movHevc: return "MOV (HEVC)"
+        case .smartGif: return "Smart GIF"
+        }
+    }
+}
+
+public struct VideoExportResult: Codable, Sendable, Equatable {
+    public let fileURL: URL
+    public let format: VideoExportFormat
+    public let durationSec: Double
+    public let byteCount: Int64
+    public let width: Int
+    public let height: Int
+    public let frameCount: Int?
+    public let fitsBudget: Bool
+
+    public init(
+        fileURL: URL,
+        format: VideoExportFormat,
+        durationSec: Double,
+        byteCount: Int64,
+        width: Int,
+        height: Int,
+        frameCount: Int? = nil,
+        fitsBudget: Bool = true
+    ) {
+        self.fileURL = fileURL
+        self.format = format
+        self.durationSec = durationSec
+        self.byteCount = byteCount
+        self.width = width
+        self.height = height
+        self.frameCount = frameCount
+        self.fitsBudget = fitsBudget
+    }
+}
+
+public enum VideoExportError: Error, LocalizedError, Sendable, Equatable {
+    case sourceNotFound(String)
+    case noVideoTrack
+    case invalidTimeline
+    case exportFailed(String)
+    case gifEncodeFailed
+
+    public var errorDescription: String? {
+        switch self {
+        case .sourceNotFound(let path):
+            return "Source video not found: \(path)"
+        case .noVideoTrack:
+            return "Source media contains no video track."
+        case .invalidTimeline:
+            return "Timeline contains no valid exportable segments."
+        case .exportFailed(let reason):
+            return "Video export failed: \(reason)"
+        case .gifEncodeFailed:
+            return "Unable to encode frames into Smart GIF."
+        }
+    }
+}
+
+public enum VideoExporter {
+    /// Exports a real recorded video URL honoring clip trim/split segments, speed multipliers,
+    /// muted segments, optional 9:16 crop (`AVMutableVideoComposition`), and real frame extraction
+    /// via `AVAssetImageGenerator` into `SmartGifEncoder`.
+    ///
+    /// `reframeCrop` accepts either normalized `[0, 1]` coordinates or pixel coordinates.
+    public static func export(
+        sourceURL: URL,
+        to outputURL: URL,
+        timeline: ClipTimeline? = nil,
+        format: VideoExportFormat = .mp4H264,
+        sizeTarget: GifPreset? = nil,
+        reframeCrop: CGRect? = nil,
+        gifFPS: Double = 10,
+        maxGifFrames: Int = 120,
+        autoZoomKeyframes: [AutoZoomKeyframe] = [],
+        cursorSmoothing: Double = 0.0
+    ) async throws -> VideoExportResult {
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            throw VideoExportError.sourceNotFound(sourceURL.path)
+        }
+
+        let asset = AVURLAsset(url: sourceURL)
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        guard let srcVideoTrack = videoTracks.first else {
+            throw VideoExportError.noVideoTrack
+        }
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        let srcAudioTrack = audioTracks.first
+
+        let rawDuration = try await asset.load(.duration)
+        let sourceDurationSec = CMTimeGetSeconds(rawDuration)
+        guard sourceDurationSec.isFinite && sourceDurationSec > 0 else {
+            throw VideoExportError.invalidTimeline
+        }
+
+        let naturalSize = try await srcVideoTrack.load(.naturalSize)
+        let preferredTransform = try await srcVideoTrack.load(.preferredTransform)
+        let nominalFPS = (try? await srcVideoTrack.load(.nominalFrameRate)) ?? 30
+        let safeFPS = max(1, min(120, Int(nominalFPS > 0 ? nominalFPS.rounded() : 30)))
+
+        let segments: [ClipSegment]
+        if let timeline, !timeline.segments.isEmpty {
+            segments = timeline.segments
+        } else {
+            segments = [ClipSegment(label: "Main", startSec: 0, endSec: sourceDurationSec)]
+        }
+
+        let composition = AVMutableComposition()
+        guard let compVideoTrack = composition.addMutableTrack(
+            withMediaType: .video,
+            preferredTrackID: kCMPersistentTrackID_Invalid
+        ) else {
+            throw VideoExportError.exportFailed("Cannot create composition video track.")
+        }
+
+        var compAudioTrack: AVMutableCompositionTrack?
+        if srcAudioTrack != nil && segments.contains(where: { !$0.isMuted }) {
+            compAudioTrack = composition.addMutableTrack(
+                withMediaType: .audio,
+                preferredTrackID: kCMPersistentTrackID_Invalid
+            )
+        }
+
+        var insertCursor = CMTime.zero
+        for seg in segments {
+            let start = max(0, min(sourceDurationSec, seg.startSec))
+            let end = max(start, min(sourceDurationSec, seg.endSec))
+            let segDur = end - start
+            guard segDur > 0.02 else { continue }
+
+            let srcRange = CMTimeRange(
+                start: CMTime(seconds: start, preferredTimescale: 600),
+                duration: CMTime(seconds: segDur, preferredTimescale: 600)
+            )
+            try compVideoTrack.insertTimeRange(srcRange, of: srcVideoTrack, at: insertCursor)
+            let speed = min(8.0, max(0.25, seg.speedMultiplier))
+            let targetDurSec = segDur / speed
+            let targetDur = CMTime(seconds: targetDurSec, preferredTimescale: 600)
+            let insertedRange = CMTimeRange(start: insertCursor, duration: srcRange.duration)
+
+            if abs(speed - 1.0) > 0.001 {
+                compVideoTrack.scaleTimeRange(insertedRange, toDuration: targetDur)
+            }
+
+            if !seg.isMuted, let srcAudioTrack, let compAudioTrack {
+                try? compAudioTrack.insertTimeRange(srcRange, of: srcAudioTrack, at: insertCursor)
+                if abs(speed - 1.0) > 0.001 {
+                    compAudioTrack.scaleTimeRange(insertedRange, toDuration: targetDur)
+                }
+            }
+
+            insertCursor = CMTimeAdd(insertCursor, targetDur)
+        }
+
+        let totalDurationSec = CMTimeGetSeconds(insertCursor)
+        guard totalDurationSec.isFinite && totalDurationSec > 0.02 else {
+            throw VideoExportError.invalidTimeline
+        }
+
+        // Compute oriented source size & optional crop composition
+        let transformedRect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
+        let orientedW = max(2, abs(transformedRect.width))
+        let orientedH = max(2, abs(transformedRect.height))
+        let baseNormTransform = preferredTransform.concatenating(
+            CGAffineTransform(translationX: -transformedRect.minX, y: -transformedRect.minY)
+        )
+
+        var outputW = max(2, Int(orientedW.rounded()) & ~1)
+        var outputH = max(2, Int(orientedH.rounded()) & ~1)
+        var cropX: CGFloat = 0
+        var cropY: CGFloat = 0
+        var hasCrop = false
+        var videoComposition: AVMutableVideoComposition?
+
+        if let rawCrop = reframeCrop {
+            let isNormalized = rawCrop.width <= 1.001 && rawCrop.height <= 1.001
+            let pxRect: CGRect
+            if isNormalized {
+                pxRect = CGRect(
+                    x: rawCrop.origin.x * orientedW,
+                    y: rawCrop.origin.y * orientedH,
+                    width: rawCrop.width * orientedW,
+                    height: rawCrop.height * orientedH
+                )
+            } else {
+                pxRect = rawCrop
+            }
+            let cropW = max(2, min(Int(orientedW.rounded()) & ~1, Int(pxRect.width.rounded()) & ~1))
+            let cropH = max(2, min(Int(orientedH.rounded()) & ~1, Int(pxRect.height.rounded()) & ~1))
+            cropX = max(0, min(orientedW - CGFloat(cropW), pxRect.origin.x))
+            cropY = max(0, min(orientedH - CGFloat(cropH), pxRect.origin.y))
+            outputW = cropW
+            outputH = cropH
+            hasCrop = true
+        }
+
+        let validZooms = autoZoomKeyframes
+            .filter { $0.zoomFactor > 1.01 && $0.durationSec > 0.1 && $0.startSec < totalDurationSec }
+            .sorted { $0.startSec < $1.startSec }
+
+        if hasCrop || !validZooms.isEmpty {
+            let vc = AVMutableVideoComposition()
+            vc.renderSize = CGSize(width: outputW, height: outputH)
+            vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(safeFPS))
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = CMTimeRange(start: .zero, duration: insertCursor)
+            let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: compVideoTrack)
+
+            let baseTransform = baseNormTransform.concatenating(
+                CGAffineTransform(translationX: -cropX, y: -cropY)
+            )
+
+            if validZooms.isEmpty {
+                layerInstruction.setTransform(baseTransform, at: .zero)
+            } else {
+                let smooth = min(1.0, max(0.0, cursorSmoothing))
+                let outW = CGFloat(outputW)
+                let outH = CGFloat(outputH)
+                var cursorSec = 0.0
+                var prevFocusX = 0.5
+                var prevFocusY = 0.5
+
+                for (idx, kf) in validZooms.enumerated() {
+                    let start = max(cursorSec, min(totalDurationSec, kf.startSec))
+                    let end = max(start, min(totalDurationSec, kf.startSec + kf.durationSec))
+                    let dur = end - start
+                    guard dur >= 0.15 else { continue }
+
+                    // Smooth consecutive focus jitter according to cursorSmoothing
+                    let blendedFX = idx == 0 ? kf.focusX : (prevFocusX * smooth * 0.35 + kf.focusX * (1.0 - smooth * 0.35))
+                    let blendedFY = idx == 0 ? kf.focusY : (prevFocusY * smooth * 0.35 + kf.focusY * (1.0 - smooth * 0.35))
+                    prevFocusX = blendedFX
+                    prevFocusY = blendedFY
+
+                    let zoom = CGFloat(min(4.0, max(1.05, kf.zoomFactor)))
+                    let fxOut = min(outW, max(0, CGFloat(blendedFX) * orientedW - cropX))
+                    let fyOut = min(outH, max(0, CGFloat(blendedFY) * orientedH - cropY))
+                    let tx = min(0, max(outW * (1.0 - zoom), outW * 0.5 - fxOut * zoom))
+                    let ty = min(0, max(outH * (1.0 - zoom), outH * 0.5 - fyOut * zoom))
+                    let zoomedTransform = baseTransform.concatenating(
+                        CGAffineTransform(a: zoom, b: 0, c: 0, d: zoom, tx: tx, ty: ty)
+                    )
+
+                    let easeSec = min(dur * 0.4, 0.18 + smooth * 0.42)
+                    if start > cursorSec {
+                        layerInstruction.setTransform(baseTransform, at: CMTime(seconds: cursorSec, preferredTimescale: 600))
+                    }
+                    let rampInRange = CMTimeRange(
+                        start: CMTime(seconds: start, preferredTimescale: 600),
+                        duration: CMTime(seconds: easeSec, preferredTimescale: 600)
+                    )
+                    layerInstruction.setTransformRamp(fromStart: baseTransform, toEnd: zoomedTransform, timeRange: rampInRange)
+
+                    let rampOutStart = max(start + easeSec, end - easeSec)
+                    let rampOutRange = CMTimeRange(
+                        start: CMTime(seconds: rampOutStart, preferredTimescale: 600),
+                        duration: CMTime(seconds: max(0.05, end - rampOutStart), preferredTimescale: 600)
+                    )
+                    layerInstruction.setTransformRamp(fromStart: zoomedTransform, toEnd: baseTransform, timeRange: rampOutRange)
+                    cursorSec = end
+                }
+                if cursorSec < totalDurationSec {
+                    layerInstruction.setTransform(baseTransform, at: CMTime(seconds: cursorSec, preferredTimescale: 600))
+                }
+            }
+
+            instruction.layerInstructions = [layerInstruction]
+            vc.instructions = [instruction]
+            videoComposition = vc
+        } else if !preferredTransform.isIdentity {
+            compVideoTrack.preferredTransform = preferredTransform
+        }
+
+        let parent = outputURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: outputURL.path) {
+            try FileManager.default.removeItem(at: outputURL)
+        }
+
+        if format == .smartGif {
+            let preset = sizeTarget ?? .github
+            let safeGifFPS = max(1.0, min(20.0, gifFPS > 0 ? gifFPS : preset.defaultFPS))
+            let frameCount = max(1, min(maxGifFrames, Int((totalDurationSec * safeGifFPS).rounded())))
+            let stepSec = totalDurationSec / Double(max(1, frameCount))
+
+            let generator = AVAssetImageGenerator(asset: composition)
+            generator.appliesPreferredTrackTransform = true
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            generator.maximumSize = CGSize(width: preset.maxWidth, height: preset.maxWidth)
+            if let videoComposition {
+                generator.videoComposition = videoComposition
+            }
+
+            var frames: [CGImage] = []
+            frames.reserveCapacity(frameCount)
+            for i in 0..<frameCount {
+                let t = CMTime(seconds: min(totalDurationSec - 0.01, Double(i) * stepSec), preferredTimescale: 600)
+                if let img = try? await generateImage(generator: generator, at: t) {
+                    frames.append(img)
+                }
+            }
+            guard !frames.isEmpty,
+                  let gif = SmartGifEncoder.encode(frames: frames, preset: preset, fps: safeGifFPS) else {
+                throw VideoExportError.gifEncodeFailed
+            }
+            try gif.data.write(to: outputURL, options: .atomic)
+            return VideoExportResult(
+                fileURL: outputURL,
+                format: .smartGif,
+                durationSec: totalDurationSec,
+                byteCount: Int64(gif.byteCount),
+                width: gif.width,
+                height: gif.height,
+                frameCount: gif.frameCount,
+                fitsBudget: gif.fitsBudget
+            )
+        }
+
+        let preferredPreset: String
+        let fileType: AVFileType
+        switch format {
+        case .mp4H264:
+            preferredPreset = AVAssetExportPresetHighestQuality
+            fileType = .mp4
+        case .movHevc:
+            preferredPreset = AVAssetExportPresetHEVCHighestQuality
+            fileType = .mov
+        case .smartGif:
+            preferredPreset = AVAssetExportPresetHighestQuality
+            fileType = .mp4
+        }
+
+        let isCompatible = await AVAssetExportSession.compatibility(
+            ofExportPreset: preferredPreset,
+            with: composition,
+            outputFileType: fileType
+        )
+        let chosenPreset = isCompatible ? preferredPreset : AVAssetExportPresetMediumQuality
+        guard let session = AVAssetExportSession(asset: composition, presetName: chosenPreset) else {
+            throw VideoExportError.exportFailed("Unable to initialize AVAssetExportSession.")
+        }
+        session.outputURL = outputURL
+        session.outputFileType = fileType
+        session.shouldOptimizeForNetworkUse = true
+        if let videoComposition {
+            session.videoComposition = videoComposition
+        }
+
+        try await runExportSession(session, to: outputURL, as: fileType)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: outputURL.path)
+        let bytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        return VideoExportResult(
+            fileURL: outputURL,
+            format: format,
+            durationSec: totalDurationSec,
+            byteCount: bytes,
+            width: outputW,
+            height: outputH,
+            frameCount: nil,
+            fitsBudget: true
+        )
+    }
+
+    private static func generateImage(generator: AVAssetImageGenerator, at time: CMTime) async throws -> CGImage {
+        if #available(macOS 15.0, *) {
+            let (image, _) = try await generator.image(at: time)
+            return image
+        } else {
+            return try generator.copyCGImage(at: time, actualTime: nil)
+        }
+    }
+
+    private static func runExportSession(
+        _ session: AVAssetExportSession,
+        to outputURL: URL,
+        as fileType: AVFileType
+    ) async throws {
+        if #available(macOS 15.0, *) {
+            try await session.export(to: outputURL, as: fileType)
+        } else {
+            nonisolated(unsafe) let unsafeSession = session
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                unsafeSession.exportAsynchronously {
+                    continuation.resume()
+                }
+            }
+            if session.status != .completed {
+                throw VideoExportError.exportFailed(session.error?.localizedDescription ?? "Unknown export error")
+            }
+        }
+    }
+}
+
+// MARK: - Real AVAssetReader PCM Silence Detector
+
+public struct SilenceInterval: Codable, Sendable, Equatable {
+    public let startSec: Double
+    public let endSec: Double
+    public let durationSec: Double
+
+    public init(startSec: Double, endSec: Double) {
+        self.startSec = max(0, startSec)
+        self.endSec = max(self.startSec, endSec)
+        self.durationSec = self.endSec - self.startSec
+    }
+}
+
+public struct SilenceDetectionResult: Codable, Sendable, Equatable {
+    public let intervals: [SilenceInterval]
+    public let timeline: ClipTimeline
+    public let sourceDurationSec: Double
+    public let removedSeconds: Double
+    public let intervalCount: Int
+    public let thresholdDb: Float
+    public let minSilenceSec: Double
+
+    public init(
+        intervals: [SilenceInterval],
+        timeline: ClipTimeline,
+        sourceDurationSec: Double,
+        removedSeconds: Double,
+        intervalCount: Int,
+        thresholdDb: Float,
+        minSilenceSec: Double
+    ) {
+        self.intervals = intervals
+        self.timeline = timeline
+        self.sourceDurationSec = sourceDurationSec
+        self.removedSeconds = removedSeconds
+        self.intervalCount = intervalCount
+        self.thresholdDb = thresholdDb
+        self.minSilenceSec = minSilenceSec
+    }
+}
+
+public enum SilenceDetector {
+    /// Reads PCM audio via `AVAssetReader`, computes windowed RMS in dBFS, and returns a
+    /// non-destructively trimmed `ClipTimeline` (returns `0` intervals cleanly on video-only/silent tracks).
+    public static func detectAndTrim(
+        sourceURL: URL,
+        thresholdDb: Float = -42,
+        minSilenceSec: Double = 0.6,
+        windowSec: Double = 0.05,
+        paddingSec: Double = 0.08,
+        initialTimeline: ClipTimeline? = nil
+    ) async throws -> SilenceDetectionResult {
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            throw VideoExportError.sourceNotFound(sourceURL.path)
+        }
+
+        let asset = AVURLAsset(url: sourceURL)
+        let rawDuration = try await asset.load(.duration)
+        let sourceDurationSec = max(0, CMTimeGetSeconds(rawDuration))
+        let baseTimeline = initialTimeline ?? ClipTimeline(sourceDurationSec: sourceDurationSec)
+
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        guard let audioTrack = audioTracks.first, sourceDurationSec > 0 else {
+            return SilenceDetectionResult(
+                intervals: [],
+                timeline: baseTimeline,
+                sourceDurationSec: sourceDurationSec,
+                removedSeconds: 0,
+                intervalCount: 0,
+                thresholdDb: thresholdDb,
+                minSilenceSec: minSilenceSec
+            )
+        }
+
+        let formatDescs = (try? await audioTrack.load(.formatDescriptions)) ?? []
+        var sampleRate = 48_000.0
+        var channels = 1
+        if let desc = formatDescs.first,
+           let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee {
+            if asbd.mSampleRate > 0 { sampleRate = asbd.mSampleRate }
+            if asbd.mChannelsPerFrame > 0 { channels = Int(asbd.mChannelsPerFrame) }
+        }
+
+        let reader = try AVAssetReader(asset: asset)
+        let outputSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ]
+        let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: outputSettings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else {
+            return SilenceDetectionResult(
+                intervals: [],
+                timeline: baseTimeline,
+                sourceDurationSec: sourceDurationSec,
+                removedSeconds: 0,
+                intervalCount: 0,
+                thresholdDb: thresholdDb,
+                minSilenceSec: minSilenceSec
+            )
+        }
+        reader.add(output)
+        guard reader.startReading() else {
+            return SilenceDetectionResult(
+                intervals: [],
+                timeline: baseTimeline,
+                sourceDurationSec: sourceDurationSec,
+                removedSeconds: 0,
+                intervalCount: 0,
+                thresholdDb: thresholdDb,
+                minSilenceSec: minSilenceSec
+            )
+        }
+
+        var monoSamples: [Float] = []
+        while let sampleBuffer = output.copyNextSampleBuffer() {
+            guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+            var length = 0
+            var dataPointer: UnsafeMutablePointer<Int8>?
+            let status = CMBlockBufferGetDataPointer(
+                blockBuffer,
+                atOffset: 0,
+                lengthAtOffsetOut: nil,
+                totalLengthOut: &length,
+                dataPointerOut: &dataPointer
+            )
+            guard status == kCMBlockBufferNoErr, let ptr = dataPointer, length >= MemoryLayout<Float>.size else {
+                continue
+            }
+            let floatCount = length / MemoryLayout<Float>.size
+            let floats = ptr.withMemoryRebound(to: Float.self, capacity: floatCount) { $0 }
+            let strideCh = max(1, channels)
+            monoSamples.reserveCapacity(monoSamples.count + floatCount / strideCh)
+            var idx = 0
+            while idx < floatCount {
+                if strideCh == 1 {
+                    monoSamples.append(floats[idx])
+                } else {
+                    var sum: Float = 0
+                    let end = min(floatCount, idx + strideCh)
+                    for c in idx..<end { sum += floats[c] }
+                    monoSamples.append(sum / Float(end - idx))
+                }
+                idx += strideCh
+            }
+        }
+
+        let rawIntervals = detectIntervals(
+            inSamples: monoSamples,
+            sampleRate: sampleRate,
+            thresholdDb: thresholdDb,
+            minSilenceSec: minSilenceSec,
+            windowSec: windowSec
+        )
+
+        // Apply padding guard so speech attacks/releases stay natural
+        let paddedIntervals: [SilenceInterval] = rawIntervals.compactMap { interval in
+            let s = interval.startSec + paddingSec
+            let e = interval.endSec - paddingSec
+            guard e - s >= 0.1 else { return nil }
+            return SilenceInterval(startSec: s, endSec: e)
+        }
+
+        guard !paddedIntervals.isEmpty else {
+            return SilenceDetectionResult(
+                intervals: [],
+                timeline: baseTimeline,
+                sourceDurationSec: sourceDurationSec,
+                removedSeconds: 0,
+                intervalCount: 0,
+                thresholdDb: thresholdDb,
+                minSilenceSec: minSilenceSec
+            )
+        }
+
+        // Build non-destructive kept segments
+        var kept: [ClipSegment] = []
+        var cursor = 0.0
+        var partIndex = 1
+        for sil in paddedIntervals {
+            let clampedStart = max(cursor, min(sourceDurationSec, sil.startSec))
+            if clampedStart - cursor >= 0.1 {
+                kept.append(ClipSegment(
+                    label: "Segment \(partIndex)",
+                    startSec: cursor,
+                    endSec: clampedStart
+                ))
+                partIndex += 1
+            }
+            cursor = max(cursor, min(sourceDurationSec, sil.endSec))
+        }
+        if sourceDurationSec - cursor >= 0.1 {
+            kept.append(ClipSegment(
+                label: "Segment \(partIndex)",
+                startSec: cursor,
+                endSec: sourceDurationSec
+            ))
+        }
+
+        // If track is 100% silent, return 0 intervals cleanly without emptying timeline
+        guard !kept.isEmpty else {
+            return SilenceDetectionResult(
+                intervals: [],
+                timeline: baseTimeline,
+                sourceDurationSec: sourceDurationSec,
+                removedSeconds: 0,
+                intervalCount: 0,
+                thresholdDb: thresholdDb,
+                minSilenceSec: minSilenceSec
+            )
+        }
+
+        let trimmedTimeline = ClipTimeline(sourceDurationSec: sourceDurationSec, segments: kept)
+        let removed = max(0, sourceDurationSec - trimmedTimeline.totalEffectiveDurationSec)
+
+        return SilenceDetectionResult(
+            intervals: paddedIntervals,
+            timeline: trimmedTimeline,
+            sourceDurationSec: sourceDurationSec,
+            removedSeconds: removed,
+            intervalCount: paddedIntervals.count,
+            thresholdDb: thresholdDb,
+            minSilenceSec: minSilenceSec
+        )
+    }
+
+    /// Pure PCM windowed RMS silence detector (returns silence intervals `>= minSilenceSec`).
+    public static func detectIntervals(
+        inSamples samples: [Float],
+        sampleRate: Double,
+        thresholdDb: Float = -42,
+        minSilenceSec: Double = 0.6,
+        windowSec: Double = 0.05
+    ) -> [SilenceInterval] {
+        guard !samples.isEmpty, sampleRate > 0 else { return [] }
+        let winSize = max(1, Int((sampleRate * max(0.01, windowSec)).rounded()))
+        let thresholdLinear = pow(Float(10.0), thresholdDb / 20.0)
+
+        var intervals: [SilenceInterval] = []
+        var silentStartIdx: Int?
+
+        var offset = 0
+        while offset < samples.count {
+            let end = min(samples.count, offset + winSize)
+            var sumSq: Float = 0
+            for i in offset..<end {
+                let s = samples[i]
+                sumSq += s * s
+            }
+            let rms = sqrt(sumSq / Float(max(1, end - offset)))
+            if rms < thresholdLinear {
+                if silentStartIdx == nil {
+                    silentStartIdx = offset
+                }
+            } else if let start = silentStartIdx {
+                let startSec = Double(start) / sampleRate
+                let endSec = Double(offset) / sampleRate
+                if endSec - startSec >= minSilenceSec {
+                    intervals.append(SilenceInterval(startSec: startSec, endSec: endSec))
+                }
+                silentStartIdx = nil
+            }
+            offset = end
+        }
+
+        if let start = silentStartIdx {
+            let startSec = Double(start) / sampleRate
+            let endSec = Double(samples.count) / sampleRate
+            if endSec - startSec >= minSilenceSec {
+                intervals.append(SilenceInterval(startSec: startSec, endSec: endSec))
+            }
+        }
+        return intervals
+    }
+}
+
+// MARK: - Real AVAssetReader Audio Waveform Peak Extractor
+
+public enum AudioWaveformExtractor {
+    /// Extracts normalized peak amplitudes `[0, 1]` across `bucketCount` windows via `AVAssetReader`.
+    /// Returns `[]` cleanly on missing files, video-only media, or completely silent audio tracks.
+    public static func extractPeaks(from sourceURL: URL, bucketCount: Int = 96) async -> [Float] {
+        let count = max(1, min(1024, bucketCount))
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else { return [] }
+
+        let asset = AVURLAsset(url: sourceURL)
+        guard let audioTrack = try? await asset.loadTracks(withMediaType: .audio).first else {
+            return []
+        }
+
+        let formatDescs = (try? await audioTrack.load(.formatDescriptions)) ?? []
+        var channels = 1
+        if let desc = formatDescs.first,
+           let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee,
+           asbd.mChannelsPerFrame > 0 {
+            channels = Int(asbd.mChannelsPerFrame)
+        }
+
+        guard let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let outputSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ]
+        let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: outputSettings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return [] }
+        reader.add(output)
+        guard reader.startReading() else { return [] }
+
+        var samples: [Float] = []
+        let strideCh = max(1, channels)
+        while let sampleBuffer = output.copyNextSampleBuffer() {
+            guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+            var length = 0
+            var dataPointer: UnsafeMutablePointer<Int8>?
+            let status = CMBlockBufferGetDataPointer(
+                blockBuffer,
+                atOffset: 0,
+                lengthAtOffsetOut: nil,
+                totalLengthOut: &length,
+                dataPointerOut: &dataPointer
+            )
+            guard status == kCMBlockBufferNoErr, let ptr = dataPointer, length >= MemoryLayout<Float>.size else {
+                continue
+            }
+            let floatCount = length / MemoryLayout<Float>.size
+            let floats = ptr.withMemoryRebound(to: Float.self, capacity: floatCount) { $0 }
+            samples.reserveCapacity(samples.count + floatCount / strideCh)
+            var idx = 0
+            while idx < floatCount {
+                var maxAbs: Float = 0
+                let end = min(floatCount, idx + strideCh)
+                for c in idx..<end {
+                    let a = abs(floats[c])
+                    if a > maxAbs { maxAbs = a }
+                }
+                samples.append(maxAbs)
+                idx += strideCh
+            }
+        }
+
+        guard !samples.isEmpty else { return [] }
+        var peaks = [Float](repeating: 0, count: count)
+        let total = samples.count
+        for b in 0..<count {
+            let start = (b * total) / count
+            let end = max(start + 1, ((b + 1) * total) / count)
+            var peak: Float = 0
+            for i in start..<min(total, end) {
+                if samples[i] > peak { peak = samples[i] }
+            }
+            peaks[b] = peak
+        }
+
+        let globalMax = peaks.max() ?? 0
+        guard globalMax > 1e-5 else { return [] }
+        return peaks.map { min(1.0, max(0.0, $0 / globalMax)) }
+    }
+}
+
+// MARK: - On-Device Speech Caption Recognizer (Zero Cloud Bytes)
+
+public enum OnDeviceCaptionRecognizer {
+    /// Transcribes speech strictly on-device (`requiresOnDeviceRecognition = true`).
+    /// Falls back cleanly to timestamped `telemetryFallback` cues when audio is absent/silent
+    /// or speech authorization is unavailable.
+    public static func transcribe(
+        sourceURL: URL,
+        telemetryFallback: [CursorEvent] = []
+    ) async -> [CaptionCue] {
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            return buildFallbackCues(from: telemetryFallback)
+        }
+
+        let asset = AVURLAsset(url: sourceURL)
+        let hasAudio = ((try? await asset.loadTracks(withMediaType: .audio).isEmpty) == false)
+        guard hasAudio else {
+            return buildFallbackCues(from: telemetryFallback)
+        }
+
+        // Never block headless CLI/tests waiting for a permission prompt; only run when authorized.
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+              let recognizer = SFSpeechRecognizer(locale: Locale.current),
+              recognizer.isAvailable,
+              recognizer.supportsOnDeviceRecognition else {
+            return buildFallbackCues(from: telemetryFallback)
+        }
+
+        let recognized = await runOnDeviceRecognition(recognizer: recognizer, url: sourceURL)
+        if !recognized.isEmpty {
+            return recognized
+        }
+        return buildFallbackCues(from: telemetryFallback)
+    }
+
+    /// Derives clean timestamped cues directly from recorded cursor clicks & modifier shortcuts.
+    public static func buildFallbackCues(from events: [CursorEvent]) -> [CaptionCue] {
+        let interesting = events
+            .filter { $0.kind == .click || ($0.kind == .keystroke && !($0.keyLabel ?? "").isEmpty) }
+            .sorted { $0.timestampSec < $1.timestampSec }
+        guard !interesting.isEmpty else { return [] }
+
+        var cues: [CaptionCue] = []
+        cues.reserveCapacity(interesting.count)
+        for (idx, event) in interesting.enumerated() {
+            let start = max(0, event.timestampSec)
+            let nextStart = idx + 1 < interesting.count ? interesting[idx + 1].timestampSec : (start + 2.0)
+            let end = max(start + 0.5, min(start + 2.0, nextStart))
+            let text: String
+            switch event.kind {
+            case .click:
+                let pctX = Int((event.normX * 100).rounded())
+                let pctY = Int((event.normY * 100).rounded())
+                text = "Click at (\(pctX)%, \(pctY)%)"
+            case .keystroke:
+                text = "Press \(event.keyLabel ?? "shortcut")"
+            case .move:
+                continue
+            }
+            cues.append(CaptionCue(index: idx + 1, startSec: start, endSec: end, text: text))
+        }
+        return cues
+    }
+
+    private static func runOnDeviceRecognition(recognizer: SFSpeechRecognizer, url: URL) async -> [CaptionCue] {
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = false
+        nonisolated(unsafe) let unsafeRecognizer = recognizer
+        nonisolated(unsafe) let unsafeRequest = request
+
+        return await withCheckedContinuation { continuation in
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            _ = unsafeRecognizer.recognitionTask(with: unsafeRequest) { result, error in
+                if let error {
+                    _ = error
+                    if resumed.withLock({ let was = $0; $0 = true; return !was }) {
+                        continuation.resume(returning: [])
+                    }
+                    return
+                }
+                guard let result, result.isFinal else { return }
+                let segments = result.bestTranscription.segments
+                var cues: [CaptionCue] = []
+                if segments.isEmpty {
+                    let full = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !full.isEmpty {
+                        cues.append(CaptionCue(index: 1, startSec: 0, endSec: 2.5, text: full))
+                    }
+                } else {
+                    var bufferWords: [String] = []
+                    var cueStart = segments[0].timestamp
+                    var cueEnd = segments[0].timestamp + segments[0].duration
+                    for (idx, seg) in segments.enumerated() {
+                        if bufferWords.isEmpty {
+                            cueStart = seg.timestamp
+                        }
+                        bufferWords.append(seg.substring)
+                        cueEnd = max(cueStart + 0.5, seg.timestamp + seg.duration)
+                        let shouldFlush = bufferWords.count >= 8 || idx == segments.count - 1
+                        if shouldFlush {
+                            cues.append(CaptionCue(
+                                index: cues.count + 1,
+                                startSec: cueStart,
+                                endSec: cueEnd,
+                                text: bufferWords.joined(separator: " ")
+                            ))
+                            bufferWords.removeAll(keepingCapacity: true)
+                        }
+                    }
+                }
+                if resumed.withLock({ let was = $0; $0 = true; return !was }) {
+                    continuation.resume(returning: cues)
+                }
+            }
+        }
     }
 }

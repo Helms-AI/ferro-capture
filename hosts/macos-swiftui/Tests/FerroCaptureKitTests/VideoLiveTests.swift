@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import os
 import XCTest
 @testable import FerroCaptureKit
 
@@ -482,5 +483,314 @@ final class VideoLiveTests: XCTestCase {
         XCTAssertEqual(hRes.overlapRemoved, 50)
         XCTAssertEqual(hRes.image.width, 100) // 80 + (80 - 10 - 50)
         XCTAssertEqual(hRes.image.height, 60)
+    }
+
+    // MARK: - 10. Real AVAsset VideoExporter (Split, Speed, 9:16 Crop, Smart GIF)
+
+    private func makeTestVideoURL(durationSec: Double = 2.0, width: Int = 320, height: Int = 180, fps: Int = 10) async throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-src-\(UUID().uuidString).mp4")
+        let ring = RollingReplayBuffer(window: .sec30, maxBytes: 16 * 1024 * 1024, maxFrames: 200)
+        let totalFrames = max(2, Int((durationSec * Double(fps)).rounded()))
+        for i in 0..<totalFrames {
+            let img = makeGradientFrame(width: width, height: height, seed: i + 1)
+            ring.push(image: img, timestampSec: Double(i) / Double(fps), compressionQuality: 0.85)
+        }
+        _ = try await ring.saveRetroactiveReplay(
+            lastSeconds: durationSec + 2.0,
+            to: url,
+            fps: fps,
+            width: width,
+            height: height,
+            codec: .h264
+        )
+        return url
+    }
+
+    private func makeTestAudioFileWithSilence(
+        sampleRate: Double = 44_100,
+        tone1Sec: Double = 1.0,
+        silenceSec: Double = 1.2,
+        tone2Sec: Double = 1.0
+    ) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-audio-\(UUID().uuidString).caf")
+        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+
+        let totalFrames = Int((tone1Sec + silenceSec + tone2Sec) * sampleRate)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(totalFrames))!
+        buffer.frameLength = AVAudioFrameCount(totalFrames)
+        let ch = buffer.floatChannelData![0]
+
+        let tone1End = Int(tone1Sec * sampleRate)
+        let silenceEnd = Int((tone1Sec + silenceSec) * sampleRate)
+        for i in 0..<totalFrames {
+            if i < tone1End || i >= silenceEnd {
+                ch[i] = 0.35 * sin(Float(2.0 * Double.pi * 440.0 * Double(i) / sampleRate))
+            } else {
+                ch[i] = 0.0
+            }
+        }
+        try file.write(from: buffer)
+        return url
+    }
+
+    func testVideoExporterMp4SpeedCropAndSmartGif() async throws {
+        let srcURL = try await makeTestVideoURL(durationSec: 2.0, width: 320, height: 180, fps: 10)
+        defer { try? FileManager.default.removeItem(at: srcURL) }
+
+        let base = ClipTimeline(sourceDurationSec: 2.0)
+        let split = base.split(at: 1.0)
+        let sped = split.setSpeed(2.0, forSegmentId: split.segments[1].id) // effective = 1.0 + 0.5 = 1.5s
+
+        // 1. Export MP4 H.264 with speed multiplier + 9:16 crop
+        let outMP4 = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-exp-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: outMP4) }
+
+        let crop = DynamicReframer.vertical9x16(sourceWidth: 320, sourceHeight: 180, focusX: 0.5, focusY: 0.5)
+        let cropRect = CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
+
+        let mp4Res = try await VideoExporter.export(
+            sourceURL: srcURL,
+            to: outMP4,
+            timeline: sped,
+            format: .mp4H264,
+            sizeTarget: nil,
+            reframeCrop: cropRect
+        )
+        XCTAssertEqual(mp4Res.format, .mp4H264)
+        XCTAssertGreaterThan(mp4Res.byteCount, 0)
+        XCTAssertEqual(mp4Res.durationSec, 1.5, accuracy: 0.35)
+        XCTAssertEqual(mp4Res.width, crop.width)
+        XCTAssertEqual(mp4Res.height, crop.height)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outMP4.path))
+
+        // 2. Export real frame-extracted Smart GIF honoring Slack budget
+        let outGIF = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-exp-\(UUID().uuidString).gif")
+        defer { try? FileManager.default.removeItem(at: outGIF) }
+
+        let gifRes = try await VideoExporter.export(
+            sourceURL: srcURL,
+            to: outGIF,
+            timeline: sped,
+            format: .smartGif,
+            sizeTarget: .slack,
+            reframeCrop: nil,
+            gifFPS: 5
+        )
+        XCTAssertEqual(gifRes.format, .smartGif)
+        XCTAssertTrue(gifRes.fitsBudget)
+        XCTAssertGreaterThan(gifRes.byteCount, 0)
+        XCTAssertLessThanOrEqual(gifRes.byteCount, Int64(GifPreset.slack.maxBytes))
+        XCTAssertGreaterThan(gifRes.frameCount ?? 0, 2)
+        let gifData = try Data(contentsOf: outGIF)
+        let sig = String(decoding: gifData.prefix(6), as: UTF8.self)
+        XCTAssertTrue(sig == "GIF89a" || sig == "GIF87a")
+    }
+
+    // MARK: - 11. Real AVAssetReader PCM Silence Detector
+
+    func testSilenceDetectorFindsKnownGapAndHandlesVideoOnly() async throws {
+        // Real synthesized audio with 1.0s tone, 1.2s silence, 1.0s tone
+        let audioURL = try makeTestAudioFileWithSilence(tone1Sec: 1.0, silenceSec: 1.2, tone2Sec: 1.0)
+        defer { try? FileManager.default.removeItem(at: audioURL) }
+
+        let res = try await SilenceDetector.detectAndTrim(
+            sourceURL: audioURL,
+            thresholdDb: -42,
+            minSilenceSec: 0.6
+        )
+        XCTAssertEqual(res.intervalCount, 1)
+        XCTAssertGreaterThan(res.removedSeconds, 0.8)
+        XCTAssertLessThan(res.removedSeconds, 1.35)
+        XCTAssertEqual(res.timeline.segments.count, 2)
+        XCTAssertLessThan(res.timeline.totalEffectiveDurationSec, res.sourceDurationSec - 0.8)
+
+        // Video-only file with no audio track returns 0 intervals cleanly
+        let videoOnlyURL = try await makeTestVideoURL(durationSec: 1.0, width: 160, height: 120, fps: 10)
+        defer { try? FileManager.default.removeItem(at: videoOnlyURL) }
+
+        let silentRes = try await SilenceDetector.detectAndTrim(sourceURL: videoOnlyURL)
+        XCTAssertEqual(silentRes.intervalCount, 0)
+        XCTAssertEqual(silentRes.removedSeconds, 0, accuracy: 0.001)
+        XCTAssertEqual(silentRes.timeline.segments.count, 1)
+    }
+
+    // MARK: - 12. Replay Monitoring Lifecycle State
+
+    func testReplayMonitoringStartsFalseAndStopIsIdempotent() async {
+        let coordinator = ScreenRecorderCoordinator()
+        XCTAssertFalse(coordinator.isReplayMonitoring())
+        await coordinator.stopReplayMonitoring()
+        XCTAssertFalse(coordinator.isReplayMonitoring())
+    }
+
+    // MARK: - 13. Incremental ScrollStitchSession
+
+    func testScrollStitchSessionDedupAndFinish() throws {
+        let session = ScrollStitchSession(options: StitchOptions(direction: .vertical))
+        XCTAssertEqual(session.frameCount, 0)
+        XCTAssertNil(session.finish())
+
+        let f1 = makeStripedVerticalFrame(width: 100, height: 80, stickyTop: 12, scrollOffset: 0)
+        let f2 = makeStripedVerticalFrame(width: 100, height: 80, stickyTop: 12, scrollOffset: 24)
+
+        XCTAssertTrue(session.appendFrame(f1))
+        XCTAssertFalse(session.appendFrame(f1)) // identical duplicate rejected
+        XCTAssertTrue(session.appendFrame(f2))
+        XCTAssertEqual(session.frameCount, 2)
+
+        let stitched = try XCTUnwrap(session.finish())
+        XCTAssertEqual(stitched.stickyHeaderRowsRemoved, 12)
+        XCTAssertEqual(stitched.overlapRowsRemoved, 44)
+        XCTAssertEqual(stitched.image.height, 104)
+
+        session.reset()
+        XCTAssertEqual(session.frameCount, 0)
+        XCTAssertNil(session.latestFrame())
+    }
+
+    // MARK: - 14. CursorTelemetryRecorder Normalization & Safe Headless Lifecycle
+
+    func testCursorTelemetryRecorderNormalizationAndLifecycle() {
+        let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        // AppKit origin is bottom-left; top-left in normalized coords is (0, 0)
+        let topLeft = CursorTelemetryRecorder.normalizeScreenPoint(CGPoint(x: 0, y: 900), in: bounds)
+        XCTAssertEqual(topLeft.normX, 0.0, accuracy: 0.001)
+        XCTAssertEqual(topLeft.normY, 0.0, accuracy: 0.001)
+
+        let bottomRight = CursorTelemetryRecorder.normalizeScreenPoint(CGPoint(x: 1440, y: 0), in: bounds)
+        XCTAssertEqual(bottomRight.normX, 1.0, accuracy: 0.001)
+        XCTAssertEqual(bottomRight.normY, 1.0, accuracy: 0.001)
+
+        let center = CursorTelemetryRecorder.normalizeScreenPoint(CGPoint(x: 720, y: 450), in: bounds)
+        XCTAssertEqual(center.normX, 0.5, accuracy: 0.001)
+        XCTAssertEqual(center.normY, 0.5, accuracy: 0.001)
+
+        // Out-of-bounds clamped strictly to [0, 1]
+        let clamped = CursorTelemetryRecorder.normalizeScreenPoint(CGPoint(x: -50, y: 1200), in: bounds)
+        XCTAssertEqual(clamped.normX, 0.0, accuracy: 0.001)
+        XCTAssertEqual(clamped.normY, 0.0, accuracy: 0.001)
+
+        // Synthetic event ingestion feeds telemetry log & callback safely in headless mode
+        let log = CursorTelemetryLog()
+        let recorder = CursorTelemetryRecorder(telemetryLog: log)
+        let received = OSAllocatedUnfairLock(initialState: [CursorEvent]())
+        recorder.setEventHandler { event in
+            received.withLock { $0.append(event) }
+        }
+        recorder.start(referenceDate: Date().addingTimeInterval(-1.0))
+        XCTAssertTrue(recorder.isRunning())
+        recorder.recordSynthetic(
+            kind: .click,
+            screenPoint: CGPoint(x: 360, y: 675),
+            bounds: bounds,
+            timestampSec: 0.75
+        )
+        recorder.recordSynthetic(
+            kind: .keystroke,
+            screenPoint: CGPoint(x: 360, y: 675),
+            bounds: bounds,
+            keyLabel: "⌘⇧4",
+            modifiers: ["⌘", "⇧"],
+            timestampSec: 1.25
+        )
+        let events = recorder.stop()
+        XCTAssertFalse(recorder.isRunning())
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(events[0].kind, .click)
+        XCTAssertEqual(events[0].normX, 0.25, accuracy: 0.001)
+        XCTAssertEqual(events[0].normY, 0.25, accuracy: 0.001)
+        XCTAssertEqual(events[1].kind, .keystroke)
+        XCTAssertEqual(events[1].keyLabel, "⌘⇧4")
+        XCTAssertEqual(log.count(), 1) // click recorded into CursorTelemetryLog
+        XCTAssertEqual(received.withLock { $0.count }, 2)
+    }
+
+    // MARK: - 15. Auto-Zoom & Cursor Smoothing in VideoExporter
+
+    func testVideoExporterAppliesAutoZoomKeyframesAndSmoothing() async throws {
+        let srcURL = try await makeTestVideoURL(durationSec: 2.0, width: 320, height: 180, fps: 10)
+        defer { try? FileManager.default.removeItem(at: srcURL) }
+
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-zoom-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+
+        let keyframes = [
+            AutoZoomKeyframe(startSec: 0.3, durationSec: 1.2, zoomFactor: 1.8, focusX: 0.75, focusY: 0.35),
+        ]
+        let res = try await VideoExporter.export(
+            sourceURL: srcURL,
+            to: outURL,
+            timeline: ClipTimeline(sourceDurationSec: 2.0),
+            format: .mp4H264,
+            sizeTarget: nil,
+            reframeCrop: nil,
+            autoZoomKeyframes: keyframes,
+            cursorSmoothing: 0.65
+        )
+        XCTAssertEqual(res.format, .mp4H264)
+        XCTAssertEqual(res.width, 320)
+        XCTAssertEqual(res.height, 180)
+        XCTAssertGreaterThan(res.byteCount, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outURL.path))
+
+        let asset = AVURLAsset(url: outURL)
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        XCTAssertEqual(videoTracks.count, 1)
+    }
+
+    // MARK: - 16. Real AVAssetReader AudioWaveformExtractor
+
+    func testAudioWaveformExtractorOnToneSilenceToneAndVideoOnly() async throws {
+        let audioURL = try makeTestAudioFileWithSilence(tone1Sec: 1.0, silenceSec: 1.2, tone2Sec: 1.0)
+        defer { try? FileManager.default.removeItem(at: audioURL) }
+
+        let peaks = await AudioWaveformExtractor.extractPeaks(from: audioURL, bucketCount: 32)
+        XCTAssertEqual(peaks.count, 32)
+        let maxPeak = peaks.max() ?? 0
+        XCTAssertGreaterThan(maxPeak, 0.5)
+        XCTAssertLessThanOrEqual(maxPeak, 1.001)
+        // First tone buckets (~0..8) and final tone buckets (~24..31) must be significantly louder than middle silence (~12..19)
+        let toneMean = (peaks[2] + peaks[4] + peaks[27] + peaks[29]) / 4.0
+        let silenceMean = (peaks[13] + peaks[14] + peaks[15] + peaks[16]) / 4.0
+        XCTAssertGreaterThan(toneMean, 0.4)
+        XCTAssertLessThan(silenceMean, 0.05)
+
+        // Video-only file returns empty peaks cleanly
+        let videoOnlyURL = try await makeTestVideoURL(durationSec: 1.0, width: 160, height: 120, fps: 10)
+        defer { try? FileManager.default.removeItem(at: videoOnlyURL) }
+
+        let emptyPeaks = await AudioWaveformExtractor.extractPeaks(from: videoOnlyURL, bucketCount: 48)
+        XCTAssertTrue(emptyPeaks.isEmpty)
+    }
+
+    // MARK: - 17. OnDeviceCaptionRecognizer Empty & Telemetry Fallback
+
+    func testOnDeviceCaptionRecognizerEmptyAndTelemetryFallback() async throws {
+        let videoOnlyURL = try await makeTestVideoURL(durationSec: 1.5, width: 160, height: 120, fps: 10)
+        defer { try? FileManager.default.removeItem(at: videoOnlyURL) }
+
+        // Empty telemetry + video-only returns empty array cleanly (no hardcoded demo strings)
+        let emptyCues = await OnDeviceCaptionRecognizer.transcribe(sourceURL: videoOnlyURL, telemetryFallback: [])
+        XCTAssertTrue(emptyCues.isEmpty)
+
+        // Real CursorEvent telemetry derives real timestamped cues
+        let telemetry: [CursorEvent] = [
+            CursorEvent(kind: .click, timestampSec: 0.8, normX: 0.3, normY: 0.4),
+            CursorEvent(kind: .keystroke, timestampSec: 2.1, normX: 0.3, normY: 0.4, keyLabel: "⌘E", modifiers: ["⌘"]),
+        ]
+        let cues = await OnDeviceCaptionRecognizer.transcribe(sourceURL: videoOnlyURL, telemetryFallback: telemetry)
+        XCTAssertEqual(cues.count, 2)
+        XCTAssertEqual(cues[0].startSec, 0.8, accuracy: 0.001)
+        XCTAssertTrue(cues[0].text.contains("30%"))
+        XCTAssertTrue(cues[1].text.contains("⌘E"))
+        let joined = cues.map(\.text).joined(separator: " ")
+        XCTAssertFalse(joined.contains("Google Drive"))
+        XCTAssertFalse(joined.contains("OAuth 2.0 PKCE"))
     }
 }

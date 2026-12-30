@@ -2,10 +2,12 @@
 """FerroCapture Linux GTK4 / Wayland host parity module.
 
 Pairs with cross-compiled `ferro-capture-core` (`linux-aarch64`) over `stdio_ndjson`
-and provides typed abstractions for:
+and provides real OS execution backends for:
 - All 6 official `@ferro/theme@1` themes + GTK4 CSS token export
-- `xdg-desktop-portal` (`Screenshot` / `ScreenCast`), `grim` + `slurp`, and `wf-recorder`
-- Rolling replay buffer & offline Tesseract OCR / QR decoding hooks
+- `grim` + `slurp` (zero shell interpolation), `wf-recorder` (start/stop PID tracking),
+  and `xdg-desktop-portal` (`Screenshot` / `ScreenCast`) over DBus
+- Offline `tesseract <path> stdout` OCR and `zbarimg --raw -q <path>` QR decoding
+- Runnable GTK4 `Gtk.Application` shell entrypoint when `gi` (`Gtk 4.0`) is installed
 - Full 23-action hotkey registry, StatusNotifierItem tray menu (`hotkeys_and_tray.py`)
 - All 9 `@ferro/storage@1` provider contracts + PKCE S256 + `libsecret` (`storage_providers.py`)
 """
@@ -14,12 +16,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Optional, Protocol
+from typing import Any, Callable, Optional, Protocol
 
 
 TARGET_TRIPLE = "linux-aarch64"
@@ -235,7 +239,7 @@ class FerroCoreNdjsonClient:
             self._proc.kill()
 
 
-# --- Wayland / Portal / grim+slurp / wf-recorder Capture Abstraction ---
+# --- Wayland / Portal / grim+slurp / wf-recorder Real Capture Engine ---
 
 
 class LinuxCaptureBackendKind(Enum):
@@ -276,6 +280,7 @@ class LinuxCaptureCapabilities:
     has_wf_recorder: bool
     has_tesseract: bool
     has_secret_tool: bool
+    has_zbarimg: bool = False
 
     @property
     def preferred_still_backend(self) -> LinuxCaptureBackendKind:
@@ -298,13 +303,22 @@ class LinuxCaptureArtifact:
     created_at_iso: str
     command_argv: tuple[str, ...]
     executed: bool
+    pid: Optional[int] = None
 
 
 class LinuxCaptureBackend(Protocol):
     def capabilities(self) -> LinuxCaptureCapabilities: ...
     def plan_region_capture(self, output_path: Path, region: Optional[CaptureRegion] = None) -> tuple[str, ...]: ...
     def plan_video_recording(self, output_path: Path, region: Optional[CaptureRegion] = None, audio: bool = True) -> tuple[str, ...]: ...
+    def capture_region(self, output_path: Path, region: Optional[CaptureRegion] = None, interactive_slurp: bool = False) -> LinuxCaptureArtifact: ...
+    def start_video_recording(self, output_path: Path, region: Optional[CaptureRegion] = None, audio: bool = True) -> LinuxCaptureArtifact: ...
+    def stop_video_recording(self, timeout: float = 10.0) -> Optional[LinuxCaptureArtifact]: ...
     def extract_text_offline(self, image_path: Path) -> str: ...
+    def decode_qr_codes(self, image_path: Path) -> list[str]: ...
+
+
+RunFn = Callable[..., subprocess.CompletedProcess[str]]
+PopenFn = Callable[..., Any]
 
 
 def detect_linux_capabilities() -> LinuxCaptureCapabilities:
@@ -318,14 +332,41 @@ def detect_linux_capabilities() -> LinuxCaptureCapabilities:
         has_wf_recorder=shutil.which("wf-recorder") is not None,
         has_tesseract=shutil.which("tesseract") is not None,
         has_secret_tool=shutil.which("secret-tool") is not None,
+        has_zbarimg=shutil.which("zbarimg") is not None,
     )
 
 
 class WaylandCaptureEngine:
-    """Plans and abstracts `xdg-desktop-portal`, `grim`+`slurp`, and `wf-recorder` commands."""
+    """Executes real `grim`+`slurp`, `wf-recorder` (with PID tracking), `xdg-desktop-portal`,
+    `tesseract`, and `zbarimg` commands with zero shell interpolation.
+    """
 
-    def __init__(self, caps: Optional[LinuxCaptureCapabilities] = None) -> None:
+    def __init__(
+        self,
+        caps: Optional[LinuxCaptureCapabilities] = None,
+        runner: Optional[RunFn] = None,
+        popen_factory: Optional[PopenFn] = None,
+        pid_file: Optional[Path] = None,
+    ) -> None:
         self._caps = caps if caps is not None else detect_linux_capabilities()
+        self._run: RunFn = runner if runner is not None else subprocess.run
+        self._popen: PopenFn = popen_factory if popen_factory is not None else subprocess.Popen
+        self._pid_file: Optional[Path] = pid_file
+        self._active_proc: Optional[Any] = None
+        self._active_output: Optional[Path] = None
+        self._active_argv: tuple[str, ...] = ()
+
+    @property
+    def active_recording_pid(self) -> Optional[int]:
+        if self._active_proc is not None and self._active_proc.poll() is None:
+            return int(self._active_proc.pid)
+        if self._pid_file is not None and self._pid_file.exists():
+            try:
+                data = json.loads(self._pid_file.read_text(encoding="utf-8"))
+                return int(data["pid"])
+            except (OSError, KeyError, ValueError, json.JSONDecodeError):
+                return None
+        return None
 
     def capabilities(self) -> LinuxCaptureCapabilities:
         return self._caps
@@ -338,10 +379,7 @@ class WaylandCaptureEngine:
         if self._caps.has_grim:
             if region is not None:
                 return ("grim", "-g", region.to_slurp_geometry(), str(output_path))
-            if self._caps.has_slurp:
-                return ("grim", "-g", "$(slurp)", str(output_path))
             return ("grim", str(output_path))
-        # Fallback: xdg-desktop-portal Screenshot interface over DBus
         return (
             "gdbus",
             "call",
@@ -382,33 +420,299 @@ class WaylandCaptureEngine:
             "{}",
         )
 
+    def capture_region(
+        self,
+        output_path: Path,
+        region: Optional[CaptureRegion] = None,
+        interactive_slurp: bool = False,
+    ) -> LinuxCaptureArtifact:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        if self._caps.has_grim:
+            argv: tuple[str, ...]
+            if region is not None:
+                argv = ("grim", "-g", region.to_slurp_geometry(), str(output_path))
+            elif interactive_slurp and self._caps.has_slurp:
+                slurp_res = self._run(["slurp"], capture_output=True, text=True, check=False)
+                if slurp_res.returncode != 0:
+                    raise RuntimeError(f"slurp cancelled or failed (exit {slurp_res.returncode})")
+                geometry = slurp_res.stdout.strip()
+                if not geometry:
+                    raise RuntimeError("slurp returned an empty region geometry")
+                argv = ("grim", "-g", geometry, str(output_path))
+            else:
+                argv = ("grim", str(output_path))
+
+            res = self._run(list(argv), capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"grim failed (exit {res.returncode}): {res.stderr.strip()}")
+            return LinuxCaptureArtifact(
+                file_path=output_path,
+                mode=LinuxCaptureMode.REGION,
+                backend=LinuxCaptureBackendKind.GRIM_SLURP,
+                created_at_iso=now_iso,
+                command_argv=argv,
+                executed=True,
+            )
+
+        if self._caps.has_xdg_portal:
+            portal_argv = self.plan_region_capture(output_path, region)
+            res = self._run(list(portal_argv), capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"xdg-desktop-portal Screenshot failed (exit {res.returncode}): {res.stderr.strip()}")
+            return LinuxCaptureArtifact(
+                file_path=output_path,
+                mode=LinuxCaptureMode.REGION,
+                backend=LinuxCaptureBackendKind.XDG_PORTAL,
+                created_at_iso=now_iso,
+                command_argv=portal_argv,
+                executed=True,
+            )
+
+        raise RuntimeError("No Linux capture backend available (install `grim`+`slurp` or `xdg-desktop-portal`).")
+
     def build_region_artifact(
         self,
         output_path: Path,
         region: Optional[CaptureRegion] = None,
     ) -> LinuxCaptureArtifact:
+        """Executes a real region capture (alias kept for backwards compatibility)."""
+        return self.capture_region(output_path, region=region)
+
+    def start_video_recording(
+        self,
+        output_path: Path,
+        region: Optional[CaptureRegion] = None,
+        audio: bool = True,
+    ) -> LinuxCaptureArtifact:
+        if self.active_recording_pid is not None:
+            raise RuntimeError("A recording session is already active; call stop_video_recording() first.")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        if self._caps.has_wf_recorder:
+            argv = self.plan_video_recording(output_path, region=region, audio=audio)
+            proc = self._popen(
+                list(argv),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            self._active_proc = proc
+            self._active_output = output_path
+            self._active_argv = argv
+            if self._pid_file is not None:
+                self._pid_file.parent.mkdir(parents=True, exist_ok=True)
+                self._pid_file.write_text(
+                    json.dumps(
+                        {
+                            "pid": int(proc.pid),
+                            "output_path": str(output_path),
+                            "started_at_iso": now_iso,
+                            "argv": list(argv),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            return LinuxCaptureArtifact(
+                file_path=output_path,
+                mode=LinuxCaptureMode.VIDEO_4K,
+                backend=LinuxCaptureBackendKind.WF_RECORDER,
+                created_at_iso=now_iso,
+                command_argv=argv,
+                executed=True,
+                pid=int(proc.pid),
+            )
+
+        if self._caps.has_xdg_portal:
+            portal_argv = self.plan_video_recording(output_path, region=region, audio=audio)
+            res = self._run(list(portal_argv), capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"xdg-desktop-portal ScreenCast failed (exit {res.returncode}): {res.stderr.strip()}")
+            return LinuxCaptureArtifact(
+                file_path=output_path,
+                mode=LinuxCaptureMode.VIDEO_4K,
+                backend=LinuxCaptureBackendKind.XDG_PORTAL,
+                created_at_iso=now_iso,
+                command_argv=portal_argv,
+                executed=True,
+            )
+
+        raise RuntimeError("No Linux video backend available (install `wf-recorder` or `xdg-desktop-portal`).")
+
+    def stop_video_recording(self, timeout: float = 10.0) -> Optional[LinuxCaptureArtifact]:
+        proc = self._active_proc
+        output_path = self._active_output
+        argv = self._active_argv
+
+        if proc is None:
+            if self._pid_file is None or not self._pid_file.exists():
+                return None
+            try:
+                data = json.loads(self._pid_file.read_text(encoding="utf-8"))
+                pid = int(data["pid"])
+                output_path = Path(str(data["output_path"]))
+                argv = tuple(str(x) for x in data.get("argv", ()))
+                os.kill(pid, signal.SIGINT)
+            finally:
+                self._pid_file.unlink(missing_ok=True)
+            return LinuxCaptureArtifact(
+                file_path=output_path,
+                mode=LinuxCaptureMode.VIDEO_4K,
+                backend=LinuxCaptureBackendKind.WF_RECORDER,
+                created_at_iso=datetime.now(timezone.utc).isoformat(),
+                command_argv=argv,
+                executed=True,
+                pid=pid,
+            )
+
+        pid = int(proc.pid)
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGINT)
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+        self._active_proc = None
+        self._active_output = None
+        self._active_argv = ()
+        if self._pid_file is not None:
+            self._pid_file.unlink(missing_ok=True)
+
+        assert output_path is not None
         return LinuxCaptureArtifact(
             file_path=output_path,
-            mode=LinuxCaptureMode.REGION,
-            backend=self._caps.preferred_still_backend,
+            mode=LinuxCaptureMode.VIDEO_4K,
+            backend=LinuxCaptureBackendKind.WF_RECORDER,
             created_at_iso=datetime.now(timezone.utc).isoformat(),
-            command_argv=self.plan_region_capture(output_path, region),
-            executed=False,
+            command_argv=argv,
+            executed=True,
+            pid=pid,
         )
 
     def extract_text_offline(self, image_path: Path) -> str:
         if not self._caps.has_tesseract:
-            return f"[Tesseract offline OCR pending Linux install] {image_path}"
-        return f"[Tesseract ready] {image_path}"
+            raise RuntimeError("tesseract is not installed; install `tesseract-ocr` for offline OCR.")
+        res = self._run(
+            ["tesseract", str(image_path), "stdout"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"tesseract failed (exit {res.returncode}): {res.stderr.strip()}")
+        return res.stdout.strip()
+
+    def decode_qr_codes(self, image_path: Path) -> list[str]:
+        if not self._caps.has_zbarimg:
+            raise RuntimeError("zbarimg is not installed; install `zbar-tools` for offline QR decoding.")
+        res = self._run(
+            ["zbarimg", "--raw", "-q", str(image_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        # zbarimg exit code 4 means "no barcode found in image"
+        if res.returncode == 4:
+            return []
+        if res.returncode != 0:
+            raise RuntimeError(f"zbarimg failed (exit {res.returncode}): {res.stderr.strip()}")
+        return [line.strip() for line in res.stdout.splitlines() if line.strip()]
 
 
-def main() -> int:
+def run_gtk4_app(
+    core_binary: Optional[Path] = None,
+    theme_id: str = "ferro",
+) -> int:
+    """Launch the native GTK4 `Gtk.Application` shell hydrated with `@ferro/theme@1` tokens."""
+    try:
+        import gi  # type: ignore[import-not-found]
+
+        gi.require_version("Gtk", "4.0")
+        from gi.repository import Gdk, Gtk  # type: ignore[import-not-found]
+    except Exception as exc:
+        print(
+            f"GTK4 (`gi` / `Gtk 4.0`) unavailable in this environment: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+
+    theme = resolve_theme(theme_id)
+    engine = WaylandCaptureEngine()
+    bridge: Optional[FerroCoreNdjsonClient] = None
+    if core_binary is not None and core_binary.exists():
+        bridge = FerroCoreNdjsonClient(CoreBridgeConfig(core_binary=core_binary, theme=theme.id))
+
+    app = Gtk.Application(application_id="ai.helms.ferro-capture")
+
+    def on_activate(gtk_app: Any) -> None:
+        provider = Gtk.CssProvider()
+        provider.load_from_data(theme.to_gtk4_css().encode("utf-8"))
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+
+        win = Gtk.ApplicationWindow(application=gtk_app)
+        win.set_title("FerroCapture")
+        win.set_default_size(1280, 760)
+
+        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        root_box.set_margin_top(16)
+        root_box.set_margin_bottom(16)
+        root_box.set_margin_start(24)
+        root_box.set_margin_end(24)
+
+        status_label = Gtk.Label(
+            label=f"Ready · still={engine.capabilities().preferred_still_backend.value} · video={engine.capabilities().preferred_video_backend.value}"
+        )
+        status_label.set_xalign(0.0)
+
+        capture_btn = Gtk.Button(label="Capture Region")
+
+        def on_capture(_btn: Any) -> None:
+            out_dir = Path.home() / "Pictures" / "FerroCapture"
+            out_path = out_dir / f"ferro-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.png"
+            try:
+                artifact = engine.capture_region(out_path, interactive_slurp=True)
+                status_label.set_text(f"Saved {artifact.file_path.name}")
+            except Exception as err:
+                status_label.set_text(f"Capture error: {err}")
+
+        capture_btn.connect("clicked", on_capture)
+        root_box.append(capture_btn)
+        root_box.append(status_label)
+        win.set_child(root_box)
+        win.present()
+
+    app.connect("activate", on_activate)
+    try:
+        return int(app.run(None))
+    finally:
+        if bridge is not None:
+            bridge.close()
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
     core = Path(__file__).resolve().parents[2] / ".build" / DEFAULT_CORE_BINARY_NAME
+    if "--gui" in args:
+        return run_gtk4_app(core_binary=core if core.exists() else None)
     caps = detect_linux_capabilities()
     print(
         f"FerroCapture Linux GTK4/Wayland host "
         f"(target={TARGET_TRIPLE}, core={core}, themes={len(FERRO_THEMES)}, "
-        f"still={caps.preferred_still_backend.value}, video={caps.preferred_video_backend.value})"
+        f"still={caps.preferred_still_backend.value}, video={caps.preferred_video_backend.value}, "
+        f"ocr={caps.has_tesseract}, qr={caps.has_zbarimg})"
     )
     return 0
 

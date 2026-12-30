@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace FerroCapture.Windows;
 
 public enum HotkeyCategory
@@ -79,8 +81,42 @@ public interface IGlobalHotkeyBackend
 }
 
 /// <summary>
+/// Real Win32 <c>RegisterHotKey</c> / <c>UnregisterHotKey</c> backend bound to a message-loop HWND.
+/// </summary>
+public sealed class Win32GlobalHotkeyBackend : IGlobalHotkeyBackend
+{
+    private readonly IntPtr _windowHandle;
+
+    public Win32GlobalHotkeyBackend(IntPtr windowHandle)
+    {
+        _windowHandle = windowHandle;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    public bool Register(int atomId, uint win32Modifiers, uint win32VirtualKey)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException("Win32 RegisterHotKey requires Windows 10/11.");
+        }
+        return RegisterHotKey(_windowHandle, atomId, win32Modifiers, win32VirtualKey);
+    }
+
+    public void Unregister(int atomId)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        _ = UnregisterHotKey(_windowHandle, atomId);
+    }
+}
+
+/// <summary>
 /// Complete <c>@ferro/hotkeys@1</c> registry (all 23 actions, 4 presets, conflict detector)
-/// plus Win32 <c>RegisterHotKey</c> abstraction and full NotifyIcon categorized tray menu builder.
+/// plus Win32 <c>RegisterHotKey</c> backend and full NotifyIcon categorized tray menu builder.
 /// </summary>
 public sealed class HotkeyAndTrayHost
 {
