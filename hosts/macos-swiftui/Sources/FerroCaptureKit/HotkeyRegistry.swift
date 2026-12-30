@@ -158,6 +158,29 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
             .sorted { $0.shortcut < $1.shortcut }
     }
 
+    /// Counts distinct actively registered global hotkey slots across built-in actions and custom pipelines,
+    /// avoiding double-counting `"share-safe-capture"` when it mirrors `.runPipelineSafeShare`.
+    public static func countActiveGlobalBindings(
+        actionStates: [HotkeyAction: HotkeyRegistrationState],
+        pipelineStates: [String: HotkeyRegistrationState],
+        pipelines: [PipelineDefinition],
+        safeShareShortcut: String
+    ) -> Int {
+        let activeBuiltIn = actionStates.values.filter(\.isRegistered).count
+        let activePipelines = pipelineStates.values.filter(\.isRegistered).count
+        let safeShareKey = canonicalShortcut(safeShareShortcut)
+        let mirrorsSafeShare = pipelines.contains { pipe in
+            pipe.id == "share-safe-capture" &&
+            pipe.enabled &&
+            safeShareKey != nil &&
+            canonicalShortcut(pipe.shortcut) == safeShareKey
+        }
+        let subtractMirror = mirrorsSafeShare &&
+            actionStates[.runPipelineSafeShare]?.isRegistered == true &&
+            pipelineStates["share-safe-capture"]?.isRegistered == true
+        return max(0, activeBuiltIn + activePipelines - (subtractMirror ? 1 : 0))
+    }
+
     /// Parses macOS glyph chords (`⇧⌘4`, `⌃⇧⌘Space`, `⌘,`, `⌥F5`). Returns `nil` for non-macOS chords (e.g. `Ctrl+Print`).
     public static func parseShortcut(_ displayString: String) -> ParsedShortcut? {
         var remaining = displayString.trimmingCharacters(in: .whitespacesAndNewlines)

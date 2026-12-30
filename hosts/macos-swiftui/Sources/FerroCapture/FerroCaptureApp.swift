@@ -445,6 +445,11 @@ struct FerroCaptureRootShell: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshMacPermissions()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if model.recordingHotkeyAction != nil || model.recordingPipelineHotkeyId != nil {
+                model.cancelHotkeyCapture()
+            }
+        }
     }
 
     private func pillarButton(_ label: String, id: String, target: String) -> some View {

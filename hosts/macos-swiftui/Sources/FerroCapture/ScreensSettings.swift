@@ -94,12 +94,12 @@ struct SettingsShellScreen: View {
         let pipelineConflicts = model.hotkeys.detectPipelineConflicts(pipelines: model.pipelines)
         let actionStates = model.hotkeyRegistrationStates
         let pipeStates = model.pipelineHotkeyStates
-        let activeBuiltIn = actionStates.values.filter(\.isRegistered).count
-        let activePipelines = pipeStates.values.filter(\.isRegistered).count
-        let safeShareLinked = model.pipelines.first(where: { $0.id == "share-safe-capture" && $0.enabled }).map {
-            HotkeyRegistry.canonicalShortcut($0.shortcut) == HotkeyRegistry.canonicalShortcut(model.hotkeys.shortcut(for: .runPipelineSafeShare))
-        } ?? false
-        let activeCount = activeBuiltIn + activePipelines - ((safeShareLinked && (actionStates[.runPipelineSafeShare]?.isRegistered == true)) ? 1 : 0)
+        let activeCount = HotkeyRegistry.countActiveGlobalBindings(
+            actionStates: actionStates,
+            pipelineStates: pipeStates,
+            pipelines: model.pipelines,
+            safeShareShortcut: model.hotkeys.shortcut(for: .runPipelineSafeShare)
+        )
         let osConflictCount = actionStates.values.filter {
             if case .osConflict = $0 { return true }
             return false
@@ -151,7 +151,7 @@ struct SettingsShellScreen: View {
                     .font(.system(size: 12))
                     .foregroundStyle(theme.textPrimary)
                     .padding(.horizontal, 10)
-                    .frame(width: 240, height: 28)
+                    .frame(width: 185, height: 28)
                     .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                     .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
@@ -160,28 +160,31 @@ struct SettingsShellScreen: View {
                     options: HotkeyPreset.allCases,
                     label: { $0.displayName },
                     prefix: "Preset",
-                    minWidth: 160,
+                    minWidth: 148,
                     height: 28
                 )
 
-                FerroActionButton(title: "Reset Defaults", height: 28) {
+                FerroActionButton(title: "Reset", height: 28) {
                     model.resetHotkeysToDefault()
                 }
+                .fixedSize(horizontal: true, vertical: false)
 
                 if hasSystemHint {
-                    FerroActionButton(title: "Keyboard Settings", height: 28) {
+                    FerroActionButton(title: "macOS Shortcuts", height: 28) {
                         model.openMacKeyboardShortcutsSettings()
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
 
-                Spacer()
+                Spacer(minLength: 6)
 
                 FerroStatusLabel(
                     text: totalProblems == 0
-                        ? "\(max(0, activeCount)) active · 0 conflicts"
-                        : "\(max(0, activeCount)) active · \(totalProblems) conflict\(totalProblems == 1 ? "" : "s")",
+                        ? "\(activeCount) active · 0 conflicts"
+                        : "\(activeCount) active · \(totalProblems) conflict\(totalProblems == 1 ? "" : "s")",
                     color: totalProblems == 0 ? theme.success : theme.danger
                 )
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
@@ -349,13 +352,15 @@ struct SettingsShellScreen: View {
             }
 
             HStack {
-                Text("Available presets: Ferro Default · macOS Native · CleanShot · ShareX")
+                Text("Presets: Ferro · macOS Native · CleanShot · ShareX")
                     .font(theme.monoFont(11))
                     .foregroundStyle(theme.textMuted)
+                    .lineLimit(1)
                 Spacer()
                 Text("Click any keycap to rebind · Delete clears · Esc cancels")
                     .font(theme.monoFont(11))
                     .foregroundStyle(theme.textMuted)
+                    .lineLimit(1)
             }
             .padding(.top, 4)
         }

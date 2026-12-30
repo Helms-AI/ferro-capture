@@ -154,4 +154,60 @@ final class HotkeySystemTests: XCTestCase {
         ]
         XCTAssertTrue(registry.detectPipelineConflicts(pipelines: withNext).isEmpty)
     }
+
+    func testCountActiveGlobalBindingsHandlesLinkedPipelineAndEmptyStates() {
+        let registry = HotkeyRegistry(preset: .ferro)
+        let safeShareShortcut = registry.shortcut(for: .runPipelineSafeShare)
+        var actionStates: [HotkeyAction: HotkeyRegistrationState] = [:]
+        for b in registry.bindings {
+            actionStates[b.action] = (b.action == .openSettings) ? .appLocal : .registered
+        }
+        let pipelines = [
+            PipelineDefinition(id: "share-safe-capture", name: "Share Safe", enabled: true, steps: ["Capture Region"], shortcut: safeShareShortcut),
+            PipelineDefinition(id: "ai-pipe", name: "AI Pipe", enabled: true, steps: ["Capture Window"], shortcut: "⇧⌘2"),
+            PipelineDefinition(id: "quick-ocr-clipboard", name: "Quick OCR", enabled: true, steps: ["Capture Region"], shortcut: "⇧⌘O"),
+        ]
+
+        // 22 built-in + 2 registered pipelines (where share-safe-capture mirrors .runPipelineSafeShare) = 23
+        let pipeStatesFull: [String: HotkeyRegistrationState] = [
+            "share-safe-capture": .registered,
+            "ai-pipe": .registered,
+            "quick-ocr-clipboard": .duplicateConflict,
+        ]
+        XCTAssertEqual(
+            HotkeyRegistry.countActiveGlobalBindings(
+                actionStates: actionStates,
+                pipelineStates: pipeStatesFull,
+                pipelines: pipelines,
+                safeShareShortcut: safeShareShortcut
+            ),
+            23
+        )
+
+        // When pipelineStates is empty, never subtract 1 for share-safe-capture (must be 22, not 21!)
+        XCTAssertEqual(
+            HotkeyRegistry.countActiveGlobalBindings(
+                actionStates: actionStates,
+                pipelineStates: [:],
+                pipelines: pipelines,
+                safeShareShortcut: safeShareShortcut
+            ),
+            22
+        )
+
+        // 22 built-in + 1 duplicate pipeline (and no separate ai-pipe) = 22
+        let pipeStatesDupOnly: [String: HotkeyRegistrationState] = [
+            "share-safe-capture": .registered,
+            "quick-ocr-clipboard": .duplicateConflict,
+        ]
+        XCTAssertEqual(
+            HotkeyRegistry.countActiveGlobalBindings(
+                actionStates: actionStates,
+                pipelineStates: pipeStatesDupOnly,
+                pipelines: pipelines,
+                safeShareShortcut: safeShareShortcut
+            ),
+            22
+        )
+    }
 }
