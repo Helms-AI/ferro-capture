@@ -12,6 +12,7 @@
     "mcp_config.json",
     "mcp.windows.json",
     "runtime/ferro-capture",
+    "runtime/ferro-capture-linux-x86_64",
     "runtime/ferro-capture-macos-arm64",
     "skills",
     "README.md"
