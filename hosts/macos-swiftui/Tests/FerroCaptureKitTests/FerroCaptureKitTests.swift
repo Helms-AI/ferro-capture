@@ -1553,4 +1553,64 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertEqual(out.remotePath, "google-photos://FerroCapture/gp.png")
         XCTAssertNil(out.shareLink)
     }
+
+    // MARK: - Slice 05: Capture Hub Live Actions & Countdown State
+
+    func testCaptureModeHubRoutesDistinguishOcrRulerAndGif() {
+        XCTAssertEqual(CaptureMode.region.hubRoute, .captureRegion)
+        XCTAssertEqual(CaptureMode.window.hubRoute, .captureWindow)
+        XCTAssertEqual(CaptureMode.display.hubRoute, .captureDisplay)
+        XCTAssertEqual(CaptureMode.scroll2d.hubRoute, .scrollStitch)
+        XCTAssertEqual(CaptureMode.video4k.hubRoute, .openVideoStudio)
+        XCTAssertEqual(CaptureMode.gifWebp.hubRoute, .captureGif)
+        XCTAssertEqual(CaptureMode.replaySave.hubRoute, .saveReplay)
+        XCTAssertEqual(CaptureMode.ocrDirect.hubRoute, .directOcrQr)
+        XCTAssertEqual(CaptureMode.rulerEyedropper.hubRoute, .pixelRuler)
+    }
+
+    func testCountdownStateTicksCompletesAndCancels() {
+        var state = CountdownState(seconds: 3)
+        XCTAssertEqual(state.totalSeconds, 3)
+        XCTAssertEqual(state.remainingSeconds, 3)
+        XCTAssertEqual(state.displayLabel, "3")
+        XCTAssertTrue(state.shouldShowOverlay)
+        XCTAssertEqual(state.progress, 1.0, accuracy: 0.0001)
+
+        XCTAssertEqual(state.tick(), .remaining(2))
+        XCTAssertEqual(state.displayLabel, "2")
+        XCTAssertEqual(state.progress, 2.0 / 3.0, accuracy: 0.0001)
+
+        XCTAssertEqual(state.tick(), .remaining(1))
+        XCTAssertEqual(state.displayLabel, "1")
+        XCTAssertEqual(state.tick(), .complete)
+        XCTAssertTrue(state.isFinished)
+        XCTAssertFalse(state.shouldShowOverlay)
+        XCTAssertEqual(state.progress, 0.0, accuracy: 0.0001)
+
+        // Further ticks remain complete
+        XCTAssertEqual(state.tick(), .complete)
+
+        // Cancellation prevents completion
+        var cancelled = CountdownState(seconds: 5)
+        XCTAssertEqual(cancelled.tick(), .remaining(4))
+        cancelled.cancel()
+        XCTAssertTrue(cancelled.isCancelled)
+        XCTAssertFalse(cancelled.isFinished)
+        XCTAssertFalse(cancelled.shouldShowOverlay)
+        XCTAssertEqual(cancelled.tick(), .cancelled)
+
+        // Non-positive countdown skips overlay immediately
+        let zero = CountdownState(seconds: 0)
+        XCTAssertFalse(zero.shouldShowOverlay)
+        XCTAssertTrue(zero.isFinished)
+        XCTAssertEqual(zero.progress, 0.0, accuracy: 0.0001)
+    }
+
+    func testCountdownDelayPolicySkipsInteractiveRegionOverlay() {
+        XCTAssertFalse(CountdownState.shouldDelayCapture(mode: "region", countdownSeconds: 3))
+        XCTAssertTrue(CountdownState.shouldDelayCapture(mode: "window", countdownSeconds: 3))
+        XCTAssertTrue(CountdownState.shouldDelayCapture(mode: "display", countdownSeconds: 3))
+        XCTAssertTrue(CountdownState.shouldDelayCapture(mode: "recording", countdownSeconds: 3))
+        XCTAssertFalse(CountdownState.shouldDelayCapture(mode: "display", countdownSeconds: 0))
+    }
 }

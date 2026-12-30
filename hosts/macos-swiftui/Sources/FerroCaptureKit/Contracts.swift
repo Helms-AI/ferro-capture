@@ -82,6 +82,91 @@ public enum CaptureMode: String, Codable, Sendable, CaseIterable, Identifiable {
         case .rulerEyedropper: return .rulerColorPicker
         }
     }
+
+    public var hubRoute: CaptureHubRoute {
+        switch self {
+        case .region: return .captureRegion
+        case .window: return .captureWindow
+        case .display: return .captureDisplay
+        case .scroll2d: return .scrollStitch
+        case .video4k: return .openVideoStudio
+        case .gifWebp: return .captureGif
+        case .replaySave: return .saveReplay
+        case .ocrDirect: return .directOcrQr
+        case .rulerEyedropper: return .pixelRuler
+        }
+    }
+}
+
+public enum CaptureHubRoute: Sendable, Equatable {
+    case captureRegion
+    case captureWindow
+    case captureDisplay
+    case scrollStitch
+    case openVideoStudio
+    case captureGif
+    case saveReplay
+    case directOcrQr
+    case pixelRuler
+}
+
+public enum CountdownTickOutcome: Sendable, Equatable {
+    case remaining(Int)
+    case complete
+    case cancelled
+}
+
+public struct CountdownState: Sendable, Equatable {
+    public let totalSeconds: Int
+    public private(set) var remainingSeconds: Int
+    public private(set) var isCancelled: Bool = false
+
+    public init(seconds: Int) {
+        let clamped = max(0, seconds)
+        self.totalSeconds = clamped
+        self.remainingSeconds = clamped
+    }
+
+    public var isFinished: Bool {
+        !isCancelled && remainingSeconds <= 0
+    }
+
+    public var shouldShowOverlay: Bool {
+        !isCancelled && remainingSeconds > 0
+    }
+
+    public var displayLabel: String {
+        "\(max(0, remainingSeconds))"
+    }
+
+    public var progress: Double {
+        guard totalSeconds > 0, !isCancelled else { return 0.0 }
+        return min(1.0, max(0.0, Double(remainingSeconds) / Double(totalSeconds)))
+    }
+
+    public mutating func tick() -> CountdownTickOutcome {
+        if isCancelled { return .cancelled }
+        if remainingSeconds <= 1 {
+            remainingSeconds = 0
+            return .complete
+        }
+        remainingSeconds -= 1
+        return .remaining(remainingSeconds)
+    }
+
+    public mutating func cancel() {
+        isCancelled = true
+    }
+
+    public static func shouldDelayCapture(mode: String, countdownSeconds: Int) -> Bool {
+        guard countdownSeconds > 0 else { return false }
+        switch mode.lowercased() {
+        case "window", "display", "recording":
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 public enum MediaType: String, Codable, Sendable, CaseIterable {

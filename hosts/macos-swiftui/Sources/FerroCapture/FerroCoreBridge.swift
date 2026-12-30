@@ -526,11 +526,47 @@ final class FerroCaptureAppModel {
 
     // MARK: - Capture & Overlays
 
-    func triggerCapture(mode: String) {
+    func runWithCountdown(
+        seconds: Int? = nil,
+        label: String = "Capture",
+        action: @escaping @MainActor () -> Void
+    ) {
+        let delay = seconds ?? countdownSeconds
+        guard delay > 0 else {
+            overlays.dismissCountdownOverlay()
+            action()
+            return
+        }
+        statusNotice = "\(label) in \(delay)s (Esc to cancel)"
+        overlays.showCountdownOverlay(
+            seconds: delay,
+            theme: theme,
+            onComplete: { [weak self] in
+                guard self != nil else { return }
+                action()
+            },
+            onCancel: { [weak self] in
+                self?.statusNotice = "\(label) cancelled"
+            }
+        )
+    }
+
+    func triggerCapture(mode: String, skipCountdown: Bool = false) {
         if mode == "region" {
             openInteractiveRegionCapture()
             return
         }
+        if !skipCountdown && CountdownState.shouldDelayCapture(mode: mode, countdownSeconds: countdownSeconds) {
+            let label = mode == "window" ? "Window capture" : "Display capture"
+            runWithCountdown(seconds: countdownSeconds, label: label) { [weak self] in
+                self?.performCapture(mode: mode)
+            }
+            return
+        }
+        performCapture(mode: mode)
+    }
+
+    private func performCapture(mode: String) {
         guard let vault else { return }
         statusNotice = "Capturing \(mode)…"
         let template = filenameTemplate
@@ -606,6 +642,25 @@ final class FerroCaptureAppModel {
                 guard let self else { return }
                 self.overlays.showRegionCaptureOverlay(theme: self.theme, screenSnapshot: snapshot) { [weak self] action in
                     self?.handleRegionOverlayAction(action)
+                }
+            }
+        }
+    }
+
+    func triggerDirectOcrCapture() {
+        Task { [weak self] in
+            let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
+            await MainActor.run {
+                guard let self else { return }
+                self.overlays.showRegionCaptureOverlay(theme: self.theme, screenSnapshot: snapshot) { [weak self] action in
+                    switch action {
+                    case .ocr(let rect), .capture(let rect):
+                        self?.captureRegionRect(rect, runOcr: true, pinResult: false)
+                    case .cancel:
+                        self?.statusNotice = "OCR capture cancelled"
+                    default:
+                        self?.handleRegionOverlayAction(action)
+                    }
                 }
             }
         }
@@ -698,6 +753,8 @@ final class FerroCaptureAppModel {
                     self.statusNotice = result.qr.isEmpty
                         ? "Copied OCR text from \(outURL.lastPathComponent)"
                         : "Decoded QR & copied text from \(outURL.lastPathComponent)"
+                } else if runOcr && !pinResult {
+                    self.statusNotice = "No text or QR code detected in \(outURL.lastPathComponent)"
                 } else {
                     if autoCopy {
                         self.copyCaptureToClipboard(
@@ -1150,7 +1207,17 @@ final class FerroCaptureAppModel {
         }
     }
 
-    private func startRecordingTarget(_ target: CaptureTarget?) {
+    private func startRecordingTarget(_ target: CaptureTarget?, skipCountdown: Bool = false) {
+        if !skipCountdown && CountdownState.shouldDelayCapture(mode: "recording", countdownSeconds: countdownSeconds) {
+            runWithCountdown(seconds: countdownSeconds, label: "Recording") { [weak self] in
+                self?.beginRecordingTarget(target)
+            }
+            return
+        }
+        beginRecordingTarget(target)
+    }
+
+    private func beginRecordingTarget(_ target: CaptureTarget?) {
         isRecording = true
         recordingElapsedSec = 0
         if videoClickRipples {
@@ -1686,7 +1753,7 @@ final class FerroCaptureAppModel {
         var notes: [String] = []
         if lowerSteps.contains(where: { $0.contains("capture") }) {
             let mode = lowerSteps.contains(where: { $0.contains("window") }) ? "window" : "region"
-            triggerCapture(mode: mode)
+            triggerCapture(mode: mode, skipCountdown: true)
             notes.append("capture(\(mode))")
         }
         if lowerSteps.contains(where: { $0.contains("redact") }) {
@@ -2476,6 +2543,7 @@ final class FerroCaptureAppModel {
         scrollAutoTask?.cancel()
         recorder.setCursorEventHandler(nil)
         overlays.dismissRecordingHuds()
+        overlays.dismissCountdownOverlay()
         overlays.dismissWebcamBubble()
         overlays.dismissPresenterOverlay()
         overlays.dismissPixelRulerOverlay()

@@ -28,7 +28,7 @@
     "kind": "command",
     "command": "bash scripts/ratchet-completeness.sh",
     "baseline": 30,
-    "currentCeiling": 20,
+    "currentCeiling": 17,
     "target": 0
   },
   "adapter": {
@@ -118,11 +118,15 @@
         "Add mocked HTTPTransport unit tests covering chunked upload, folder creation, share links, and Google Photos shareLink=nil invariant"
       ],
       "expectedCeiling": 17,
-      "status": "in_progress",
+      "status": "merged",
       "branch": "feat/slice-04-storage-providers-full-parity",
       "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-04-storage-providers-full-parity",
       "workerName": "r-slice-04",
-      "startedAt": "2026-12-30T01:26:28.565309Z"
+      "prNumber": 5,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/5",
+      "actualAfter": 17,
+      "startedAt": "2026-12-30T01:26:28.565309Z",
+      "mergedAt": "2026-12-30T01:31:42.369906Z"
     },
     {
       "id": "slice-05-capture-hub-live-actions",
@@ -136,7 +140,11 @@
         "Add floating Countdown HUD overlay in OverlayWindows.swift and bind Replay Ring dropdown directly to setReplaySeconds"
       ],
       "expectedCeiling": 13,
-      "status": "pending"
+      "status": "in_progress",
+      "branch": "feat/slice-05-capture-hub-live-actions",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-05-capture-hub-live-actions",
+      "workerName": "r-slice-05",
+      "startedAt": "2026-12-30T01:31:49.769396Z"
     },
     {
       "id": "slice-06-image-studio-complete",
@@ -208,5 +216,5 @@
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T01:26:28.565309Z"
+  "updatedAt": "2026-12-30T01:31:49.769396Z"
 }
