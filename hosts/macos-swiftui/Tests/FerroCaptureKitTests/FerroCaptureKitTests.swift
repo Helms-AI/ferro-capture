@@ -1613,4 +1613,158 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertTrue(CountdownState.shouldDelayCapture(mode: "recording", countdownSeconds: 3))
         XCTAssertFalse(CountdownState.shouldDelayCapture(mode: "display", countdownSeconds: 0))
     }
+
+    // MARK: - Slice 06: Image Studio Complete (Drop Shadow, Aspect Ratio, Crop, Text)
+
+    private func rgbaBytes(of image: CGImage) throws -> [UInt8] {
+        let width = image.width
+        let height = image.height
+        let bytesPerRow = width * 4
+        var buffer = [UInt8](repeating: 0, count: height * bytesPerRow)
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try XCTUnwrap(CGContext(
+            data: &buffer,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return buffer
+    }
+
+    func testImageStudioRendererAppliesDropShadowAndLegacyDecode() throws {
+        let src = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 240, height: 160, hex: "#1e293b"))
+        let noShadowCfg = BeautifierConfig(
+            backdrop: .frostSilver,
+            padding: 48,
+            cornerRadius: 12,
+            windowChrome: false,
+            dropShadow: 0.0
+        )
+        let shadowCfg = BeautifierConfig(
+            backdrop: .frostSilver,
+            padding: 48,
+            cornerRadius: 12,
+            windowChrome: false,
+            dropShadow: 0.9
+        )
+        let imgNoShadow = try XCTUnwrap(ImageStudioRenderer.render(source: src, annotations: [], config: noShadowCfg))
+        let imgWithShadow = try XCTUnwrap(ImageStudioRenderer.render(source: src, annotations: [], config: shadowCfg))
+        XCTAssertEqual(imgNoShadow.width, imgWithShadow.width)
+        XCTAssertEqual(imgNoShadow.height, imgWithShadow.height)
+
+        let bytesNone = try rgbaBytes(of: imgNoShadow)
+        let bytesShadow = try rgbaBytes(of: imgWithShadow)
+        // Sample a pixel in the bottom padding directly beneath the centered card where shadow falls.
+        let sampleX = imgNoShadow.width / 2
+        let sampleY = imgNoShadow.height - 34
+        let offset = (sampleY * imgNoShadow.width + sampleX) * 4
+        let lumNone = Int(bytesNone[offset]) + Int(bytesNone[offset + 1]) + Int(bytesNone[offset + 2])
+        let lumShadow = Int(bytesShadow[offset]) + Int(bytesShadow[offset + 1]) + Int(bytesShadow[offset + 2])
+        XCTAssertLessThan(lumShadow, lumNone, "Drop shadow must darken backdrop beneath the rounded card")
+
+        // Verify backward-compatible JSON decode without dropShadow / aspectRatio fields.
+        let legacyJSON = #"{"backdrop":"midnight_blue","padding":24,"cornerRadius":8,"shadowOpacity":0.42,"windowChrome":false}"#
+        let decoded = try JSONDecoder().decode(BeautifierConfig.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.backdrop, .midnightBlue)
+        XCTAssertEqual(decoded.dropShadow, 0.42, accuracy: 0.0001)
+        XCTAssertNil(decoded.aspectRatio)
+    }
+
+    func testImageStudioRendererHonorsAspectRatios() throws {
+        let src = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 320, height: 200, hex: "#141923"))
+        let autoCfg = BeautifierConfig(padding: 20, cornerRadius: 8, windowChrome: false, dropShadow: 0, aspectRatio: .auto)
+        let autoImg = try XCTUnwrap(ImageStudioRenderer.render(source: src, annotations: [], config: autoCfg))
+        XCTAssertEqual(autoImg.width, 360)
+        XCTAssertEqual(autoImg.height, 240)
+
+        let cases: [(StudioAspectRatio, Double, String)] = [
+            (.r16x9, 16.0 / 9.0, "16 : 9 · Landscape"),
+            (.r4x3, 4.0 / 3.0, "4 : 3 · Docs"),
+            (.r1x1, 1.0, "1 : 1 · Square"),
+            (.r9x16, 9.0 / 16.0, "9 : 16 · Social"),
+        ]
+        for (ratio, expected, label) in cases {
+            XCTAssertEqual(StudioAspectRatio.from(displayLabel: label), ratio)
+            let cfg = BeautifierConfig(padding: 20, cornerRadius: 8, windowChrome: false, dropShadow: 0, aspectRatio: ratio)
+            let out = try XCTUnwrap(ImageStudioRenderer.render(source: src, annotations: [], config: cfg))
+            XCTAssertGreaterThanOrEqual(out.width, 360)
+            XCTAssertGreaterThanOrEqual(out.height, 240)
+            let actual = Double(out.width) / Double(out.height)
+            XCTAssertEqual(actual, expected, accuracy: 0.02, "Unexpected ratio for \(ratio.rawValue): \(out.width)x\(out.height)")
+        }
+        XCTAssertEqual(StudioAspectRatio.from(displayLabel: "Auto · Source"), .auto)
+    }
+
+    func testImageStudioRendererCropsNormalizedRect() throws {
+        let width = 200
+        let height = 100
+        let cs = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(CGColor(colorSpace: cs, components: [0.86, 0.15, 0.15, 1.0])!)
+        ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+        ctx.setFillColor(CGColor(colorSpace: cs, components: [0.15, 0.39, 0.92, 1.0])!)
+        ctx.fill(CGRect(x: 100, y: 0, width: 100, height: 100))
+        let splitImg = try XCTUnwrap(ctx.makeImage())
+
+        let cfg = BeautifierConfig(padding: 0, cornerRadius: 0, windowChrome: false, dropShadow: 0, aspectRatio: nil)
+        let cropped = try XCTUnwrap(ImageStudioRenderer.render(
+            source: splitImg,
+            annotations: [],
+            config: cfg,
+            cropNormalized: CGRect(x: 0.5, y: 0.0, width: 0.5, height: 1.0),
+            scale: 1.0
+        ))
+        XCTAssertEqual(cropped.width, 100)
+        XCTAssertEqual(cropped.height, 100)
+        let bytes = try rgbaBytes(of: cropped)
+        let centerOffset = ((cropped.height / 2) * cropped.width + (cropped.width / 2)) * 4
+        let r = bytes[centerOffset]
+        let b = bytes[centerOffset + 2]
+        XCTAssertGreaterThan(b, r, "Cropped right half must contain blue pixels, not red")
+    }
+
+    func testImageStudioRendererDrawsVisibleTextAnnotationPixels() throws {
+        let src = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 400, height: 200, hex: "#0f172a"))
+        let cfg = BeautifierConfig(padding: 0, cornerRadius: 0, windowChrome: false, dropShadow: 0, aspectRatio: nil)
+        let textAnn = VectorAnnotation(
+            kind: .text,
+            x: 0.2,
+            y: 0.3,
+            width: 0.4,
+            height: 0.16,
+            text: "Hello Studio",
+            hexColor: "#dc2626"
+        )
+        let baseline = try XCTUnwrap(ImageStudioRenderer.render(source: src, annotations: [], config: cfg))
+        let annotated = try XCTUnwrap(ImageStudioRenderer.render(source: src, annotations: [textAnn], config: cfg))
+
+        let baseBytes = try rgbaBytes(of: baseline)
+        let annBytes = try rgbaBytes(of: annotated)
+        var changedPixels = 0
+        var brightTextPixels = 0
+        let pixelCount = annotated.width * annotated.height
+        for i in 0..<pixelCount {
+            let o = i * 4
+            if baseBytes[o] != annBytes[o] || baseBytes[o + 1] != annBytes[o + 1] || baseBytes[o + 2] != annBytes[o + 2] {
+                changedPixels += 1
+            }
+            if annBytes[o] > 210 && annBytes[o + 1] > 210 && annBytes[o + 2] > 210 {
+                brightTextPixels += 1
+            }
+        }
+        XCTAssertGreaterThan(changedPixels, 500, "Text annotation pill must render visible pixels")
+        XCTAssertGreaterThan(brightTextPixels, 20, "Text annotation must render legible white glyph pixels")
+    }
 }

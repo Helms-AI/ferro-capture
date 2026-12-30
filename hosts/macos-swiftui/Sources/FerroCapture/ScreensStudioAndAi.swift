@@ -13,6 +13,41 @@ struct ImageStudioScreen: View {
     @State private var draggingAnnotationId: String?
     @State private var dragInitialOrigin: CGPoint?
     @State private var hasPushedDragUndo: Bool = false
+    @State private var editingAnnotationId: String?
+    @State private var annotationTextDraft: String = ""
+
+    private var selectedTextAnnotation: VectorAnnotation? {
+        guard let id = model.selectedAnnotationId else { return nil }
+        return model.studioAnnotations.first { $0.id == id && $0.kind == .text }
+    }
+
+    private var pendingCropAnnotation: VectorAnnotation? {
+        model.studioAnnotations.last { $0.kind == .crop }
+    }
+
+    private var activeCropDisplayRect: CGRect? {
+        if let cropAnn = pendingCropAnnotation {
+            return CGRect(
+                x: min(cropAnn.x, cropAnn.x + cropAnn.width),
+                y: min(cropAnn.y, cropAnn.y + cropAnn.height),
+                width: abs(cropAnn.width),
+                height: abs(cropAnn.height)
+            )
+        }
+        return model.studioCropNormalized
+    }
+
+    private func beginTextEdit(for ann: VectorAnnotation) {
+        model.selectedAnnotationId = ann.id
+        editingAnnotationId = ann.id
+        annotationTextDraft = ann.text
+    }
+
+    private func commitTextEdit(_ id: String) {
+        let trimmed = annotationTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.updateAnnotationText(id: id, text: trimmed.isEmpty ? "Callout" : trimmed)
+        editingAnnotationId = nil
+    }
 
     private var activeVaultImage: NSImage? {
         guard let path = model.activeStudioImagePath,
@@ -26,7 +61,7 @@ struct ImageStudioScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             // Sub-bar (44pt exact)
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 HStack(spacing: 2) {
                     Text("Image")
                         .font(.system(size: 12, weight: .semibold))
@@ -45,6 +80,10 @@ struct ImageStudioScreen: View {
                 .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
+                FerroActionButton(title: "Open Image", height: 26, horizontalPadding: 8) {
+                    model.chooseStudioImage()
+                }
+
                 if let path = model.activeStudioImagePath, !path.isEmpty {
                     HStack(spacing: 6) {
                         Text(URL(fileURLWithPath: path).lastPathComponent)
@@ -52,10 +91,11 @@ struct ImageStudioScreen: View {
                             .foregroundStyle(theme.textPrimary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .frame(maxWidth: 180, alignment: .leading)
+                            .frame(maxWidth: 150, alignment: .leading)
                         Button {
                             model.activeStudioImagePath = nil
                             model.selectedAnnotationId = nil
+                            model.studioCropNormalized = nil
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 9, weight: .semibold))
@@ -63,37 +103,86 @@ struct ImageStudioScreen: View {
                                 .frame(width: 16, height: 16)
                         }
                         .buttonStyle(.plain)
-                        .help("Close vault image and return to preview card")
+                        .help("Close image and return to preview card")
                     }
                 } else {
                     Text("\(model.studioAnnotations.count) vector layers · non-destructive")
-                        .font(theme.monoFont(11.5))
+                        .font(theme.monoFont(11))
                         .foregroundStyle(theme.textMuted)
                         .lineLimit(1)
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
 
-                HStack(spacing: 6) {
-                    FerroActionButton(title: "Undo", height: 26) { model.undoAnnotation() }
+                HStack(spacing: 5) {
+                    FerroActionButton(title: "Undo", height: 26, horizontalPadding: 8) { model.undoAnnotation() }
                         .opacity(model.canUndo ? 1.0 : 0.5)
-                    FerroActionButton(title: "Redo", height: 26) { model.redoAnnotation() }
+                    FerroActionButton(title: "Redo", height: 26, horizontalPadding: 8) { model.redoAnnotation() }
                         .opacity(model.canRedo ? 1.0 : 0.5)
                     if model.selectedAnnotationId != nil {
-                        FerroActionButton(title: "Delete", height: 26) {
+                        FerroActionButton(title: "Delete", height: 26, horizontalPadding: 8) {
+                            editingAnnotationId = nil
                             model.deleteSelectedAnnotation()
                         }
                     }
-                    FerroActionButton(title: "Demo Sanitize", height: 26) { model.addStudioAnnotation(.demoSanitize) }
-                    FerroActionButton(title: "AI Annotate", height: 26) { model.runAiAnnotateStudio() }
-                    FerroActionButton(title: "Auto-Redact Secrets", height: 26) { model.autoRedactStudioSecrets() }
-                    Text("\(model.studioZoomPercent)%")
-                        .font(theme.monoFont(11.5))
-                        .foregroundStyle(theme.textMuted)
-                        .padding(.leading, 4)
+                    FerroActionButton(title: "Demo Sanitize", height: 26, horizontalPadding: 8) { model.addStudioAnnotation(.demoSanitize) }
+                    FerroActionButton(title: "AI Annotate", height: 26, horizontalPadding: 8) { model.runAiAnnotateStudio() }
+                    FerroActionButton(title: "Auto-Redact Secrets", height: 26, horizontalPadding: 8) { model.autoRedactStudioSecrets() }
+                    HStack(spacing: 1) {
+                        Button { model.adjustStudioZoom(by: -25) } label: {
+                            Text("−")
+                                .font(theme.monoFont(11.5))
+                                .foregroundStyle(model.studioZoomPercent <= 25 ? theme.textMuted.opacity(0.45) : theme.textSecondary)
+                                .frame(width: 20, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.studioZoomPercent <= 25)
+                        .help("Zoom out")
+
+                        Button { model.setStudioZoom(100) } label: {
+                            Text("\(model.studioZoomPercent)%")
+                                .font(theme.monoFont(10.5))
+                                .foregroundStyle(theme.textPrimary)
+                                .frame(minWidth: 36, minHeight: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Reset zoom to 100%")
+
+                        Button { model.adjustStudioZoom(by: 25) } label: {
+                            Text("+")
+                                .font(theme.monoFont(11.5))
+                                .foregroundStyle(model.studioZoomPercent >= 200 ? theme.textMuted.opacity(0.45) : theme.textSecondary)
+                                .frame(width: 20, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.studioZoomPercent >= 200)
+                        .help("Zoom in")
+
+                        Rectangle()
+                            .fill(theme.borderSubtle)
+                            .frame(width: 1, height: 12)
+                            .padding(.horizontal, 2)
+
+                        Button { model.setStudioZoom(100) } label: {
+                            Text("Fit")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(theme.textSecondary)
+                                .padding(.horizontal, 5)
+                                .frame(height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Fit canvas to viewport")
+                    }
+                    .padding(.horizontal, 2)
+                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
             .frame(height: 44)
             .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 
@@ -126,17 +215,30 @@ struct ImageStudioScreen: View {
                     FerroDotGridCanvas()
                     beautifiedStudioCanvas
                         .padding(28)
+                        .scaleEffect(CGFloat(model.studioZoomPercent) / 100.0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.canvas)
+                .clipped()
                 .focusable()
                 .onDeleteCommand {
+                    guard editingAnnotationId == nil else { return }
                     model.deleteSelectedAnnotation()
                 }
                 .onKeyPress(.delete) {
-                    guard model.selectedAnnotationId != nil else { return .ignored }
+                    guard editingAnnotationId == nil, model.selectedAnnotationId != nil else { return .ignored }
                     model.deleteSelectedAnnotation()
                     return .handled
+                }
+                .onChange(of: model.selectedAnnotationId) { _, newId in
+                    guard let newId,
+                          let ann = model.studioAnnotations.first(where: { $0.id == newId && $0.kind == .text }) else {
+                        if editingAnnotationId != nil && editingAnnotationId != newId {
+                            editingAnnotationId = nil
+                        }
+                        return
+                    }
+                    annotationTextDraft = ann.text
                 }
 
                 // Right Beautifier & Export Inspector (268pt)
@@ -170,7 +272,7 @@ struct ImageStudioScreen: View {
                         Text("Aspect Ratio").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                         FerroDropdown(
                             selection: $model.studioAspectRatio,
-                            options: ["16 : 9 · Landscape", "4 : 3 · Docs", "1 : 1 · Square", "9 : 16 · Social"],
+                            options: ["Auto · Source", "16 : 9 · Landscape", "4 : 3 · Docs", "1 : 1 · Square", "9 : 16 · Social"],
                             label: { $0 },
                             fullWidth: true
                         )
@@ -198,6 +300,50 @@ struct ImageStudioScreen: View {
                         Text("Window frame chrome").font(.system(size: 12)).foregroundStyle(theme.textPrimary)
                         Spacer()
                         FerroToggleSwitch(isOn: model.beautifier.windowChrome) { model.beautifier.windowChrome.toggle() }
+                    }
+
+                    if let textAnn = selectedTextAnnotation {
+                        Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Callout Text").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            HStack(spacing: 6) {
+                                TextField("Callout text…", text: $annotationTextDraft)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 26)
+                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                                    .onSubmit { commitTextEdit(textAnn.id) }
+                                FerroActionButton(title: "Apply", height: 26, horizontalPadding: 8) {
+                                    commitTextEdit(textAnn.id)
+                                }
+                            }
+                        }
+                    }
+
+                    if let cropRect = activeCropDisplayRect {
+                        Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Crop Region").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                Spacer()
+                                Text("\(Int((cropRect.width * 100).rounded()))% × \(Int((cropRect.height * 100).rounded()))%")
+                                    .font(theme.monoFont(10.5))
+                                    .foregroundStyle(theme.textMuted)
+                            }
+                            HStack(spacing: 6) {
+                                if pendingCropAnnotation != nil {
+                                    FerroActionButton(title: "Apply Crop", height: 26, fullWidth: true) {
+                                        model.applyActiveCropAnnotation()
+                                    }
+                                }
+                                FerroActionButton(title: "Reset Crop", height: 26, fullWidth: true) {
+                                    model.resetStudioCrop()
+                                }
+                            }
+                        }
                     }
 
                     if !model.lastExportSummary.isEmpty {
@@ -234,9 +380,10 @@ struct ImageStudioScreen: View {
     }
 
     private var beautifiedStudioCanvas: some View {
-        let shadowAlpha = (model.studioDropShadow / 100.0) * 0.65
+        let shadowAlpha = min(1.0, max(0.0, model.beautifier.dropShadow)) * 0.65
         let pad = CGFloat(model.beautifier.padding) * 0.85
         let loadedImg = activeVaultImage
+        let targetAspect = StudioAspectRatio.from(displayLabel: model.studioAspectRatio).ratio
         let windowTitle: String = {
             if let path = model.activeStudioImagePath, !path.isEmpty {
                 return URL(fileURLWithPath: path).lastPathComponent
@@ -244,7 +391,7 @@ struct ImageStudioScreen: View {
             return "Storage Credentials — Preview"
         }()
 
-        return ZStack {
+        let card = ZStack {
             RoundedRectangle(cornerRadius: 12)
                 .fill(LinearGradient(
                     colors: [Color(ferroHex: model.beautifier.backdrop.startHex), Color(ferroHex: model.beautifier.backdrop.endHex)],
@@ -307,6 +454,13 @@ struct ImageStudioScreen: View {
             .clipShape(RoundedRectangle(cornerRadius: CGFloat(model.beautifier.cornerRadius)))
             .overlay(RoundedRectangle(cornerRadius: CGFloat(model.beautifier.cornerRadius)).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
             .padding(pad)
+        }
+        return Group {
+            if let targetAspect, targetAspect > 0 {
+                card.aspectRatio(CGFloat(targetAspect), contentMode: .fit)
+            } else {
+                card
+            }
         }
         .frame(maxWidth: 680, maxHeight: 410)
     }
@@ -389,6 +543,29 @@ struct ImageStudioScreen: View {
 
     @ViewBuilder
     private func interactiveAnnotationOverlay(size: CGSize) -> some View {
+        // Non-destructive dim mask outside active crop region (pending .crop annotation or applied studioCropNormalized)
+        if let cropRect = activeCropDisplayRect {
+            let cx = CGFloat(cropRect.origin.x) * size.width
+            let cy = CGFloat(cropRect.origin.y) * size.height
+            let cw = max(12, CGFloat(cropRect.size.width) * size.width)
+            let ch = max(12, CGFloat(cropRect.size.height) * size.height)
+            Canvas { ctx, canvasSize in
+                var outer = Path()
+                outer.addRect(CGRect(origin: .zero, size: canvasSize))
+                outer.addRect(CGRect(x: cx, y: cy, width: cw, height: ch))
+                ctx.fill(outer, with: .color(Color.black.opacity(0.42)), style: FillStyle(eoFill: true))
+                if pendingCropAnnotation == nil {
+                    ctx.stroke(
+                        Path(CGRect(x: cx, y: cy, width: cw, height: ch)),
+                        with: .color(Color.white.opacity(0.85)),
+                        style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                    )
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .allowsHitTesting(false)
+        }
+
         ForEach(model.studioAnnotations) { ann in
             let isSelected = model.selectedAnnotationId == ann.id
             let x = CGFloat(ann.x) * size.width
@@ -464,13 +641,26 @@ struct ImageStudioScreen: View {
                     .background(RoundedRectangle(cornerRadius: 4).fill(Color(ferroHex: "#172033").opacity(0.96)))
                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color(ferroHex: "#34d399").opacity(0.9), lineWidth: 1))
                 case .text:
-                    Text(ann.text.isEmpty ? "Callout" : ann.text)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(accent))
+                    if editingAnnotationId == ann.id {
+                        TextField("Callout…", text: $annotationTextDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .frame(minWidth: 96, maxWidth: max(120, w), minHeight: 24, maxHeight: 24)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(accent))
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.9), lineWidth: 1))
+                            .onSubmit { commitTextEdit(ann.id) }
+                            .onExitCommand { editingAnnotationId = nil }
+                    } else {
+                        Text(ann.text.isEmpty ? "Callout" : ann.text)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .frame(height: 24)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(accent))
+                    }
                 }
             }
             .overlay {
@@ -484,8 +674,18 @@ struct ImageStudioScreen: View {
                 x: ann.kind == .arrow ? (x + CGFloat(ann.width) * size.width * 0.5) : (x + w * 0.5),
                 y: ann.kind == .arrow ? (y + CGFloat(ann.height) * size.height * 0.5) : (y + h * 0.5)
             )
+            .onTapGesture(count: 2) {
+                if ann.kind == .text {
+                    beginTextEdit(for: ann)
+                } else {
+                    model.selectedAnnotationId = ann.id
+                }
+            }
             .onTapGesture {
                 model.selectedAnnotationId = ann.id
+                if ann.kind == .text {
+                    annotationTextDraft = ann.text
+                }
             }
             .gesture(
                 DragGesture(minimumDistance: 2)
