@@ -30,10 +30,20 @@ public enum MacPermissionKind: String, Codable, Sendable, CaseIterable, Identifi
     public var purpose: String {
         switch self {
         case .screenRecording: return "Required to capture screenshots, scrolling frames, and video."
-        case .accessibility: return "Enables window snapping, cursor telemetry, and auto-zoom."
+        case .accessibility: return "Window snapping, cursor telemetry, and auto-zoom."
         case .microphone: return "Records optional voiceover track alongside screen video."
         case .camera: return "Shows optional webcam bubble overlay during recordings."
         case .speechRecognition: return "Generates optional captions strictly on-device."
+        }
+    }
+
+    public var tccServiceName: String {
+        switch self {
+        case .screenRecording: return "ScreenCapture"
+        case .accessibility: return "Accessibility"
+        case .microphone: return "Microphone"
+        case .camera: return "Camera"
+        case .speechRecognition: return "SpeechRecognition"
         }
     }
 
@@ -388,6 +398,56 @@ public enum MacPermissionsService {
                 }
             }
         }
+    }
+
+    /// Resets this app's stale macOS TCC entry for `kind` via `/usr/bin/tccutil`.
+    @discardableResult
+    public static func resetTccEntry(
+        for kind: MacPermissionKind,
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier
+    ) -> Bool {
+        let trimmed = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetId: String
+        if !trimmed.isEmpty {
+            targetId = trimmed
+        } else if resolveDraggableAppBundleURL() != nil {
+            targetId = "ai.helms.ferrocapture"
+        } else {
+            return false
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        proc.arguments = ["reset", kind.tccServiceName, targetId]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    /// Builds safe positional `/bin/sh` arguments that wait for `pid` to exit, then relaunch `appURL`.
+    public static func buildRelaunchHelperArguments(appURL: URL, waitingForPid pid: Int32) -> [String] {
+        let script = "pid=\"$1\"; app=\"$2\"; i=0; while kill -0 \"$pid\" 2>/dev/null && [ \"$i\" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; /usr/bin/open -n \"$app\""
+        return ["-c", script, "ferro-relaunch", "\(pid)", appURL.path]
+    }
+
+    /// Spawns a detached relaunch helper that reopens `appURL` cleanly once `pid` exits.
+    public static func spawnRelaunchHelper(
+        appURL: URL,
+        waitingForPid pid: Int32 = ProcessInfo.processInfo.processIdentifier
+    ) throws {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = buildRelaunchHelperArguments(appURL: appURL, waitingForPid: pid)
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
     }
 
     public static func openSystemSettings(for kind: MacPermissionKind) {

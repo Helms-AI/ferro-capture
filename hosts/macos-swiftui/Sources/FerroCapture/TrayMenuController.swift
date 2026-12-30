@@ -370,6 +370,12 @@ final class TrayMenuController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
 
+    func prepareForTermination() {
+        stopAuditWatcher()
+        stopWindowLifecycleObserver()
+        hotkeyManager.unregisterAll()
+    }
+
     private func startWindowLifecycleObserver() {
         let token = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,

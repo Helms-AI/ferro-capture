@@ -49,9 +49,10 @@ struct MacPermissionsPanelContent: View {
                     Text(blockedContext != nil ? "Permissions Required" : "macOS Privacy & Security")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("All capture and recording operations stay locked until required macOS permissions are granted.")
+                    Text("Capture & recording stay locked until required permissions are granted.")
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textMuted)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 10)
                 FerroStatusLabel(
@@ -107,8 +108,8 @@ struct MacPermissionsPanelContent: View {
                         FerroActionButton(title: "Open Screen Recording", height: 28, isPrimary: true) {
                             model.openMacPermissionSettings(.screenRecording)
                         }
-                        FerroActionButton(title: "Prompt macOS", height: 28) {
-                            model.requestMacPermission(.screenRecording)
+                        FerroActionButton(title: "Reset Entry", height: 28) {
+                            model.resetStaleMacPermission(.screenRecording)
                         }
                         FerroActionButton(title: "Reveal in Finder", height: 28) {
                             model.revealAppBundleInFinder()
@@ -126,6 +127,9 @@ struct MacPermissionsPanelContent: View {
                         .opacity(model.draggableAppBundleURL == nil ? 0.5 : 1.0)
                         FerroActionButton(title: "Open Screen Recording", height: 28) {
                             model.openMacPermissionSettings(.screenRecording)
+                        }
+                        FerroActionButton(title: "Reset Entry", height: 28) {
+                            model.resetStaleMacPermission(.screenRecording)
                         }
                         FerroActionButton(title: "Reveal in Finder", height: 28) {
                             model.revealAppBundleInFinder()
@@ -168,7 +172,11 @@ struct MacPermissionsPanelContent: View {
                 Image(systemName: model.codeSigningInfo.isTccStableAcrossRebuilds ? "checkmark.seal" : "exclamationmark.shield")
                     .font(.system(size: 12))
                     .foregroundStyle(model.codeSigningInfo.isTccStableAcrossRebuilds ? theme.success : theme.textMuted)
-                Text(model.codeSigningInfo.summary)
+                Text(
+                    model.codeSigningInfo.kind == .adHoc && !model.isScreenRecordingGranted
+                        ? "Ad-hoc dev build · if toggled On in System Settings, click Reset Entry, re-enable, then Relaunch."
+                        : model.codeSigningInfo.summary
+                )
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
