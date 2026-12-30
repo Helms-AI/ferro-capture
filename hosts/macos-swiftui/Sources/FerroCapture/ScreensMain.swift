@@ -883,6 +883,7 @@ private struct VaultUploadButton: View {
                     .padding(.vertical, 4)
 
                 ForEach(model.providers.filter { $0.id != .local }) { provider in
+                    let isComingSoon = model.isProviderComingSoon(provider.id)
                     Button {
                         model.uploadVaultEntry(entry, to: provider.id)
                         isOpen = false
@@ -896,7 +897,11 @@ private struct VaultUploadButton: View {
                                 .foregroundStyle(theme.textPrimary)
                                 .lineLimit(1)
                             Spacer(minLength: 10)
-                            if provider.id == model.defaultProvider {
+                            if isComingSoon {
+                                Text("Coming Soon")
+                                    .font(theme.monoFont(9.5))
+                                    .foregroundStyle(theme.textMuted)
+                            } else if provider.id == model.defaultProvider {
                                 Text("Default")
                                     .font(theme.monoFont(9.5))
                                     .foregroundStyle(theme.accent)
@@ -908,6 +913,8 @@ private struct VaultUploadButton: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(isComingSoon)
+                    .opacity(isComingSoon ? 0.55 : 1.0)
                 }
             }
             .padding(6)

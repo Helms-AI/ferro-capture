@@ -64,7 +64,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         countdownSeconds: Int = 3,
         hideDesktopIcons: Bool = true,
         themeId: String = "ferro",
-        defaultProviderId: String = StorageProviderId.oneDrive.rawValue,
+        defaultProviderId: String = StorageProviderId.local.rawValue,
         localVaultPath: String? = nil,
         aiOfflineOnly: Bool = true,
         aiProposeMode: Bool = true,

@@ -119,7 +119,8 @@ final class FerroCaptureAppModel {
     var vaultTypeFilter: String = "All types"
     var vaultProviderFilter: String = "All providers"
     var pendingUploadsCount: Int = 0
-    var defaultProvider: StorageProviderId = .oneDrive { didSet { persistSettingsIfReady() } }
+    var defaultProvider: StorageProviderId = .local { didSet { persistSettingsIfReady() } }
+    var oauthConfigRevision: Int = 0
     var storageOverrideProvider: StorageProviderId = .googleDrive
     var connectedProviders: Set<StorageProviderId> = [.local, .icloud]
     var customClientIdOverride: String = ""
@@ -350,7 +351,7 @@ final class FerroCaptureAppModel {
         self.hideDesktopIcons = saved.hideDesktopIcons
         self.theme = UiThemeStyle(from: .resolve(saved.themeId))
         if let pid = StorageProviderId(rawValue: saved.defaultProviderId) {
-            self.defaultProvider = pid
+            self.defaultProvider = isProviderComingSoon(pid) ? .local : pid
         }
         self.aiOfflineOnly = saved.aiOfflineOnly
         self.aiProposeMode = saved.aiProposeMode
@@ -3030,7 +3031,17 @@ final class FerroCaptureAppModel {
             : "Retried \(retried.count) queued upload(s)."
     }
 
+    func isProviderComingSoon(_ providerId: StorageProviderId) -> Bool {
+        _ = oauthConfigRevision
+        return oauthOrchestrator.availability(for: providerId) == .comingSoon
+    }
+
     func setDefaultProvider(_ providerId: StorageProviderId) {
+        if isProviderComingSoon(providerId) {
+            let name = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+            oauthStatusMessage = "\(name) is coming soon and unlocks once configured."
+            return
+        }
         defaultProvider = providerId
         let name = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
         oauthStatusMessage = "Default storage provider set to \(name)."
@@ -3059,6 +3070,7 @@ final class FerroCaptureAppModel {
             )
             customClientSecretOverride = ""
             hasStoredCustomClientSecret = oauthOrchestrator.readCustomOAuthClientSecret(for: providerId) != nil
+            oauthConfigRevision += 1
             oauthStatusMessage = trimmedId.isEmpty
                 ? "Cleared custom Client ID override for \(name)."
                 : "Saved custom OAuth override for \(name) (secret stored in macOS Keychain)."
@@ -3074,6 +3086,7 @@ final class FerroCaptureAppModel {
         customClientIdOverride = ""
         customClientSecretOverride = ""
         hasStoredCustomClientSecret = false
+        oauthConfigRevision += 1
         oauthStatusMessage = "Cleared custom OAuth override for \(name)."
     }
 

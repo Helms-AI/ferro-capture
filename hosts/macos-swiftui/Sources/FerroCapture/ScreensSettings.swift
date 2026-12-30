@@ -299,7 +299,7 @@ struct SettingsShellScreen: View {
                     Text("Storage Providers")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("All 9 providers ship enabled out of the box. Sign in via OAuth 2.0 PKCE—zero FerroCapture hosting or accounts.")
+                    Text("Local, iCloud, Google Drive, Google Photos, Nextcloud & S3 ready. OneDrive, Dropbox & Box unlock automatically when configured.")
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textMuted)
                 }
@@ -319,8 +319,10 @@ struct SettingsShellScreen: View {
                     let isConnected = model.connectedProviders.contains(p.id)
                     let isSigningIn = model.isSigningInProvider == p.id
                     let isDefault = model.defaultProvider == p.id
+                    let isComingSoon = model.isProviderComingSoon(p.id)
                     let statusText: String = {
                         if isSigningIn { return "Signing In…" }
+                        if isComingSoon { return "Coming Soon" }
                         if isDefault { return isConnected ? "Default · Active" : "Default · Ready" }
                         if p.id == .icloud { return isConnected ? "Native" : "Unavailable" }
                         return isConnected ? "Connected" : "Ready"
@@ -363,12 +365,14 @@ struct SettingsShellScreen: View {
 
                             FerroStatusLabel(
                                 text: statusText,
-                                color: isSigningIn ? theme.warning : (isDefault ? theme.accent : (isConnected ? theme.success : theme.textMuted))
+                                color: isSigningIn ? theme.warning : (isComingSoon ? theme.textMuted : (isDefault ? theme.accent : (isConnected ? theme.success : theme.textMuted)))
                             )
                             .frame(width: 112, alignment: .trailing)
 
                             Group {
-                                if isDefault {
+                                if isComingSoon {
+                                    Color.clear.frame(width: 100, height: 26)
+                                } else if isDefault {
                                     Text("Default")
                                         .font(.system(size: 11.5, weight: .medium))
                                         .foregroundStyle(theme.textMuted)
@@ -381,27 +385,36 @@ struct SettingsShellScreen: View {
                                 }
                             }
 
-                            FerroActionButton(title: actionLabel, height: 26, fullWidth: true) {
-                                if isSigningIn {
-                                    model.cancelOAuthSignIn(for: p.id)
+                            Group {
+                                if isComingSoon {
+                                    Text("Not configured")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(theme.textMuted)
+                                        .frame(width: 104, alignment: .center)
                                 } else {
-                                    switch p.id {
-                                    case .local:
-                                        model.chooseLocalVaultFolder()
-                                    case .icloud:
-                                        model.openICloudFolder()
-                                    case .nextcloud, .s3:
-                                        model.toggleConfigureProvider(p.id)
-                                    default:
-                                        if isConnected {
-                                            model.toggleManageProvider(p.id)
+                                    FerroActionButton(title: actionLabel, height: 26, fullWidth: true) {
+                                        if isSigningIn {
+                                            model.cancelOAuthSignIn(for: p.id)
                                         } else {
-                                            model.beginOAuthSignIn(for: p)
+                                            switch p.id {
+                                            case .local:
+                                                model.chooseLocalVaultFolder()
+                                            case .icloud:
+                                                model.openICloudFolder()
+                                            case .nextcloud, .s3:
+                                                model.toggleConfigureProvider(p.id)
+                                            default:
+                                                if isConnected {
+                                                    model.toggleManageProvider(p.id)
+                                                } else {
+                                                    model.beginOAuthSignIn(for: p)
+                                                }
+                                            }
                                         }
                                     }
+                                    .frame(width: 104)
                                 }
                             }
-                            .frame(width: 104)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
