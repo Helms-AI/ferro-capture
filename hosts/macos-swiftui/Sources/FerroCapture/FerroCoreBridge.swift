@@ -452,9 +452,13 @@ final class FerroCaptureAppModel {
 
     private nonisolated static func probeCliMcpHealth() -> McpHealthProbeResult? {
         var candidates: [String] = []
-        if let res = Bundle.main.resourceURL?.appendingPathComponent("ferro-capture").path {
-            candidates.append(res)
+        if let resURL = Bundle.main.resourceURL {
+            candidates.append(resURL.appendingPathComponent("ferro-capture").path)
+            candidates.append(resURL.appendingPathComponent("ferro-capture-macos-arm64").path)
         }
+        let repoRoot = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        candidates.append(repoRoot.appendingPathComponent("plugin/runtime/ferro-capture-macos-arm64").path)
+        candidates.append(repoRoot.appendingPathComponent("plugin/runtime/ferro-capture").path)
         let cwd = FileManager.default.currentDirectoryPath
         candidates.append(cwd + "/plugin/runtime/ferro-capture-macos-arm64")
         candidates.append(cwd + "/plugin/runtime/ferro-capture")
