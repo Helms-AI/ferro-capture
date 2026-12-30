@@ -361,11 +361,11 @@ struct ImageStudioScreen: View {
                             model.exportImageStudio()
                         }
                         HStack(spacing: 6) {
-                            FerroActionButton(title: "OneDrive", height: 28, fullWidth: true) {
-                                model.uploadStudioToProvider(.oneDrive)
-                            }
                             FerroActionButton(title: "Google Drive", height: 28, fullWidth: true) {
                                 model.uploadStudioToProvider(.googleDrive)
+                            }
+                            FerroActionButton(title: "Google Photos", height: 28, fullWidth: true) {
+                                model.uploadStudioToProvider(.googlePhotos)
                             }
                         }
                     }

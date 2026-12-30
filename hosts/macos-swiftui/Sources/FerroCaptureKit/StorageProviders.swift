@@ -360,6 +360,11 @@ public struct OAuthAppCredentials: Sendable, Equatable {
     }
 }
 
+public enum StorageProviderAvailability: String, Codable, Sendable, Equatable {
+    case available
+    case comingSoon
+}
+
 public enum OAuthAppConfig: Sendable {
     public static let infoPlistKey = "FerroOAuthApps"
 
@@ -443,6 +448,27 @@ public enum OAuthAppConfig: Sendable {
             )
         }
         return nil
+    }
+
+    public static func availability(
+        for providerId: StorageProviderId,
+        customClientId: String? = nil,
+        customClientSecret: String? = nil,
+        plistApps: [String: OAuthAppEntry] = extractPlistApps(from: Bundle.main.infoDictionary),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> StorageProviderAvailability {
+        switch providerId {
+        case .local, .icloud, .nextcloud, .s3, .googleDrive, .googlePhotos:
+            return .available
+        case .oneDrive, .dropbox, .box:
+            return resolve(
+                for: providerId,
+                customClientId: customClientId,
+                customClientSecret: customClientSecret,
+                plistApps: plistApps,
+                environment: environment
+            ) != nil ? .available : .comingSoon
+        }
     }
 
     public static func missingConfigError(for provider: StorageProviderDescriptor) -> StorageError {
@@ -854,6 +880,19 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
             for: providerId,
             customClientId: effectiveId,
             customClientSecret: effectiveSecret,
+            plistApps: plistApps,
+            environment: environment
+        )
+    }
+
+    public func availability(for providerId: StorageProviderId) -> StorageProviderAvailability {
+        if connectedProviderIds().contains(providerId) {
+            return .available
+        }
+        return OAuthAppConfig.availability(
+            for: providerId,
+            customClientId: readCustomOAuthClientId(for: providerId),
+            customClientSecret: readCustomOAuthClientSecret(for: providerId),
             plistApps: plistApps,
             environment: environment
         )

@@ -1923,4 +1923,72 @@ final class FerroCaptureKitTests: XCTestCase {
         let limited = AuditLogReader.load(from: tmpDir, limit: 1)
         XCTAssertEqual(limited.map(\.id), ["2"])
     }
+
+    func testStorageProviderAvailabilityGoogleReadyAndOthersComingSoonUntilConfigured() throws {
+        // Local, Apple iCloud, Nextcloud, S3, and both Google providers are always available
+        for id: StorageProviderId in [.local, .icloud, .nextcloud, .s3, .googleDrive, .googlePhotos] {
+            XCTAssertEqual(
+                OAuthAppConfig.availability(for: id, plistApps: [:], environment: [:]),
+                .available,
+                "\(id.rawValue) should be available without pre-configured OAuth"
+            )
+        }
+
+        // OneDrive, Dropbox, and Box show Coming Soon when unconfigured
+        for id: StorageProviderId in [.oneDrive, .dropbox, .box] {
+            XCTAssertEqual(
+                OAuthAppConfig.availability(for: id, plistApps: [:], environment: [:]),
+                .comingSoon,
+                "\(id.rawValue) should be comingSoon when unconfigured"
+            )
+        }
+
+        // Configuring via customClientId, plistApps, or environment unlocks them immediately
+        XCTAssertEqual(
+            OAuthAppConfig.availability(for: .oneDrive, customClientId: "od-123", plistApps: [:], environment: [:]),
+            .available
+        )
+        XCTAssertEqual(
+            OAuthAppConfig.availability(
+                for: .dropbox,
+                plistApps: ["dropbox": OAuthAppEntry(clientId: "db-123")],
+                environment: [:]
+            ),
+            .available
+        )
+        XCTAssertEqual(
+            OAuthAppConfig.availability(
+                for: .box,
+                plistApps: [:],
+                environment: ["FERRO_OAUTH_BOX_CLIENT_ID": "box-123"]
+            ),
+            .available
+        )
+
+        // Orchestrator respects BYO Keychain override and flips availability immediately
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-avail-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let orch = OAuthPkceOrchestrator(
+            secretStore: InMemorySecretStore(),
+            connectionStore: ProviderConnectionStore(stateDirectory: tmpDir),
+            plistApps: [:],
+            environment: [:]
+        )
+        XCTAssertEqual(orch.availability(for: .googleDrive), .available)
+        XCTAssertEqual(orch.availability(for: .googlePhotos), .available)
+        XCTAssertEqual(orch.availability(for: .oneDrive), .comingSoon)
+        XCTAssertEqual(orch.availability(for: .dropbox), .comingSoon)
+        XCTAssertEqual(orch.availability(for: .box), .comingSoon)
+
+        try orch.saveCustomOAuthOverride(for: .oneDrive, clientId: "od-byo-id", clientSecret: nil)
+        XCTAssertEqual(orch.availability(for: .oneDrive), .available)
+
+        orch.clearCustomOAuthOverride(for: .oneDrive)
+        XCTAssertEqual(orch.availability(for: .oneDrive), .comingSoon)
+
+        // Default storage provider is Local Folder rather than OneDrive
+        XCTAssertEqual(AppSettings.default.defaultProviderId, StorageProviderId.local.rawValue)
+    }
 }

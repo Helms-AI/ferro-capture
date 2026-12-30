@@ -1,6 +1,6 @@
 # OAuth App Registration & Zero-Config Injection Guide
 
-This document explains the one-time setup for Helms-AI (or a self-hosting fork) to enable zero-config **Sign In** across Google Drive, Google Photos, Microsoft OneDrive, Dropbox, and Box in `FerroCapture.app`.
+This document explains the setup for Helms-AI (or a self-hosting fork) to enable zero-config **Sign In** for **Google Drive & Google Photos** (active for `v0.2.0`) and optional **Coming Soon** providers (**Microsoft OneDrive**, **Dropbox**, and **Box**, which automatically unlock in the UI once configured via build-time `FERRO_OAUTH_*`, `.env.oauth.local`, or Settings → Storage Providers BYO override).
 
 End users who download a release build built with these secrets click **Sign In** with zero OAuth configuration.
 
@@ -35,15 +35,15 @@ http://127.0.0.1:<port>/callback
 
 Add these repository/organization secrets for release builds (omit `*_CLIENT_SECRET` for public native clients that do not require one):
 
-| Secret Name | Provider | Required |
+| Secret Name | Provider | Status / Required |
 | :--- | :--- | :--- |
-| `FERRO_OAUTH_GOOGLE_CLIENT_ID` | Google Drive & Google Photos | Yes (for Google) |
-| `FERRO_OAUTH_GOOGLE_CLIENT_SECRET` | Google Drive & Google Photos | Optional (Desktop apps typically provide one; sent only when non-empty) |
-| `FERRO_OAUTH_ONEDRIVE_CLIENT_ID` | Microsoft OneDrive | Yes (for OneDrive) |
+| `FERRO_OAUTH_GOOGLE_CLIENT_ID` | Google Drive & Google Photos | **Active (`v0.2.0`)** — Required |
+| `FERRO_OAUTH_GOOGLE_CLIENT_SECRET` | Google Drive & Google Photos | **Active (`v0.2.0`)** — Optional (Desktop apps typically provide one; sent only when non-empty) |
+| `FERRO_OAUTH_ONEDRIVE_CLIENT_ID` | Microsoft OneDrive | Optional (Coming Soon until configured) |
 | `FERRO_OAUTH_ONEDRIVE_CLIENT_SECRET` | Microsoft OneDrive | Optional (omit for public native clients) |
-| `FERRO_OAUTH_DROPBOX_CLIENT_ID` | Dropbox | Yes (for Dropbox) |
+| `FERRO_OAUTH_DROPBOX_CLIENT_ID` | Dropbox | Optional (Coming Soon until configured) |
 | `FERRO_OAUTH_DROPBOX_CLIENT_SECRET` | Dropbox | Optional (omit when using PKCE public flow) |
-| `FERRO_OAUTH_BOX_CLIENT_ID` | Box | Yes (for Box) |
+| `FERRO_OAUTH_BOX_CLIENT_ID` | Box | Optional (Coming Soon until configured) |
 | `FERRO_OAUTH_BOX_CLIENT_SECRET` | Box | Optional (Box standard OAuth 2.0 apps require it) |
 
 ## Provider Setup Instructions
@@ -70,7 +70,7 @@ Add these repository/organization secrets for release builds (omit `*_CLIENT_SEC
    - `FERRO_OAUTH_GOOGLE_CLIENT_ID`
    - `FERRO_OAUTH_GOOGLE_CLIENT_SECRET`
 
-### 2. Microsoft Entra ID (OneDrive Personal & Work/School)
+### 2. Microsoft Entra ID (OneDrive Personal & Work/School — Optional / Coming Soon)
 
 1. Open the [Microsoft Entra admin center](https://entra.microsoft.com/) → **Identity → Applications → App registrations → New registration**.
 2. Configure:
@@ -87,7 +87,7 @@ Add these repository/organization secrets for release builds (omit `*_CLIENT_SEC
    - `FERRO_OAUTH_ONEDRIVE_CLIENT_ID`
    - Leave `FERRO_OAUTH_ONEDRIVE_CLIENT_SECRET` empty for public native PKCE clients.
 
-### 3. Dropbox
+### 3. Dropbox (Optional / Coming Soon)
 
 1. Open the [Dropbox App Console](https://www.dropbox.com/developers/apps) → **Create app**.
 2. Choose:
@@ -105,7 +105,7 @@ Add these repository/organization secrets for release builds (omit `*_CLIENT_SEC
    - `FERRO_OAUTH_DROPBOX_CLIENT_ID`
    - Leave `FERRO_OAUTH_DROPBOX_CLIENT_SECRET` empty when using PKCE public flow (or set it if your app requires confidential token exchange).
 
-### 4. Box
+### 4. Box (Optional / Coming Soon)
 
 1. Open the [Box Developer Console](https://app.box.com/developers/console) → **Create New App → Custom App**.
 2. Authentication method: **User Authentication (OAuth 2.0)**.
