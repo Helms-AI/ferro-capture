@@ -36,7 +36,7 @@ has_re() {
   if command -v rg >/dev/null 2>&1; then
     rg -q --no-messages -e "$pattern" "$@"
   else
-    grep -Eq -- "$pattern" "$@" 2>/dev/null
+    grep -Erq -- "$pattern" "$@" 2>/dev/null
   fi
 }
 
