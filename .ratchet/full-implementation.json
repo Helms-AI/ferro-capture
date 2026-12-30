@@ -28,7 +28,7 @@
     "kind": "command",
     "command": "bash scripts/ratchet-completeness.sh",
     "baseline": 30,
-    "currentCeiling": 17,
+    "currentCeiling": 13,
     "target": 0
   },
   "adapter": {
@@ -140,11 +140,15 @@
         "Add floating Countdown HUD overlay in OverlayWindows.swift and bind Replay Ring dropdown directly to setReplaySeconds"
       ],
       "expectedCeiling": 13,
-      "status": "in_progress",
+      "status": "merged",
       "branch": "feat/slice-05-capture-hub-live-actions",
       "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-05-capture-hub-live-actions",
       "workerName": "r-slice-05",
-      "startedAt": "2026-12-30T01:31:49.769396Z"
+      "prNumber": 6,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/6",
+      "actualAfter": 13,
+      "startedAt": "2026-12-30T01:31:49.769396Z",
+      "mergedAt": "2026-12-30T01:37:12.524947Z"
     },
     {
       "id": "slice-06-image-studio-complete",
@@ -158,7 +162,11 @@
         "Add unit tests verifying dropShadow, aspectRatio, cropNormalized, and text annotation rendering"
       ],
       "expectedCeiling": 10,
-      "status": "pending"
+      "status": "in_progress",
+      "branch": "feat/slice-06-image-studio-complete",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-06-image-studio-complete",
+      "workerName": "r-slice-06",
+      "startedAt": "2026-12-30T01:37:21.349624Z"
     },
     {
       "id": "slice-07-video-studio-complete",
@@ -216,5 +224,5 @@
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T01:31:49.769396Z"
+  "updatedAt": "2026-12-30T01:37:21.349624Z"
 }

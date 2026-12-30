@@ -83,25 +83,107 @@ public enum BackdropPreset: String, Codable, Sendable, CaseIterable, Identifiabl
     }
 }
 
+public enum StudioAspectRatio: String, Codable, Sendable, CaseIterable, Identifiable {
+    case auto = "auto"
+    case r16x9 = "16:9"
+    case r4x3 = "4:3"
+    case r1x1 = "1:1"
+    case r9x16 = "9:16"
+
+    public var id: String { rawValue }
+
+    public var ratio: Double? {
+        switch self {
+        case .auto: return nil
+        case .r16x9: return 16.0 / 9.0
+        case .r4x3: return 4.0 / 3.0
+        case .r1x1: return 1.0
+        case .r9x16: return 9.0 / 16.0
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .auto: return "Auto · Source"
+        case .r16x9: return "16 : 9 · Landscape"
+        case .r4x3: return "4 : 3 · Docs"
+        case .r1x1: return "1 : 1 · Square"
+        case .r9x16: return "9 : 16 · Social"
+        }
+    }
+
+    public static func from(displayLabel: String) -> StudioAspectRatio {
+        let lower = displayLabel.lowercased().replacingOccurrences(of: " ", with: "")
+        if lower.contains("16:9") { return .r16x9 }
+        if lower.contains("4:3") { return .r4x3 }
+        if lower.contains("1:1") { return .r1x1 }
+        if lower.contains("9:16") { return .r9x16 }
+        return .auto
+    }
+}
+
 public struct BeautifierConfig: Codable, Sendable, Equatable {
     public var backdrop: BackdropPreset
     public var padding: Double
     public var cornerRadius: Double
-    public var shadowOpacity: Double
+    public var shadowOpacity: Double {
+        didSet {
+            let clamped = min(1.0, max(0.0, shadowOpacity))
+            if shadowOpacity != clamped { shadowOpacity = clamped }
+            if dropShadow != clamped { dropShadow = clamped }
+        }
+    }
+    public var dropShadow: Double {
+        didSet {
+            let clamped = min(1.0, max(0.0, dropShadow))
+            if dropShadow != clamped { dropShadow = clamped }
+            if shadowOpacity != clamped { shadowOpacity = clamped }
+        }
+    }
     public var windowChrome: Bool
+    public var aspectRatio: StudioAspectRatio?
+
+    enum CodingKeys: String, CodingKey {
+        case backdrop
+        case padding
+        case cornerRadius
+        case shadowOpacity
+        case dropShadow
+        case windowChrome
+        case aspectRatio
+    }
 
     public init(
         backdrop: BackdropPreset = .crimsonSteel,
         padding: Double = 40,
         cornerRadius: Double = 12,
-        shadowOpacity: Double = 0.6,
-        windowChrome: Bool = true
+        shadowOpacity: Double = 0.65,
+        windowChrome: Bool = true,
+        dropShadow: Double? = nil,
+        aspectRatio: StudioAspectRatio? = nil
     ) {
         self.backdrop = backdrop
         self.padding = padding
         self.cornerRadius = cornerRadius
-        self.shadowOpacity = shadowOpacity
+        let resolvedShadow = min(1.0, max(0.0, dropShadow ?? shadowOpacity))
+        self.shadowOpacity = resolvedShadow
+        self.dropShadow = resolvedShadow
         self.windowChrome = windowChrome
+        self.aspectRatio = aspectRatio
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.backdrop = try container.decodeIfPresent(BackdropPreset.self, forKey: .backdrop) ?? .crimsonSteel
+        self.padding = try container.decodeIfPresent(Double.self, forKey: .padding) ?? 40
+        self.cornerRadius = try container.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? 12
+        let legacyShadow = try container.decodeIfPresent(Double.self, forKey: .shadowOpacity)
+        let explicitDrop = try container.decodeIfPresent(Double.self, forKey: .dropShadow)
+        let resolvedShadow = min(1.0, max(0.0, explicitDrop ?? legacyShadow ?? 0.65))
+        self.shadowOpacity = resolvedShadow
+        self.dropShadow = resolvedShadow
+        self.windowChrome = try container.decodeIfPresent(Bool.self, forKey: .windowChrome) ?? true
+        self.aspectRatio = try container.decodeIfPresent(StudioAspectRatio.self, forKey: .aspectRatio)
     }
 }
 
@@ -204,8 +286,24 @@ public enum ImageStudioRenderer {
         let chromeH = config.windowChrome ? Int((28.0 * clampedScale).rounded()) : 0
         let drawW = max(1, Int((Double(workingSource.width) * clampedScale).rounded()))
         let drawH = max(1, Int((Double(workingSource.height) * clampedScale).rounded()))
-        let outW = drawW + pad * 2
-        let outH = drawH + pad * 2 + chromeH
+        let minOutW = drawW + pad * 2
+        let minOutH = drawH + pad * 2 + chromeH
+
+        let outW: Int
+        let outH: Int
+        if let targetRatio = config.aspectRatio?.ratio, targetRatio > 0 {
+            let currentRatio = Double(minOutW) / Double(max(1, minOutH))
+            if currentRatio < targetRatio {
+                outH = minOutH
+                outW = max(minOutW, Int((Double(outH) * targetRatio).rounded()))
+            } else {
+                outW = minOutW
+                outH = max(minOutH, Int((Double(outW) / targetRatio).rounded()))
+            }
+        } else {
+            outW = minOutW
+            outH = minOutH
+        }
         guard outW > 0, outH > 0,
               let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(
@@ -235,17 +333,21 @@ public enum ImageStudioRenderer {
             )
         }
 
-        let cardRect = CGRect(x: pad, y: pad, width: drawW, height: drawH + chromeH)
+        let cardTotalH = drawH + chromeH
+        let cardX = (CGFloat(outW) - CGFloat(drawW)) * 0.5
+        let cardY = (CGFloat(outH) - CGFloat(cardTotalH)) * 0.5
+        let cardRect = CGRect(x: cardX, y: cardY, width: CGFloat(drawW), height: CGFloat(cardTotalH))
         let radius = CGFloat(max(0, config.cornerRadius)) * s
         let cardPath = CGPath(roundedRect: cardRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
         // 2. Shadow + clipped card
         ctx.saveGState()
-        if config.shadowOpacity > 0.01 {
+        let effectiveShadow = min(1.0, max(0.0, config.dropShadow))
+        if effectiveShadow > 0.01 {
             ctx.setShadow(
                 offset: CGSize(width: 0, height: -10 * s),
                 blur: 24 * s,
-                color: CGColor(colorSpace: colorSpace, components: [0, 0, 0, CGFloat(min(1, max(0, config.shadowOpacity)))])
+                color: CGColor(colorSpace: colorSpace, components: [0, 0, 0, CGFloat(effectiveShadow)])
             )
             ctx.addPath(cardPath)
             ctx.setFillColor(cgColor(hex: "#10151f", alpha: 1.0, space: colorSpace))

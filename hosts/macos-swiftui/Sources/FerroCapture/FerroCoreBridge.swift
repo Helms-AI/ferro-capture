@@ -5,6 +5,7 @@ import FerroCaptureKit
 import Foundation
 import Observation
 import ServiceManagement
+import UniformTypeIdentifiers
 
 // MARK: - Isolated Streaming Draft (Prevents Full-Shell Re-Diffing at 40 Hz)
 
@@ -241,8 +242,16 @@ final class FerroCaptureAppModel {
     var selectedAnnotationId: String?
     var studioCropNormalized: CGRect?
     var activeStudioTool: StudioTool = .arrow
-    var studioDropShadow: Double = 65
-    var studioAspectRatio: String = "16 : 9 · Landscape"
+    var studioDropShadow: Double = 65 {
+        didSet {
+            beautifier.dropShadow = min(1.0, max(0.0, studioDropShadow / 100.0))
+        }
+    }
+    var studioAspectRatio: String = "16 : 9 · Landscape" {
+        didSet {
+            beautifier.aspectRatio = StudioAspectRatio.from(displayLabel: studioAspectRatio)
+        }
+    }
     var studioExportFormat: String = "PNG"
     var studioExportScale: String = "2×"
     var studioZoomPercent: Int = 100
@@ -337,6 +346,8 @@ final class FerroCaptureAppModel {
         self.videoWebcamLayout = saved.videoWebcamLayout
         self.videoExportFormat = saved.videoExportFormat
         self.videoSizeTarget = saved.videoSizeTarget
+        self.beautifier.dropShadow = min(1.0, max(0.0, self.studioDropShadow / 100.0))
+        self.beautifier.aspectRatio = StudioAspectRatio.from(displayLabel: self.studioAspectRatio)
         self.isSettingsReady = true
 
         loadPersistedPolicy(from: stateDir)
@@ -1830,6 +1841,9 @@ final class FerroCaptureAppModel {
 
     func placeStudioAnnotation(kind: AnnotationKind, x: Double, y: Double, width: Double, height: Double, text: String = "") {
         pushUndoSnapshot()
+        if kind == .crop {
+            studioAnnotations.removeAll { $0.kind == .crop }
+        }
         let ann = VectorAnnotation(
             kind: kind,
             x: max(0, min(1, x)),
@@ -1852,11 +1866,97 @@ final class FerroCaptureAppModel {
             addStudioAnnotation(.stepBadge)
         case .redact:
             addStudioAnnotation(.blurRedact)
+        case .crop:
+            statusNotice = "Drag on canvas to define crop region"
         case .pin:
             showPinPreview()
         default:
             statusNotice = "\(tool.label) tool active"
         }
+    }
+
+    func updateAnnotationText(id: String, text: String) {
+        guard let idx = studioAnnotations.firstIndex(where: { $0.id == id }) else { return }
+        let current = studioAnnotations[idx]
+        guard current.text != text else { return }
+        pushUndoSnapshot()
+        studioAnnotations[idx] = VectorAnnotation(
+            id: current.id,
+            kind: current.kind,
+            x: current.x,
+            y: current.y,
+            width: current.width,
+            height: current.height,
+            text: text,
+            hexColor: current.hexColor
+        )
+        statusNotice = "Updated \(current.kind.rawValue) text"
+    }
+
+    func applyStudioCrop(from rect: CGRect) {
+        let nx = max(0.0, min(0.95, Double(rect.origin.x)))
+        let ny = max(0.0, min(0.95, Double(rect.origin.y)))
+        let nw = max(0.05, min(1.0 - nx, Double(rect.size.width)))
+        let nh = max(0.05, min(1.0 - ny, Double(rect.size.height)))
+        studioCropNormalized = CGRect(x: nx, y: ny, width: nw, height: nh)
+        if studioAnnotations.contains(where: { $0.kind == .crop }) {
+            pushUndoSnapshot()
+            studioAnnotations.removeAll { $0.kind == .crop }
+            if let sel = selectedAnnotationId, !studioAnnotations.contains(where: { $0.id == sel }) {
+                selectedAnnotationId = nil
+            }
+        }
+        statusNotice = "Applied non-destructive crop (\(Int((nw * 100).rounded()))% × \(Int((nh * 100).rounded()))%)"
+    }
+
+    func applyActiveCropAnnotation() {
+        guard let cropAnn = studioAnnotations.last(where: { $0.kind == .crop }) else { return }
+        let rect = CGRect(
+            x: min(cropAnn.x, cropAnn.x + cropAnn.width),
+            y: min(cropAnn.y, cropAnn.y + cropAnn.height),
+            width: abs(cropAnn.width),
+            height: abs(cropAnn.height)
+        )
+        applyStudioCrop(from: rect)
+    }
+
+    func resetStudioCrop() {
+        studioCropNormalized = nil
+        if studioAnnotations.contains(where: { $0.kind == .crop }) {
+            pushUndoSnapshot()
+            studioAnnotations.removeAll { $0.kind == .crop }
+            if let sel = selectedAnnotationId, !studioAnnotations.contains(where: { $0.id == sel }) {
+                selectedAnnotationId = nil
+            }
+        }
+        statusNotice = "Reset crop to full frame"
+    }
+
+    func chooseStudioImage() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.png, .jpeg, .webP, .heic, .tiff]
+        panel.prompt = "Open Image"
+        if panel.runModal() == .OK, let url = panel.url {
+            activeStudioImagePath = url.path
+            selectedAnnotationId = nil
+            studioCropNormalized = nil
+            if let dims = CaptureEngine.imageDimensions(at: url) {
+                statusNotice = "Opened \(url.lastPathComponent) (\(dims.width)×\(dims.height))"
+            } else {
+                statusNotice = "Opened \(url.lastPathComponent)"
+            }
+        }
+    }
+
+    func setStudioZoom(_ percent: Int) {
+        studioZoomPercent = max(25, min(200, percent))
+    }
+
+    func adjustStudioZoom(by delta: Int) {
+        setStudioZoom(studioZoomPercent + delta)
     }
 
     func addStudioAnnotation(_ kind: AnnotationKind) {
@@ -2432,7 +2532,10 @@ final class FerroCaptureAppModel {
 
     func exportImageStudio() {
         let anns = studioAnnotations
-        let cfg = beautifier
+        var mutableCfg = beautifier
+        mutableCfg.dropShadow = min(1.0, max(0.0, studioDropShadow / 100.0))
+        mutableCfg.aspectRatio = StudioAspectRatio.from(displayLabel: studioAspectRatio)
+        let cfg = mutableCfg
         let vaultRef = vault
         let sourcePath = activeStudioImagePath
         let cropNorm = studioCropNormalized
