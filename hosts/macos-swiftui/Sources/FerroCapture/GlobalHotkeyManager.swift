@@ -76,16 +76,23 @@ public final class GlobalHotkeyManager {
     public static let shared = GlobalHotkeyManager()
 
     public var onAction: (@MainActor (HotkeyAction) -> Void)?
+    public var onPipelineAction: (@MainActor (String) -> Void)?
     public var onCaptureStateChanged: (@MainActor (Bool) -> Void)?
+    public var onRegistrationChanged: (@MainActor () -> Void)?
     public private(set) var registeredCount: Int = 0
     public private(set) var skippedConflicts: [String] = []
+    public private(set) var registrationStates: [HotkeyAction: HotkeyRegistrationState] = [:]
+    public private(set) var pipelineRegistrationStates: [String: HotkeyRegistrationState] = [:]
     public private(set) var isCapturingKey: Bool = false
 
     private let box = RegistrationBox()
     private var idToAction: [UInt32: HotkeyAction] = [:]
+    private var idToPipelineId: [UInt32: String] = [:]
     private var lastRegistry: HotkeyRegistry?
+    private var lastPipelines: [PipelineDefinition] = []
     private var keyMonitor: Any?
     private var pendingCapture: ((String) -> Void)?
+    private var pendingClear: (() -> Void)?
     private var pendingCancel: (() -> Void)?
 
     public init() {}
@@ -94,42 +101,50 @@ public final class GlobalHotkeyManager {
         box.teardownAll()
     }
 
-    /// Registers all macOS-compatible bindings in `registry` (idempotent; safely replaces prior bindings).
-    public func register(registry: HotkeyRegistry) {
+    /// Registers all macOS-compatible bindings in `registry` and enabled `pipelines` (idempotent; safely replaces prior bindings).
+    public func register(registry: HotkeyRegistry, pipelines: [PipelineDefinition] = []) {
         lastRegistry = registry
+        lastPipelines = pipelines
         guard !isCapturingKey else { return }
-        applyRegistration(registry: registry)
+        applyRegistration(registry: registry, pipelines: pipelines)
     }
 
-    /// Re-registers the most recently supplied `HotkeyRegistry`.
+    /// Re-registers the most recently supplied `HotkeyRegistry` and custom pipelines.
     public func reregister() {
         guard let lastRegistry, !isCapturingKey else { return }
-        applyRegistration(registry: lastRegistry)
+        applyRegistration(registry: lastRegistry, pipelines: lastPipelines)
     }
 
     /// Unregisters every active Carbon hotkey ref and removes the event handler.
     public func unregisterAll() {
         cancelKeyCapture(notify: false)
         idToAction.removeAll()
+        idToPipelineId.removeAll()
         registeredCount = 0
         skippedConflicts.removeAll()
+        registrationStates.removeAll()
+        pipelineRegistrationStates.removeAll()
         box.teardownAll()
+        onRegistrationChanged?()
     }
 
     /// Begins capturing the next keystroke chord via a local `NSEvent` monitor.
     /// Suspends global hotkeys while active so bound chords like `⇧⌘4` can be rebound cleanly.
-    /// Pressing `Esc` cancels and restores previous global bindings.
+    /// Bare `Delete` / `ForwardDelete` invokes `onClear` to unbind; `Esc` cancels and restores bindings.
     public func beginKeyCapture(
         onCapture: @escaping @MainActor (String) -> Void,
+        onClear: (@MainActor () -> Void)? = nil,
         onCancel: @escaping @MainActor () -> Void
     ) {
         cancelKeyCapture(notify: false)
         isCapturingKey = true
         pendingCapture = onCapture
+        pendingClear = onClear
         pendingCancel = onCancel
         // Suspend active global hotkeys so pressing an existing binding is captured instead of executed.
         box.unregisterRefsOnly()
         idToAction.removeAll()
+        idToPipelineId.removeAll()
         registeredCount = 0
         onCaptureStateChanged?(true)
 
@@ -139,6 +154,13 @@ public final class GlobalHotkeyManager {
                 let cancelCb = self.pendingCancel
                 self.finishKeyCapture()
                 cancelCb?()
+                return nil
+            }
+            let activeMods = event.modifierFlags.intersection([.control, .option, .shift, .command])
+            if (event.keyCode == UInt16(kVK_Delete) || event.keyCode == UInt16(kVK_ForwardDelete)) && activeMods.isEmpty {
+                let clearCb = self.pendingClear
+                self.finishKeyCapture()
+                clearCb?()
                 return nil
             }
             guard let chord = Self.shortcutString(from: event) else {
@@ -172,33 +194,48 @@ public final class GlobalHotkeyManager {
             keyMonitor = nil
         }
         pendingCapture = nil
+        pendingClear = nil
         pendingCancel = nil
         if isCapturingKey {
             isCapturingKey = false
             onCaptureStateChanged?(false)
             if let lastRegistry {
-                applyRegistration(registry: lastRegistry)
+                applyRegistration(registry: lastRegistry, pipelines: lastPipelines)
             }
         }
     }
 
-    private func applyRegistration(registry: HotkeyRegistry) {
+    private func applyRegistration(registry: HotkeyRegistry, pipelines: [PipelineDefinition]) {
         installEventHandlerIfNeeded()
         box.unregisterRefsOnly()
         idToAction.removeAll()
+        idToPipelineId.removeAll()
         skippedConflicts.removeAll()
+        registrationStates.removeAll()
+        pipelineRegistrationStates.removeAll()
 
         var seenChords = Set<String>()
         var nextId: UInt32 = 1
         var count = 0
 
         for binding in registry.bindings {
-            guard let parsed = HotkeyRegistry.parseShortcut(binding.displayString),
+            let trimmed = binding.displayString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                registrationStates[binding.action] = .unbound
+                continue
+            }
+            if HotkeyRegistry.isAppLocalOnlyShortcut(trimmed) {
+                registrationStates[binding.action] = .appLocal
+                continue
+            }
+            guard let parsed = HotkeyRegistry.parseShortcut(trimmed),
                   let keyCode = Self.carbonKeyCode(for: parsed.keyToken) else {
+                registrationStates[binding.action] = .unsupportedPlatform
                 continue
             }
             let canonical = HotkeyRegistry.formatShortcut(modifiers: parsed.modifiers, keyToken: parsed.keyToken)
             if !seenChords.insert(canonical).inserted {
+                registrationStates[binding.action] = .duplicateConflict
                 skippedConflicts.append("\(binding.action.rawValue):\(canonical)")
                 continue
             }
@@ -216,13 +253,67 @@ public final class GlobalHotkeyManager {
             if status == noErr, let ref {
                 box.appendRef(ref)
                 idToAction[nextId] = binding.action
+                registrationStates[binding.action] = .registered
                 count += 1
             } else {
+                registrationStates[binding.action] = .osConflict(status)
                 skippedConflicts.append("\(binding.action.rawValue):os=\(status)")
             }
             nextId += 1
         }
+
+        let safeShareKey = HotkeyRegistry.canonicalShortcut(registry.shortcut(for: .runPipelineSafeShare))
+        for pipe in pipelines {
+            let trimmed = pipe.shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard pipe.enabled, !trimmed.isEmpty else {
+                pipelineRegistrationStates[pipe.id] = .unbound
+                continue
+            }
+            if pipe.id == "share-safe-capture",
+               let safeShareKey,
+               HotkeyRegistry.canonicalShortcut(trimmed) == safeShareKey {
+                pipelineRegistrationStates[pipe.id] = registrationStates[.runPipelineSafeShare] ?? .unbound
+                continue
+            }
+            if HotkeyRegistry.isAppLocalOnlyShortcut(trimmed) {
+                pipelineRegistrationStates[pipe.id] = .appLocal
+                continue
+            }
+            guard let parsed = HotkeyRegistry.parseShortcut(trimmed),
+                  let keyCode = Self.carbonKeyCode(for: parsed.keyToken) else {
+                pipelineRegistrationStates[pipe.id] = .unsupportedPlatform
+                continue
+            }
+            let canonical = HotkeyRegistry.formatShortcut(modifiers: parsed.modifiers, keyToken: parsed.keyToken)
+            if !seenChords.insert(canonical).inserted {
+                pipelineRegistrationStates[pipe.id] = .duplicateConflict
+                skippedConflicts.append("pipeline:\(pipe.id):\(canonical)")
+                continue
+            }
+            let carbonMods = Self.carbonModifiers(from: parsed.modifiers)
+            let hotKeyID = EventHotKeyID(signature: Self.hotKeySignature, id: nextId)
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                keyCode,
+                carbonMods,
+                hotKeyID,
+                GetApplicationEventTarget(),
+                0,
+                &ref
+            )
+            if status == noErr, let ref {
+                box.appendRef(ref)
+                idToPipelineId[nextId] = pipe.id
+                pipelineRegistrationStates[pipe.id] = .registered
+                count += 1
+            } else {
+                pipelineRegistrationStates[pipe.id] = .osConflict(status)
+                skippedConflicts.append("pipeline:\(pipe.id):os=\(status)")
+            }
+            nextId += 1
+        }
         registeredCount = count
+        onRegistrationChanged?()
     }
 
     private func installEventHandlerIfNeeded() {
@@ -270,8 +361,12 @@ public final class GlobalHotkeyManager {
     }
 
     private func dispatch(hotKeyId: UInt32) {
-        guard !isCapturingKey, let action = idToAction[hotKeyId] else { return }
-        onAction?(action)
+        guard !isCapturingKey else { return }
+        if let action = idToAction[hotKeyId] {
+            onAction?(action)
+        } else if let pipeId = idToPipelineId[hotKeyId] {
+            onPipelineAction?(pipeId)
+        }
     }
 
     // MARK: - Carbon / NSEvent Translation Tables
@@ -319,6 +414,11 @@ public final class GlobalHotkeyManager {
         UInt16(kVK_Return): "Return",
         UInt16(kVK_Tab): "Tab",
         UInt16(kVK_Delete): "Delete",
+        UInt16(kVK_ForwardDelete): "ForwardDelete",
+        UInt16(kVK_Home): "Home",
+        UInt16(kVK_End): "End",
+        UInt16(kVK_PageUp): "PageUp",
+        UInt16(kVK_PageDown): "PageDown",
         UInt16(kVK_UpArrow): "Up",
         UInt16(kVK_DownArrow): "Down",
         UInt16(kVK_LeftArrow): "Left",

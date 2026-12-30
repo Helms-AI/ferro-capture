@@ -165,6 +165,51 @@ public enum PipelineStore {
         pipelines.filter { $0.id != id }
     }
 
+    public static func updateShortcut(
+        _ pipelines: [PipelineDefinition],
+        id: String,
+        shortcut: String
+    ) -> [PipelineDefinition] {
+        let trimmed = shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+        return update(pipelines, id: id) { old in
+            PipelineDefinition(
+                id: old.id,
+                name: old.name,
+                enabled: old.enabled,
+                steps: old.steps,
+                shortcut: trimmed,
+                destinationProviderId: old.destinationProviderId
+            )
+        }
+    }
+
+    public static func nextAvailableShortcut(
+        pipelines: [PipelineDefinition],
+        registry: HotkeyRegistry
+    ) -> String {
+        var used = Set<String>()
+        for binding in registry.bindings {
+            if let key = HotkeyRegistry.canonicalShortcut(binding.displayString) {
+                used.insert(key)
+            }
+        }
+        for pipe in pipelines {
+            if let key = HotkeyRegistry.canonicalShortcut(pipe.shortcut) {
+                used.insert(key)
+            }
+        }
+        let candidates = [
+            "⇧⌘2", "⇧⌘3", "⇧⌘6", "⇧⌘7", "⇧⌘8", "⇧⌘9",
+            "⌥⌘1", "⌥⌘2", "⌥⌘3", "⌥⌘4", "⌥⌘5", "⌥⌘6", "⌥⌘7", "⌥⌘8", "⌥⌘9",
+        ]
+        for candidate in candidates {
+            if let key = HotkeyRegistry.canonicalShortcut(candidate), !used.contains(key) {
+                return candidate
+            }
+        }
+        return ""
+    }
+
     public static func addStep(
         _ pipelines: [PipelineDefinition],
         pipelineId: String,

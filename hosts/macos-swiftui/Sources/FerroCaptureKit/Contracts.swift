@@ -450,12 +450,66 @@ public struct HotkeyBinding: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
+public struct PersistedHotkeyProfile: Codable, Sendable, Equatable {
+    public let preset: HotkeyPreset
+    public let bindings: [HotkeyBinding]
+
+    public init(preset: HotkeyPreset, bindings: [HotkeyBinding]) {
+        self.preset = preset
+        self.bindings = bindings
+    }
+}
+
 public struct HotkeyConflict: Codable, Sendable, Equatable {
     public let shortcut: String
     public let actions: [HotkeyAction]
 
     public init(shortcut: String, actions: [HotkeyAction]) {
         self.shortcut = shortcut
+        self.actions = actions
+    }
+}
+
+public enum HotkeyRegistrationState: Codable, Sendable, Equatable {
+    case registered
+    case appLocal
+    case unbound
+    case duplicateConflict
+    case osConflict(Int32)
+    case unsupportedPlatform
+
+    public var isRegistered: Bool {
+        if case .registered = self { return true }
+        return false
+    }
+
+    public var isConflict: Bool {
+        switch self {
+        case .duplicateConflict, .osConflict: return true
+        default: return false
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .registered: return "Active"
+        case .appLocal: return "App-only"
+        case .unbound: return "Not set"
+        case .duplicateConflict: return "Duplicate"
+        case .osConflict: return "OS conflict"
+        case .unsupportedPlatform: return "Non-macOS"
+        }
+    }
+}
+
+public struct PipelineHotkeyConflict: Codable, Sendable, Equatable {
+    public let shortcut: String
+    public let pipelineIds: [String]
+    public let actions: [HotkeyAction]
+
+    public init(shortcut: String, pipelineIds: [String], actions: [HotkeyAction]) {
+        self.shortcut = shortcut
+        self.pipelineIds = pipelineIds
         self.actions = actions
     }
 }
@@ -615,7 +669,7 @@ public struct PipelineDefinition: Codable, Sendable, Identifiable, Equatable {
             name: "Quick OCR to Clipboard",
             enabled: true,
             steps: ["Capture Region", "Offline Vision OCR", "Copy Text"],
-            shortcut: "⇧⌘O",
+            shortcut: "⇧⌘2",
             destinationProviderId: nil
         ),
     ]

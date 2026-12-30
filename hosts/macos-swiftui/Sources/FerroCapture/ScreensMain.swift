@@ -76,7 +76,8 @@ struct CaptureHubScreen: View {
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(theme.warning)
                                 }
-                                Text(model.hotkeys.shortcut(for: mode.hotkeyAction))
+                                let sc = model.hotkeys.shortcut(for: mode.hotkeyAction)
+                                Text(sc.isEmpty ? "Not set" : sc)
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(theme.textMuted)
                                 Spacer()
@@ -538,13 +539,42 @@ private struct PipelineBuilderCard: View {
 
                 Spacer()
 
-                Text(pipe.shortcut)
-                    .font(theme.monoFont(11))
-                    .foregroundStyle(theme.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                let isRecording = model.recordingPipelineHotkeyId == pipe.id
+                let isEmptyShortcut = pipe.shortcut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                HStack(spacing: 4) {
+                    Button {
+                        if isRecording {
+                            model.cancelHotkeyCapture()
+                        } else {
+                            model.beginPipelineHotkeyCapture(for: pipe.id)
+                        }
+                    } label: {
+                        Text(isRecording ? "Press keys…" : (isEmptyShortcut ? "Not set" : pipe.shortcut))
+                            .font(theme.monoFont(11))
+                            .foregroundStyle(isEmptyShortcut && !isRecording ? theme.textMuted : theme.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(isRecording ? theme.accent.opacity(0.16) : theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(isRecording ? theme.accent : theme.borderSubtle, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Click to rebind shortcut · Delete clears · Esc cancels")
+
+                    if !isEmptyShortcut && !isRecording {
+                        Button {
+                            model.clearPipelineShortcut(id: pipe.id)
+                        } label: {
+                            Text("×")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(theme.textMuted)
+                                .frame(width: 18, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear \(pipe.name) shortcut")
+                        .help("Clear shortcut")
+                    }
+                }
 
                 FerroActionButton(title: "Run Now", height: 26, horizontalPadding: 10) {
                     model.runPipeline(pipe)

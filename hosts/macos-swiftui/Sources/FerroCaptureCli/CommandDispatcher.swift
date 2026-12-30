@@ -38,11 +38,6 @@ private enum AsyncBridge {
 
 // MARK: - Shared Persisted File Models (Byte-Compatible with GUI)
 
-private struct PersistedHotkeyProfile: Codable, Sendable {
-    let preset: HotkeyPreset
-    let bindings: [HotkeyBinding]
-}
-
 private struct PersistedUploadQueueState: Codable, Sendable {
     var completedDigests: [String]
     var receipts: [UploadReceipt]
@@ -519,13 +514,19 @@ public final class CommandDispatcher: @unchecked Sendable {
             guard let actionRaw = args["action"], let action = HotkeyAction(rawValue: actionRaw) else {
                 return missingArg(cmd: cmd, arg: "action")
             }
-            guard let shortcut = args["shortcut"], !shortcut.isEmpty else {
+            let clearRequested = args["clear"]?.lowercased() == "true"
+            let providedShortcut = args["shortcut"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clearRequested && providedShortcut == nil {
                 return missingArg(cmd: cmd, arg: "shortcut")
             }
             struct UpdatedDTO: Codable { let binding: HotkeyBinding?; let conflicts: [HotkeyConflict] }
             let dto = lock.withLock { () -> UpdatedDTO in
                 hotkeys = Self.loadHotkeys(from: hotkeysURL)
-                hotkeys.updateBinding(action: action, shortcut: shortcut)
+                if clearRequested || (providedShortcut?.isEmpty == true) {
+                    hotkeys.clearBinding(action: action)
+                } else if let shortcut = providedShortcut {
+                    hotkeys.updateBinding(action: action, shortcut: shortcut)
+                }
                 Self.saveHotkeys(hotkeys, to: hotkeysURL)
                 return UpdatedDTO(binding: hotkeys.binding(for: action), conflicts: hotkeys.detectConflicts())
             }
@@ -1671,10 +1672,7 @@ public final class CommandDispatcher: @unchecked Sendable {
               let profile = try? JSONDecoder().decode(PersistedHotkeyProfile.self, from: data) else {
             return registry
         }
-        registry.applyPreset(profile.preset)
-        for binding in profile.bindings {
-            registry.updateBinding(action: binding.action, shortcut: binding.displayString)
-        }
+        registry.restore(from: profile)
         return registry
     }
 

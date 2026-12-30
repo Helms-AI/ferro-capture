@@ -503,4 +503,31 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertEqual(blockedMicRecord.error?.code, "PERMISSION_MICROPHONE_REQUIRED")
         XCTAssertTrue(blockedMicRecord.error?.fixCommand?.contains("Privacy_Microphone") == true)
     }
+
+    func testCliHotkeysSetClearPersistsEmptyBinding() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-hk-clear-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+
+        let clearFlagResp = dispatcher.dispatch(command: "hotkeys-set", args: ["action": "decode_qr", "clear": "true"])
+        XCTAssertTrue(clearFlagResp.ok, clearFlagResp.toJSONString())
+
+        let clearEmptyResp = dispatcher.dispatch(command: "hotkeys-set", args: ["action": "pin_clipboard", "shortcut": ""])
+        XCTAssertTrue(clearEmptyResp.ok, clearEmptyResp.toJSONString())
+
+        let reloaded = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+        let listResp = reloaded.dispatch(command: "hotkeys-list", args: [:])
+        XCTAssertTrue(listResp.ok)
+
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(listResp.toJSONString().utf8)) as? [String: Any])
+        let data = try XCTUnwrap(obj["data"] as? [String: Any])
+        let bindings = try XCTUnwrap(data["bindings"] as? [[String: Any]])
+        let decodeQr = bindings.first { ($0["action"] as? String) == "decode_qr" }
+        let pinClipboard = bindings.first { ($0["action"] as? String) == "pin_clipboard" }
+        XCTAssertEqual(decodeQr?["displayString"] as? String, "")
+        XCTAssertEqual(pinClipboard?["displayString"] as? String, "")
+    }
 }

@@ -287,7 +287,14 @@ final class TrayMenuController: NSObject {
         hotkeyManager.onAction = { [weak self] action in
             self?.handleHotkeyAction(action)
         }
-        hotkeyManager.register(registry: model.hotkeys)
+        hotkeyManager.onPipelineAction = { [weak self] pipeId in
+            self?.handlePipelineShortcut(id: pipeId)
+        }
+        hotkeyManager.onRegistrationChanged = { [weak model] in
+            model?.syncHotkeyRegistrationStates()
+        }
+        hotkeyManager.register(registry: model.hotkeys, pipelines: model.pipelines)
+        model.syncHotkeyRegistrationStates()
         rebuildMenu()
         startAuditWatcher()
         startWindowLifecycleObserver()
@@ -463,6 +470,12 @@ final class TrayMenuController: NSObject {
         dispatchAction(id: action.rawValue, label: action.title)
     }
 
+    private func handlePipelineShortcut(id: String) {
+        guard let model else { return }
+        guard let pipe = model.pipelines.first(where: { $0.id == id && $0.enabled }) else { return }
+        model.runPipeline(pipe)
+    }
+
     private func configureStatusButton() {
         guard let button = statusItem.button else { return }
         let symbol = (model?.isRecording == true) ? "record.circle.fill" : "viewfinder"
@@ -496,7 +509,7 @@ final class TrayMenuController: NSObject {
         case "capture_scroll":
             model.triggerScrollStitch()
         case "repeat_last_region":
-            if let rect = lastRegionRect {
+            if let rect = model.lastCapturedRegionRect ?? lastRegionRect {
                 model.captureRegionRect(rect, runOcr: false, pinResult: false)
             } else {
                 presentRegionCaptureOverlay(actionTitle: "Repeat Last Region")
@@ -527,8 +540,7 @@ final class TrayMenuController: NSObject {
             model.toggleMicrophone()
             rebuildMenu()
         case "ask_ai_region":
-            model.navigate("ai_studio")
-            openMainWindow()
+            model.triggerAskAiRegionCapture()
         case "grab_text_ocr":
             model.triggerDirectOcrCapture()
         case "decode_qr":
@@ -538,13 +550,7 @@ final class TrayMenuController: NSObject {
         case "ruler_color_picker":
             model.openPixelRulerOverlay()
         case "hide_desktop_icons":
-            let hidden = CaptureEngine.toggleDesktopIcons()
-            if model.hideDesktopIcons != hidden {
-                model.toggleHideDesktopIcons()
-            } else {
-                model.statusNotice = hidden ? "Desktop icons hidden" : "Desktop icons visible"
-                rebuildMenu()
-            }
+            model.toggleHideDesktopIcons()
         case "open_vault", "recent_captures":
             model.navigate("vault")
             openMainWindow()
@@ -554,9 +560,17 @@ final class TrayMenuController: NSObject {
             } else {
                 model.statusNotice = "Vault is empty — capture something first"
             }
-        case "run_pipeline", "run_pipeline_safe_share":
+        case "run_pipeline":
             model.navigate("pipelines")
             openMainWindow()
+        case "run_pipeline_safe_share":
+            if let target = model.pipelines.first(where: { $0.id == "share-safe-capture" && $0.enabled })
+                ?? model.pipelines.first(where: \.enabled) {
+                model.runPipeline(target)
+            } else {
+                model.navigate("pipelines")
+                openMainWindow()
+            }
         case "save_target":
             model.navigate("settings_storage")
             openMainWindow()
