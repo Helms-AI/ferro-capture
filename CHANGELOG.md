@@ -33,11 +33,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - **Initial `v0.2.0` Foundation (PR #2–#12):**
   - Pure-Ferro MVU core (`ferro-capture-core`: `100.1 KB` / `102,528 B` macOS arm64, `118.7 KB` / `121,592 B` Linux aarch64, `112.9 KB` / `115,651 B` Win64 — all `< 250 KB`), 6 `@ferro/theme@1` themes, 23 global hotkeys, 4-transport `FerroCaptureAcp` engine, `plugin/` (11 valid JSON manifests, `35` macOS CLI/MCP commands), full `AppSettingsStore` + `SMAppService`, storage upload parity (chunked upload, folders, share links), Capture Hub live overlays, Image/Video Studios, Vault, Pipeline Builder, and cross-platform CI verification script (`scripts/verify-crossplatform-ci.sh`).
 
-### Release Checklist (`v0.2.0`)
-1. Merge `docs/stage4b-permissions-rss-sync` (this PR) into `develop`.
-2. Verify `VERSION` (`0.2.0`), `CHANGELOG.md`, `plugin/` manifests (`0.2.0` lockstep), and CLI `version` outputs match.
-3. Run `bash scripts/ratchet-completeness.sh --verbose` (`0`, 34/34 PASS), `node .rules/sync.mjs --check`, `sh scripts/verify-crossplatform-ci.sh`, and live macOS QA (verified `e59ed10`: `12/12` screens `0.0 pt` top-bar drift, `cy = 25.0 pt`, empty states, Open With PNG/MP4, `Test MCP healthy · 35 tools · 80 ms`, `137.6 MB` app RSS / `1.3 MB` core RSS / `0.0%` CPU).
-4. Populate GitHub Actions Secrets when ready (currently `no secrets found`; `googleDrive` & `googlePhotos` verified `Connected` on macOS via local build-time config).
-5. Build signed release bundle on macOS using `FERRO_CODESIGN_IDENTITY="<Developer ID Application: ...>"` (defaults to `-` ad-hoc for CI; set a stable local or Developer ID certificate to preserve TCC permissions across rebuilds) and notarize (pending operator approval).
-6. Cut `release/v0.2.0` from `develop`, merge to `main`, tag `v0.2.0` (pending operator approval), verify CI green (including `ferro / vendor`), and back-merge `main` into `develop`.
-7. Complete native WinUI 3 MSIX build & GUI smoke once authorized SSH/RDP access to `win11-ide` is provided.
+### Known Limitations & Post-Release Notes
+- **macOS signing:** Release archive `ferro-capture-0.2.0-macos-arm64.zip` is ad-hoc signed (`codesign --sign -`). Set `FERRO_CODESIGN_IDENTITY="<Developer ID Application: ...>"` when building with a Developer ID certificate to enable notarization and preserve macOS TCC grants across upgrades.
+- **Google OAuth:** Google Drive and Google Photos are active out of the box via build-time `FERRO_OAUTH_GOOGLE_*` injection (`FerroOAuthApps` configured via GitHub Actions Secrets). Microsoft OneDrive, Dropbox, and Box display `Coming Soon` until configured.
+- **Windows WinUI 3:** Full project structure, rolling replay, segmented pause/resume, native `Windows.Media.Ocr` path, and `WindowsCliMcpHost` pass `9/9` portable `.NET 8` xUnit tests; native MSIX GUI packaging awaits live `win11-ide` VM verification.
