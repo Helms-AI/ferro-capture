@@ -453,7 +453,7 @@ final class TrayMenuController: NSObject {
     func presentRegionCaptureOverlay(actionTitle: String = "Region Capture") {
         guard let model else { return }
         guard model.ensurePermissions(for: .stillCapture, actionTitle: actionTitle) else { return }
-        model.openInteractiveRegionCapture(initialRect: lastRegionRect) { [weak self] action in
+        model.openInteractiveRegionCapture(initialRect: nil) { [weak self] action in
             self?.handleRegionOverlayAction(action)
         }
     }
