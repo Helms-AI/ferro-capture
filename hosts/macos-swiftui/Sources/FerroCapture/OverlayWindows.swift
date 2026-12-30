@@ -107,17 +107,50 @@ final class SnapshotPixelBuffer: @unchecked Sendable {
     }
 
     func cropPatch(normalizedX: CGFloat, normalizedY: CGFloat, cols: Int = 19, rows: Int = 13) -> CGImage? {
+        guard cols > 0, rows > 0 else { return nil }
         let cx = min(pixelWidth - 1, max(0, Int((normalizedX * CGFloat(pixelWidth)).rounded(.down))))
         let cy = min(pixelHeight - 1, max(0, Int((normalizedY * CGFloat(pixelHeight)).rounded(.down))))
-        let originX = min(max(0, cx - cols / 2), max(0, pixelWidth - cols))
-        let originY = min(max(0, cy - rows / 2), max(0, pixelHeight - rows))
-        let cropRect = CGRect(
-            x: originX,
-            y: originY,
-            width: min(cols, pixelWidth - originX),
-            height: min(rows, pixelHeight - originY)
-        )
-        return cgImage.cropping(to: cropRect)
+        let wantedX = cx - cols / 2
+        let wantedY = cy - rows / 2
+
+        // Fast path when fully inside image bounds.
+        if wantedX >= 0 && wantedY >= 0 && wantedX + cols <= pixelWidth && wantedY + rows <= pixelHeight {
+            return cgImage.cropping(to: CGRect(x: wantedX, y: wantedY, width: cols, height: rows))
+        }
+
+        // Edge-exact path: pad out-of-bounds pixels with dark canvas so the target pixel stays centered.
+        let srcMinX = max(0, wantedX)
+        let srcMinY = max(0, wantedY)
+        let srcMaxX = min(pixelWidth, wantedX + cols)
+        let srcMaxY = min(pixelHeight, wantedY + rows)
+        let srcW = srcMaxX - srcMinX
+        let srcH = srcMaxY - srcMinY
+        guard srcW > 0, srcH > 0,
+              let cropped = cgImage.cropping(to: CGRect(x: srcMinX, y: srcMinY, width: srcW, height: srcH)) else {
+            return nil
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: cols,
+            height: rows,
+            bitsPerComponent: 8,
+            bytesPerRow: cols * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return cropped
+        }
+        ctx.setFillColor(red: 0.043, green: 0.055, blue: 0.078, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: cols, height: rows))
+        // CGContext uses bottom-left origin; flip destination Y relative to top-left patch coordinates.
+        let dstX = srcMinX - wantedX
+        let dstTopY = srcMinY - wantedY
+        let dstBottomY = rows - dstTopY - srcH
+        ctx.draw(cropped, in: CGRect(x: dstX, y: dstBottomY, width: srcW, height: srcH))
+        return ctx.makeImage() ?? cropped
     }
 }
 
@@ -131,6 +164,8 @@ final class OverlayWindowManager {
     private var shelfPanel: NSPanel?
     private var regionPanel: NSPanel?
     private var regionKeyMonitor: Any?
+    private var regionMouseMonitor: Any?
+    private var isCrosshairCursorPushed = false
     private var scrollingPanel: NSPanel?
     private var scrollingState: ScrollingHudState?
     private var webcamPanel: NSPanel?
@@ -188,11 +223,16 @@ final class OverlayWindowManager {
             .map { CGDirectDisplayID($0.uint32Value) } ?? CGMainDisplayID()
         let quartzBounds = CGDisplayBounds(displayID)
         let windows = CaptureEngine.discoverWindows(limit: 40)
+        let initialCursor = RegionSelectionGeometry.cocoaToOverlayPoint(
+            mouseLocation: NSEvent.mouseLocation,
+            screenFrame: screen.frame
+        )
 
         let state = RegionOverlayState(
             screenSize: screen.frame.size,
             quartzOrigin: quartzBounds.origin,
             windows: windows,
+            initialCursor: initialCursor,
             initialRect: initialRect,
             initialSnapshot: screenSnapshot.flatMap { SnapshotPixelBuffer(cgImage: $0) }
         )
@@ -230,6 +270,12 @@ final class OverlayWindowManager {
         regionPanel = panel
 
         installRegionKeyMonitor(state: state, onAction: emit)
+        installRegionMouseMonitor(state: state, screenFrame: screen.frame)
+
+        if !isCrosshairCursorPushed {
+            NSCursor.crosshair.push()
+            isCrosshairCursorPushed = true
+        }
 
         if state.snapshot == nil {
             Task { @MainActor [weak self, weak state] in
@@ -249,14 +295,34 @@ final class OverlayWindowManager {
     }
 
     func dismissRegionCaptureOverlay() {
+        if let monitor = regionMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            regionMouseMonitor = nil
+        }
         if let monitor = regionKeyMonitor {
             NSEvent.removeMonitor(monitor)
             regionKeyMonitor = nil
+        }
+        if isCrosshairCursorPushed {
+            NSCursor.pop()
+            isCrosshairCursorPushed = false
         }
         if let panel = regionPanel {
             panel.orderOut(nil)
             panel.close()
             regionPanel = nil
+        }
+    }
+
+    private func installRegionMouseMonitor(state: RegionOverlayState, screenFrame: CGRect) {
+        regionMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak state] event in
+            guard let state else { return event }
+            let local = RegionSelectionGeometry.cocoaToOverlayPoint(
+                mouseLocation: NSEvent.mouseLocation,
+                screenFrame: screenFrame
+            )
+            state.onHover(at: local)
+            return event
         }
     }
 
@@ -281,11 +347,8 @@ final class OverlayWindowManager {
                 onAction(.colorCopied(formatted: copied.formatted, formats: copied.formats))
                 return nil
             case kVK_Return, kVK_ANSI_KeypadEnter:
-                let rect = state.activeQuartzRect()
-                if rect.width >= 4 && rect.height >= 4 {
+                if let rect = state.activeQuartzRect() {
                     onAction(.capture(rect: rect))
-                } else {
-                    onAction(.cancel)
                 }
                 return nil
             default:
@@ -988,22 +1051,17 @@ final class OverlayWindowManager {
     }
 }
 
-// MARK: - Region Capture Overlay State & View (Matches `02-region-capture.png`)
+// MARK: - Region Capture Overlay State & View (Crosshair Aim → Expand → Persistent Offset Loupe)
 
 @Observable
 @MainActor
 private final class RegionOverlayState {
-    enum Handle: CaseIterable {
-        case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
-    }
-
     let screenSize: CGSize
     let quartzOrigin: CGPoint
     let windows: [WindowDescriptor]
 
+    var machine: RegionSelectionMachine
     var snapshot: SnapshotPixelBuffer?
-    var selection: CGRect
-    var cursorLocation: CGPoint
     var windowSnapEnabled: Bool = false
     var hoveredWindowLabel: String?
     var colorFormat: ColorCopyFormat = .hex
@@ -1011,20 +1069,15 @@ private final class RegionOverlayState {
     var loupePatch: CGImage?
     var copiedBanner: String?
 
-    private var dragMode: DragMode?
-    private var dragStartPoint: CGPoint = .zero
-    private var dragStartRect: CGRect = .zero
-
-    private enum DragMode {
-        case drawNew
-        case move
-        case resize(Handle)
-    }
+    var selection: CGRect? { machine.selection }
+    var phase: RegionSelectionPhase { machine.phase }
+    var cursorLocation: CGPoint { machine.cursorLocation }
 
     init(
         screenSize: CGSize,
         quartzOrigin: CGPoint,
         windows: [WindowDescriptor],
+        initialCursor: CGPoint,
         initialRect: CGRect?,
         initialSnapshot: SnapshotPixelBuffer?
     ) {
@@ -1032,32 +1085,28 @@ private final class RegionOverlayState {
         self.quartzOrigin = quartzOrigin
         self.windows = windows
         self.snapshot = initialSnapshot
-
-        let resolvedSelection: CGRect
-        if let initialRect {
-            resolvedSelection = initialRect.standardized
-        } else {
-            let w = min(920, screenSize.width * 0.64)
-            let h = min(540, screenSize.height * 0.62)
-            resolvedSelection = CGRect(
-                x: ((screenSize.width - w) * 0.5).rounded(),
-                y: ((screenSize.height - h) * 0.44).rounded(),
-                width: w.rounded(),
-                height: h.rounded()
-            )
-        }
-        self.selection = resolvedSelection
-        self.cursorLocation = CGPoint(x: resolvedSelection.maxX + 20, y: resolvedSelection.maxY - 20)
+        self.machine = RegionSelectionMachine(
+            screenSize: screenSize,
+            initialCursor: initialCursor,
+            initialRect: initialRect
+        )
         refreshLoupeSample()
     }
 
-    func activeQuartzRect() -> CGRect {
-        let std = selection.standardized
+    func activeQuartzRect() -> CGRect? {
+        guard let sel = machine.activeRect() else { return nil }
         return CGRect(
-            x: (quartzOrigin.x + std.origin.x).rounded(),
-            y: (quartzOrigin.y + std.origin.y).rounded(),
-            width: max(1, std.size.width.rounded()),
-            height: max(1, std.size.height.rounded())
+            x: (quartzOrigin.x + sel.origin.x).rounded(),
+            y: (quartzOrigin.y + sel.origin.y).rounded(),
+            width: max(1, sel.size.width.rounded()),
+            height: max(1, sel.size.height.rounded())
+        )
+    }
+
+    func cursorQuartzPoint() -> CGPoint {
+        CGPoint(
+            x: (quartzOrigin.x + cursorLocation.x).rounded(),
+            y: (quartzOrigin.y + cursorLocation.y).rounded()
         )
     }
 
@@ -1067,6 +1116,7 @@ private final class RegionOverlayState {
             snapToWindow(at: cursorLocation)
         } else {
             hoveredWindowLabel = nil
+            machine.clearSelection()
         }
     }
 
@@ -1090,55 +1140,29 @@ private final class RegionOverlayState {
     }
 
     func onHover(at point: CGPoint) {
-        cursorLocation = clampToScreen(point)
+        machine.moveCursor(to: point)
         refreshLoupeSample()
-        if windowSnapEnabled && dragMode == nil {
-            snapToWindow(at: cursorLocation)
+        if windowSnapEnabled, case .dragging = machine.phase {
+            return
+        }
+        if windowSnapEnabled {
+            snapToWindow(at: machine.cursorLocation)
         }
     }
 
     func onDragChanged(start: CGPoint, current: CGPoint) {
-        let clamped = clampToScreen(current)
-        cursorLocation = clamped
+        let wasSelected = machine.phase == .selected
+        machine.dragChanged(start: start, current: current)
         refreshLoupeSample()
-
-        if dragMode == nil {
-            dragStartPoint = clampToScreen(start)
-            dragStartRect = selection
-            if let handle = hitHandle(at: dragStartPoint) {
-                dragMode = .resize(handle)
-            } else if selection.contains(dragStartPoint) {
-                dragMode = .move
-            } else {
-                dragMode = .drawNew
-            }
-        }
-
-        let dx = clamped.x - dragStartPoint.x
-        let dy = clamped.y - dragStartPoint.y
-        switch dragMode {
-        case .drawNew:
-            let rect = CGRect(
-                x: min(dragStartPoint.x, clamped.x),
-                y: min(dragStartPoint.y, clamped.y),
-                width: abs(dx),
-                height: abs(dy)
-            )
-            selection = clampRect(rect)
+        if case .dragging = machine.phase, wasSelected || windowSnapEnabled {
             windowSnapEnabled = false
             hoveredWindowLabel = nil
-        case .move:
-            let moved = dragStartRect.offsetBy(dx: dx, dy: dy)
-            selection = clampOrigin(moved)
-        case .resize(let handle):
-            selection = resizeRect(dragStartRect, handle: handle, dx: dx, dy: dy)
-        case nil:
-            break
         }
     }
 
     func onDragEnded() {
-        dragMode = nil
+        machine.dragEnded()
+        refreshLoupeSample()
     }
 
     func refreshLoupeSample() {
@@ -1166,86 +1190,8 @@ private final class RegionOverlayState {
             width: CGFloat(match.width),
             height: CGFloat(match.height)
         )
-        selection = clampRect(localRect)
+        machine.setSnappedSelection(localRect)
         hoveredWindowLabel = match.title.isEmpty ? match.ownerName : "\(match.ownerName) · \(match.title)"
-    }
-
-    private func hitHandle(at point: CGPoint) -> Handle? {
-        let tolerance: CGFloat = 10
-        for handle in Handle.allCases {
-            let hp = handlePoint(for: handle, in: selection)
-            if abs(point.x - hp.x) <= tolerance && abs(point.y - hp.y) <= tolerance {
-                return handle
-            }
-        }
-        return nil
-    }
-
-    func handlePoint(for handle: Handle, in r: CGRect) -> CGPoint {
-        switch handle {
-        case .topLeft: return CGPoint(x: r.minX, y: r.minY)
-        case .top: return CGPoint(x: r.midX, y: r.minY)
-        case .topRight: return CGPoint(x: r.maxX, y: r.minY)
-        case .right: return CGPoint(x: r.maxX, y: r.midY)
-        case .bottomRight: return CGPoint(x: r.maxX, y: r.maxY)
-        case .bottom: return CGPoint(x: r.midX, y: r.maxY)
-        case .bottomLeft: return CGPoint(x: r.minX, y: r.maxY)
-        case .left: return CGPoint(x: r.minX, y: r.midY)
-        }
-    }
-
-    private func resizeRect(_ rect: CGRect, handle: Handle, dx: CGFloat, dy: CGFloat) -> CGRect {
-        var minX = rect.minX
-        var maxX = rect.maxX
-        var minY = rect.minY
-        var maxY = rect.maxY
-        switch handle {
-        case .topLeft: minX += dx; minY += dy
-        case .top: minY += dy
-        case .topRight: maxX += dx; minY += dy
-        case .right: maxX += dx
-        case .bottomRight: maxX += dx; maxY += dy
-        case .bottom: maxY += dy
-        case .bottomLeft: minX += dx; maxY += dy
-        case .left: minX += dx
-        }
-        let minSize: CGFloat = 16
-        if maxX - minX < minSize {
-            if handle == .left || handle == .topLeft || handle == .bottomLeft {
-                minX = maxX - minSize
-            } else {
-                maxX = minX + minSize
-            }
-        }
-        if maxY - minY < minSize {
-            if handle == .top || handle == .topLeft || handle == .topRight {
-                minY = maxY - minSize
-            } else {
-                maxY = minY + minSize
-            }
-        }
-        return clampRect(CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY))
-    }
-
-    private func clampToScreen(_ p: CGPoint) -> CGPoint {
-        CGPoint(
-            x: min(screenSize.width, max(0, p.x)),
-            y: min(screenSize.height, max(0, p.y))
-        )
-    }
-
-    private func clampRect(_ r: CGRect) -> CGRect {
-        let minX = max(0, min(screenSize.width - 1, r.minX))
-        let minY = max(0, min(screenSize.height - 1, r.minY))
-        let maxX = max(minX + 1, min(screenSize.width, r.maxX))
-        let maxY = max(minY + 1, min(screenSize.height, r.maxY))
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-
-    private func clampOrigin(_ r: CGRect) -> CGRect {
-        let x = max(0, min(screenSize.width - r.width, r.origin.x))
-        let y = max(0, min(screenSize.height - r.height, r.origin.y))
-        return CGRect(origin: CGPoint(x: x, y: y), size: r.size)
     }
 }
 
@@ -1254,14 +1200,21 @@ private struct RegionCaptureOverlayView: View {
     let state: RegionOverlayState
     let onAction: @MainActor (RegionOverlayAction) -> Void
 
+    private static let loupeCardSize = CGSize(width: 166, height: 178)
+
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             let sel = state.selection
             let qRect = state.activeQuartzRect()
+            let isAiming = state.phase == .aiming
+            let isDragging: Bool = {
+                if case .dragging = state.phase { return true }
+                return false
+            }()
 
             ZStack(alignment: .topLeading) {
-                // Live display backdrop when available so the cutout shows sharp unblurred screen pixels.
+                // Live display backdrop when available so pixels inside the cutout & loupe stay sharp.
                 if let snapshot = state.snapshot {
                     Image(decorative: snapshot.cgImage, scale: 1.0)
                         .resizable()
@@ -1269,34 +1222,46 @@ private struct RegionCaptureOverlayView: View {
                         .frame(width: size.width, height: size.height)
                 }
 
-                // Dim mask outside the active selection rect (even-odd hole cutout).
+                // Interactive crosshair / expanding region layer.
                 Canvas { context, canvasSize in
-                    var mask = Path()
-                    mask.addRect(CGRect(origin: .zero, size: canvasSize))
-                    mask.addRect(sel)
-                    context.fill(mask, with: .color(Color.black.opacity(0.46)), style: FillStyle(eoFill: true))
+                    if let sel {
+                        // Dim outside the active selection rect (even-odd hole cutout).
+                        var mask = Path()
+                        mask.addRect(CGRect(origin: .zero, size: canvasSize))
+                        mask.addRect(sel)
+                        context.fill(mask, with: .color(Color.black.opacity(0.46)), style: FillStyle(eoFill: true))
 
-                    // Full-span crosshair guidelines aligned to selection edges.
-                    var guides = Path()
-                    guides.move(to: CGPoint(x: sel.minX, y: 0))
-                    guides.addLine(to: CGPoint(x: sel.minX, y: canvasSize.height))
-                    guides.move(to: CGPoint(x: sel.maxX, y: 0))
-                    guides.addLine(to: CGPoint(x: sel.maxX, y: canvasSize.height))
-                    guides.move(to: CGPoint(x: 0, y: sel.minY))
-                    guides.addLine(to: CGPoint(x: canvasSize.width, y: sel.minY))
-                    guides.move(to: CGPoint(x: 0, y: sel.maxY))
-                    guides.addLine(to: CGPoint(x: canvasSize.width, y: sel.maxY))
-                    context.stroke(guides, with: .color(theme.accent.opacity(0.55)), lineWidth: 1)
+                        // Full-span crosshair guidelines aligned to selection edges.
+                        var guides = Path()
+                        guides.move(to: CGPoint(x: sel.minX, y: 0))
+                        guides.addLine(to: CGPoint(x: sel.minX, y: canvasSize.height))
+                        guides.move(to: CGPoint(x: sel.maxX, y: 0))
+                        guides.addLine(to: CGPoint(x: sel.maxX, y: canvasSize.height))
+                        guides.move(to: CGPoint(x: 0, y: sel.minY))
+                        guides.addLine(to: CGPoint(x: canvasSize.width, y: sel.minY))
+                        guides.move(to: CGPoint(x: 0, y: sel.maxY))
+                        guides.addLine(to: CGPoint(x: canvasSize.width, y: sel.maxY))
+                        context.stroke(guides, with: .color(theme.accent.opacity(0.55)), lineWidth: 1)
 
-                    // Crisp selection border.
-                    context.stroke(Path(sel), with: .color(theme.accent), lineWidth: 1.5)
+                        // Crisp selection border.
+                        context.stroke(Path(sel), with: .color(theme.accent), lineWidth: 1.5)
 
-                    // 8 white square resize handles.
-                    for handle in RegionOverlayState.Handle.allCases {
-                        let hp = state.handlePoint(for: handle, in: sel)
-                        let handleRect = CGRect(x: hp.x - 3.5, y: hp.y - 3.5, width: 7, height: 7)
-                        context.fill(Path(handleRect), with: .color(theme.textPrimary))
-                        context.stroke(Path(handleRect), with: .color(theme.accent), lineWidth: 1)
+                        if isDragging {
+                            // Crisp live crosshair accent at the expanding cursor corner.
+                            drawTargetReticle(at: state.cursorLocation, in: &context, canvasSize: canvasSize, fullSpan: false)
+                        } else {
+                            // 8 white square resize handles when locked in .selected.
+                            for handle in RegionResizeHandle.allCases {
+                                let hp = RegionSelectionGeometry.handlePoint(for: handle, in: sel)
+                                let handleRect = CGRect(x: hp.x - 3.5, y: hp.y - 3.5, width: 7, height: 7)
+                                context.fill(Path(handleRect), with: .color(theme.textPrimary))
+                                context.stroke(Path(handleRect), with: .color(theme.accent), lineWidth: 1)
+                            }
+                        }
+                    } else {
+                        // Aiming phase: light scrim + full-screen mouse-following crosshair with open center gap.
+                        context.fill(Path(CGRect(origin: .zero, size: canvasSize)), with: .color(Color.black.opacity(0.24)))
+                        drawTargetReticle(at: state.cursorLocation, in: &context, canvasSize: canvasSize, fullSpan: true)
                     }
                 }
                 .contentShape(Rectangle())
@@ -1315,13 +1280,17 @@ private struct RegionCaptureOverlayView: View {
                     }
                 }
 
-                // Top HUD Strip matching `02-region-capture.png`.
+                // Top HUD Strip.
                 HStack(spacing: 12) {
                     HStack(spacing: 8) {
                         Text("FerroCapture")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(theme.textPrimary)
-                        Text(state.windowSnapEnabled ? "Smart Window Snap Active" : "Region Selection Active")
+                        Text(
+                            state.windowSnapEnabled
+                                ? "Smart Window Snap Active"
+                                : (isAiming ? "Crosshair Aiming · Click & drag to select region" : "Region Selection Active")
+                        )
                             .font(.system(size: 12))
                             .foregroundStyle(theme.textSecondary)
                     }
@@ -1329,7 +1298,7 @@ private struct RegionCaptureOverlayView: View {
                     Text(
                         state.windowSnapEnabled
                             ? "Space for Freeform · C Copy Color · Esc to Cancel"
-                            : "Press Space for Window · Esc to Cancel"
+                            : "Space Window · C Copy Color · Esc Cancel"
                     )
                     .font(theme.monoFont(11))
                     .foregroundStyle(theme.textSecondary)
@@ -1342,57 +1311,172 @@ private struct RegionCaptureOverlayView: View {
                     Rectangle().fill(theme.borderSubtle.opacity(0.7)).frame(height: 1)
                 }
 
-                // Floating live coordinate & dimension badge above selection rect.
-                dimensionBadge(qRect: qRect)
-                    .position(badgePosition(for: sel, in: size))
-                    .allowsHitTesting(false)
+                // Floating live coordinate & dimension badge above/below active selection rect.
+                if let sel, let qRect {
+                    dimensionBadge(qRect: qRect)
+                        .position(badgePosition(for: sel, in: size))
+                        .animation(nil, value: sel)
+                        .allowsHitTesting(false)
+                }
 
-                // 8× Pixel Magnifier Loupe following cursor (auto-clamped to viewport).
+                // Persistent 8× Pixel Magnifier Loupe positioned strictly outside mouse clearance & selection.
                 magnifierLoupe
-                    .position(loupePosition(near: state.cursorLocation, selection: sel, in: size))
+                    .position(
+                        RegionSelectionGeometry.loupeCenter(
+                            cursor: state.cursorLocation,
+                            selection: sel,
+                            cardSize: Self.loupeCardSize,
+                            screenSize: size,
+                            mouseClearance: 34
+                        )
+                    )
+                    .animation(nil, value: state.cursorLocation)
                     .allowsHitTesting(false)
 
-                // Bottom floating action bar matching `02-region-capture.png`.
+                // Bottom floating strip: minimal aiming hint or full action bar once selected.
                 VStack {
                     Spacer()
-                    HStack(spacing: 6) {
-                        overlayActionButton("Capture", isPrimary: true) {
-                            onAction(.capture(rect: qRect))
+                    if state.phase == .selected, let qRect {
+                        HStack(spacing: 6) {
+                            overlayActionButton("Capture", isPrimary: true) {
+                                onAction(.capture(rect: qRect))
+                            }
+                            overlayActionButton("Record") {
+                                onAction(.record(rect: qRect))
+                            }
+                            overlayActionButton("GIF") {
+                                onAction(.gif(rect: qRect))
+                            }
+                            overlayActionButton("Scrolling") {
+                                onAction(.scrolling(rect: qRect))
+                            }
+                            overlayActionButton("OCR") {
+                                onAction(.ocr(rect: qRect))
+                            }
+                            overlayActionButton("Pin") {
+                                onAction(.pin(rect: qRect))
+                            }
+                            Rectangle()
+                                .fill(theme.borderSubtle)
+                                .frame(width: 1, height: 18)
+                                .padding(.horizontal, 2)
+                            overlayActionButton("Cancel") {
+                                onAction(.cancel)
+                            }
                         }
-                        overlayActionButton("Record") {
-                            onAction(.record(rect: qRect))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                        .padding(.bottom, 22)
+                        .onHover { hovering in
+                            if hovering {
+                                NSCursor.arrow.set()
+                            } else {
+                                NSCursor.crosshair.set()
+                            }
                         }
-                        overlayActionButton("GIF") {
-                            onAction(.gif(rect: qRect))
+                    } else if isAiming {
+                        HStack(spacing: 10) {
+                            Text("Drag anywhere to select · Space Window · Esc Cancel")
+                                .font(theme.monoFont(11))
+                                .foregroundStyle(theme.textSecondary)
+                            overlayActionButton("Cancel") {
+                                onAction(.cancel)
+                            }
                         }
-                        overlayActionButton("Scrolling") {
-                            onAction(.scrolling(rect: qRect))
-                        }
-                        overlayActionButton("OCR") {
-                            onAction(.ocr(rect: qRect))
-                        }
-                        overlayActionButton("Pin") {
-                            onAction(.pin(rect: qRect))
-                        }
-                        Rectangle()
-                            .fill(theme.borderSubtle)
-                            .frame(width: 1, height: 18)
-                            .padding(.horizontal, 2)
-                        overlayActionButton("Cancel") {
-                            onAction(.cancel)
+                        .padding(.leading, 14)
+                        .padding(.trailing, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.94)))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.4), radius: 12, y: 5)
+                        .padding(.bottom, 22)
+                        .onHover { hovering in
+                            if hovering {
+                                NSCursor.arrow.set()
+                            } else {
+                                NSCursor.crosshair.set()
+                            }
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
-                    .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
-                    .padding(.bottom, 22)
                 }
                 .frame(maxWidth: .infinity)
             }
         }
         .ignoresSafeArea()
+    }
+
+    private func drawTargetReticle(
+        at point: CGPoint,
+        in context: inout GraphicsContext,
+        canvasSize: CGSize,
+        fullSpan: Bool
+    ) {
+        let gap: CGFloat = 6
+        let arm: CGFloat = 18
+
+        var contrastPath = Path()
+        var accentPath = Path()
+
+        let minX = fullSpan ? 0 : max(0, point.x - arm)
+        let maxX = fullSpan ? canvasSize.width : min(canvasSize.width, point.x + arm)
+        let minY = fullSpan ? 0 : max(0, point.y - arm)
+        let maxY = fullSpan ? canvasSize.height : min(canvasSize.height, point.y + arm)
+
+        // Horizontal arms leaving open gap around target pixel.
+        if point.x - gap > minX {
+            contrastPath.move(to: CGPoint(x: minX, y: point.y))
+            contrastPath.addLine(to: CGPoint(x: point.x - gap, y: point.y))
+            accentPath.move(to: CGPoint(x: minX, y: point.y))
+            accentPath.addLine(to: CGPoint(x: point.x - gap, y: point.y))
+        }
+        if point.x + gap < maxX {
+            contrastPath.move(to: CGPoint(x: point.x + gap, y: point.y))
+            contrastPath.addLine(to: CGPoint(x: maxX, y: point.y))
+            accentPath.move(to: CGPoint(x: point.x + gap, y: point.y))
+            accentPath.addLine(to: CGPoint(x: maxX, y: point.y))
+        }
+        // Vertical arms leaving open gap around target pixel.
+        if point.y - gap > minY {
+            contrastPath.move(to: CGPoint(x: point.x, y: minY))
+            contrastPath.addLine(to: CGPoint(x: point.x, y: point.y - gap))
+            accentPath.move(to: CGPoint(x: point.x, y: minY))
+            accentPath.addLine(to: CGPoint(x: point.x, y: point.y - gap))
+        }
+        if point.y + gap < maxY {
+            contrastPath.move(to: CGPoint(x: point.x, y: point.y + gap))
+            contrastPath.addLine(to: CGPoint(x: point.x, y: maxY))
+            accentPath.move(to: CGPoint(x: point.x, y: point.y + gap))
+            accentPath.addLine(to: CGPoint(x: point.x, y: maxY))
+        }
+
+        // Dark/white outer contrast backing so crosshair stays crisp over any background.
+        context.stroke(contrastPath, with: .color(Color.black.opacity(0.65)), lineWidth: 2.5)
+        context.stroke(accentPath, with: .color(theme.accent.opacity(0.95)), lineWidth: 1.0)
+
+        // Small open target corner ticks framing the exact start pixel.
+        let r: CGFloat = gap + 4
+        let t: CGFloat = 4
+        var ticks = Path()
+        ticks.move(to: CGPoint(x: point.x - r, y: point.y - r + t))
+        ticks.addLine(to: CGPoint(x: point.x - r, y: point.y - r))
+        ticks.addLine(to: CGPoint(x: point.x - r + t, y: point.y - r))
+
+        ticks.move(to: CGPoint(x: point.x + r - t, y: point.y - r))
+        ticks.addLine(to: CGPoint(x: point.x + r, y: point.y - r))
+        ticks.addLine(to: CGPoint(x: point.x + r, y: point.y - r + t))
+
+        ticks.move(to: CGPoint(x: point.x + r, y: point.y + r - t))
+        ticks.addLine(to: CGPoint(x: point.x + r, y: point.y + r))
+        ticks.addLine(to: CGPoint(x: point.x + r - t, y: point.y + r))
+
+        ticks.move(to: CGPoint(x: point.x - r + t, y: point.y + r))
+        ticks.addLine(to: CGPoint(x: point.x - r, y: point.y + r))
+        ticks.addLine(to: CGPoint(x: point.x - r, y: point.y + r - t))
+
+        context.stroke(ticks, with: .color(Color.white.opacity(0.9)), lineWidth: 1)
     }
 
     private func dimensionBadge(qRect: CGRect) -> some View {
@@ -1409,12 +1493,13 @@ private struct RegionCaptureOverlayView: View {
     }
 
     private var magnifierLoupe: some View {
-        let loupeW: CGFloat = 152
+        let loupeW: CGFloat = 156
         let previewH: CGFloat = 96
         let activeValue = state.colorFormat.format(state.sampledColors)
         let swatchColor = Color(ferroHex: state.sampledColors.hex)
+        let qPt = state.cursorQuartzPoint()
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 5) {
             ZStack {
                 if let patch = state.loupePatch {
                     Image(decorative: patch, scale: 1.0)
@@ -1425,7 +1510,7 @@ private struct RegionCaptureOverlayView: View {
                     theme.elevated.frame(width: loupeW, height: previewH)
                 }
 
-                // Subtle pixel grid + red center crosshair bands matching mockup.
+                // Subtle pixel grid + red center crosshair bands.
                 Canvas { context, sz in
                     let cols = 19
                     let rows = 13
@@ -1465,6 +1550,16 @@ private struct RegionCaptureOverlayView: View {
             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text("x:\(Int(qPt.x)) y:\(Int(qPt.y))")
+                        .font(theme.monoFont(10))
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("8×")
+                        .font(theme.monoFont(10))
+                        .foregroundStyle(theme.textMuted)
+                }
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2)
                         .fill(swatchColor)
@@ -1473,10 +1568,6 @@ private struct RegionCaptureOverlayView: View {
                     Text(state.sampledColors.hex)
                         .font(theme.monoFont(10.5))
                         .foregroundStyle(theme.textPrimary)
-                    Spacer(minLength: 4)
-                    Text("8×")
-                        .font(theme.monoFont(10))
-                        .foregroundStyle(theme.textMuted)
                 }
                 Text(state.colorFormat == .oklch ? state.sampledColors.oklch : state.sampledColors.rgb)
                     .font(theme.monoFont(10))
@@ -1491,11 +1582,11 @@ private struct RegionCaptureOverlayView: View {
             .padding(.bottom, 2)
         }
         .padding(5)
-        .frame(width: loupeW + 10)
+        .frame(width: Self.loupeCardSize.width, height: Self.loupeCardSize.height)
         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-        .accessibilityLabel("Pixel loupe \(activeValue)")
+        .accessibilityLabel("Pixel loupe \(activeValue) at \(Int(qPt.x)), \(Int(qPt.y))")
     }
 
     private func overlayActionButton(_ title: String, isPrimary: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1519,25 +1610,6 @@ private struct RegionCaptureOverlayView: View {
         let halfW: CGFloat = 155
         let x = min(size.width - halfW - 12, max(halfW + 12, sel.minX + halfW))
         let y: CGFloat = sel.minY > 64 ? sel.minY - 18 : min(size.height - 84, sel.maxY + 18)
-        return CGPoint(x: x, y: y)
-    }
-
-    private func loupePosition(near cursor: CGPoint, selection: CGRect, in size: CGSize) -> CGPoint {
-        let cardW: CGFloat = 162
-        let cardH: CGFloat = 164
-        let pad: CGFloat = 18
-
-        var x = cursor.x + pad + cardW * 0.5
-        if x + cardW * 0.5 > size.width - 12 {
-            x = cursor.x - pad - cardW * 0.5
-        }
-        x = min(size.width - cardW * 0.5 - 12, max(cardW * 0.5 + 12, x))
-
-        var y = cursor.y - cardH * 0.5 - 8
-        if y - cardH * 0.5 < 42 {
-            y = cursor.y + cardH * 0.5 + 16
-        }
-        y = min(size.height - cardH * 0.5 - 76, max(cardH * 0.5 + 42, y))
         return CGPoint(x: x, y: y)
     }
 }
