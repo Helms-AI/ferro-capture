@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreGraphics
 import CoreMedia
@@ -122,6 +123,276 @@ public final class CursorTelemetryLog: @unchecked Sendable {
             lastClickTime = sample.timestampSec
         }
         return out
+    }
+}
+
+// MARK: - Passive Global Cursor & Keystroke Telemetry Recorder
+
+public enum CursorEventKind: String, Codable, Sendable {
+    case move
+    case click
+    case keystroke
+}
+
+public struct CursorEvent: Codable, Sendable, Equatable {
+    public let kind: CursorEventKind
+    public let timestampSec: Double
+    public let normX: Double
+    public let normY: Double
+    /// Optional Cocoa AppKit screen-space X coordinate (bottom-left origin, matches `NSEvent.mouseLocation`).
+    public let screenX: Double?
+    /// Optional Cocoa AppKit screen-space Y coordinate (bottom-left origin, matches `NSEvent.mouseLocation`).
+    public let screenY: Double?
+    public let keyLabel: String?
+    public let modifiers: [String]
+
+    public var cocoaScreenPoint: CGPoint? {
+        guard let screenX, let screenY else { return nil }
+        return CGPoint(x: screenX, y: screenY)
+    }
+
+    public init(
+        kind: CursorEventKind,
+        timestampSec: Double,
+        normX: Double,
+        normY: Double,
+        screenX: Double? = nil,
+        screenY: Double? = nil,
+        keyLabel: String? = nil,
+        modifiers: [String] = []
+    ) {
+        self.kind = kind
+        self.timestampSec = max(0, timestampSec)
+        self.normX = min(1, max(0, normX))
+        self.normY = min(1, max(0, normY))
+        self.screenX = screenX
+        self.screenY = screenY
+        self.keyLabel = keyLabel
+        self.modifiers = modifiers
+    }
+}
+
+/// Thread-safe passive `NSEvent` global monitor for mouse moves, clicks, and keystrokes.
+/// Safely guarded so headless CLI runs (without an `NSApplication` runloop) never crash or stall.
+public final class CursorTelemetryRecorder: @unchecked Sendable {
+    private struct State {
+        var running: Bool = false
+        var referenceDate: Date?
+        var events: [CursorEvent] = []
+        var lastMoveSec: Double = -.infinity
+        var eventHandler: (@Sendable (CursorEvent) -> Void)?
+    }
+
+    private final class MonitorBox: @unchecked Sendable {
+        var tokens: [Any] = []
+    }
+
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+    private let monitors = MonitorBox()
+    private let telemetryLog: CursorTelemetryLog
+
+    public init(telemetryLog: CursorTelemetryLog = CursorTelemetryLog()) {
+        self.telemetryLog = telemetryLog
+    }
+
+    /// Converts AppKit bottom-left screen coordinates into top-left normalized `[0, 1]` coordinates.
+    public static func normalizeScreenPoint(_ point: CGPoint, in bounds: CGRect) -> (normX: Double, normY: Double) {
+        let w = max(1.0, Double(bounds.width))
+        let h = max(1.0, Double(bounds.height))
+        let nx = (Double(point.x) - Double(bounds.minX)) / w
+        let ny = 1.0 - ((Double(point.y) - Double(bounds.minY)) / h)
+        return (min(1.0, max(0.0, nx)), min(1.0, max(0.0, ny)))
+    }
+
+    public func setEventHandler(_ handler: (@Sendable (CursorEvent) -> Void)?) {
+        lock.withLock { $0.eventHandler = handler }
+    }
+
+    public func isRunning() -> Bool {
+        lock.withLock { $0.running }
+    }
+
+    public func recordedEvents() -> [CursorEvent] {
+        lock.withLock { $0.events }
+    }
+
+    public func start(referenceDate: Date = Date()) {
+        let shouldStart = lock.withLock { state -> Bool in
+            if state.running { return false }
+            state.running = true
+            state.referenceDate = referenceDate
+            state.events.removeAll(keepingCapacity: false)
+            state.lastMoveSec = -.infinity
+            return true
+        }
+        guard shouldStart else { return }
+
+        let install: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self else { return }
+            guard NSApp != nil else { return }
+            self.removeMonitorsOnMain()
+            let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown]
+            if let token = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
+                self?.handleGlobalEvent(event)
+            }) {
+                self.monitors.tokens.append(token)
+            }
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                install()
+            }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    install()
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    public func stop() -> [CursorEvent] {
+        let events = lock.withLock { state -> [CursorEvent] in
+            state.running = false
+            state.referenceDate = nil
+            return state.events
+        }
+        let teardown: @Sendable () -> Void = { [weak self] in
+            self?.removeMonitorsOnMain()
+        }
+        if Thread.isMainThread {
+            teardown()
+        } else {
+            DispatchQueue.main.async(execute: teardown)
+        }
+        return events
+    }
+
+    /// Deterministic ingestion helper for tests and synthetic event injection.
+    public func recordSynthetic(
+        kind: CursorEventKind,
+        screenPoint: CGPoint,
+        bounds: CGRect,
+        keyLabel: String? = nil,
+        modifiers: [String] = [],
+        timestampSec: Double? = nil
+    ) {
+        let norm = Self.normalizeScreenPoint(screenPoint, in: bounds)
+        let (ts, handler) = lock.withLock { state -> (Double, (@Sendable (CursorEvent) -> Void)?) in
+            let elapsed = timestampSec ?? state.referenceDate.map { max(0, Date().timeIntervalSince($0)) } ?? 0
+            return (elapsed, state.eventHandler)
+        }
+        let event = CursorEvent(
+            kind: kind,
+            timestampSec: ts,
+            normX: norm.normX,
+            normY: norm.normY,
+            screenX: Double(screenPoint.x),
+            screenY: Double(screenPoint.y),
+            keyLabel: keyLabel,
+            modifiers: modifiers
+        )
+        appendEvent(event, handler: handler)
+    }
+
+    private func handleGlobalEvent(_ event: NSEvent) {
+        let screenPoint = NSEvent.mouseLocation
+        let bounds = NSScreen.screens.first(where: { $0.frame.contains(screenPoint) })?.frame
+            ?? NSScreen.main?.frame
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let norm = Self.normalizeScreenPoint(screenPoint, in: bounds)
+
+        let eventType = event.type
+        let isMouseMove = eventType == .mouseMoved
+        let info = lock.withLock { state -> (Bool, Double, (@Sendable (CursorEvent) -> Void)?) in
+            guard state.running else { return (false, 0, nil) }
+            let elapsed = state.referenceDate.map { max(0, Date().timeIntervalSince($0)) } ?? 0
+            if isMouseMove && elapsed - state.lastMoveSec < 0.05 {
+                return (false, elapsed, nil)
+            }
+            if isMouseMove {
+                state.lastMoveSec = elapsed
+            }
+            return (true, elapsed, state.eventHandler)
+        }
+        guard info.0 else { return }
+
+        let cursorEvent: CursorEvent
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown:
+            cursorEvent = CursorEvent(
+                kind: .click,
+                timestampSec: info.1,
+                normX: norm.normX,
+                normY: norm.normY,
+                screenX: Double(screenPoint.x),
+                screenY: Double(screenPoint.y)
+            )
+        case .keyDown:
+            var mods: [String] = []
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags.contains(.control) { mods.append("⌃") }
+            if flags.contains(.option) { mods.append("⌥") }
+            if flags.contains(.shift) { mods.append("⇧") }
+            if flags.contains(.command) { mods.append("⌘") }
+            // Only record modifier shortcuts or special keys to avoid logging plaintext typing
+            guard !mods.isEmpty || event.keyCode == 36 || event.keyCode == 53 || event.keyCode == 48 else {
+                return
+            }
+            let keyChar = event.charactersIgnoringModifiers?.uppercased() ?? ""
+            let label = mods.joined() + (keyChar.isEmpty ? "Key" : keyChar)
+            cursorEvent = CursorEvent(
+                kind: .keystroke,
+                timestampSec: info.1,
+                normX: norm.normX,
+                normY: norm.normY,
+                screenX: Double(screenPoint.x),
+                screenY: Double(screenPoint.y),
+                keyLabel: label,
+                modifiers: mods
+            )
+        default:
+            cursorEvent = CursorEvent(
+                kind: .move,
+                timestampSec: info.1,
+                normX: norm.normX,
+                normY: norm.normY,
+                screenX: Double(screenPoint.x),
+                screenY: Double(screenPoint.y)
+            )
+        }
+        appendEvent(cursorEvent, handler: info.2)
+    }
+
+    private func appendEvent(_ event: CursorEvent, handler: (@Sendable (CursorEvent) -> Void)?) {
+        lock.withLock { $0.events.append(event) }
+        switch event.kind {
+        case .click:
+            telemetryLog.record(CursorSample(
+                timestampSec: event.timestampSec,
+                normX: event.normX,
+                normY: event.normY,
+                isClick: true
+            ))
+        case .move:
+            telemetryLog.record(CursorSample(
+                timestampSec: event.timestampSec,
+                normX: event.normX,
+                normY: event.normY,
+                isClick: false
+            ))
+        case .keystroke:
+            break
+        }
+        handler?(event)
+    }
+
+    private func removeMonitorsOnMain() {
+        for token in monitors.tokens {
+            NSEvent.removeMonitor(token)
+        }
+        monitors.tokens.removeAll(keepingCapacity: false)
     }
 }
 
@@ -379,6 +650,7 @@ public final class RollingReplayBuffer: @unchecked Sendable {
 public enum VideoCodec: String, Codable, Sendable, CaseIterable, Identifiable {
     case h264
     case hevc
+    case proRes422
 
     public var id: String { rawValue }
 
@@ -386,21 +658,38 @@ public enum VideoCodec: String, Codable, Sendable, CaseIterable, Identifiable {
         switch self {
         case .h264: return .h264
         case .hevc: return .hevc
+        case .proRes422: return .proRes422
         }
     }
 
-    public var fileExtension: String { "mp4" }
+    public var fileExtension: String {
+        switch self {
+        case .proRes422: return "mov"
+        case .h264, .hevc: return "mp4"
+        }
+    }
+
+    public var avFileType: AVFileType {
+        switch self {
+        case .proRes422: return .mov
+        case .h264, .hevc: return .mp4
+        }
+    }
 
     public var displayName: String {
         switch self {
         case .h264: return "H.264 (Hardware)"
         case .hevc: return "HEVC / H.265 (Hardware)"
+        case .proRes422: return "Apple ProRes 422 (.mov)"
         }
     }
 
     public static func from(raw: String) -> VideoCodec {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower == "hevc" || lower == "h265" || lower == "h.265" {
+        if lower.contains("prores") || lower == "apcn" {
+            return .proRes422
+        }
+        if lower.contains("hevc") || lower.contains("h265") || lower.contains("h.265") {
             return .hevc
         }
         return .h264
@@ -452,6 +741,7 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
     public var codec: String
     public var captureSystemAudio: Bool
     public var captureMic: Bool
+    public var separateAudioTracks: Bool
     public var target: CaptureTarget
     public var replayWindow: RollingReplayWindow
     public var bitrateBps: Int?
@@ -465,6 +755,7 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
         codec: String = "h264",
         captureSystemAudio: Bool = true,
         captureMic: Bool = false,
+        separateAudioTracks: Bool = true,
         target: CaptureTarget = .display(displayID: nil),
         replayWindow: RollingReplayWindow = .sec60,
         bitrateBps: Int? = nil,
@@ -477,11 +768,32 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
         self.codec = codec
         self.captureSystemAudio = captureSystemAudio
         self.captureMic = captureMic
+        self.separateAudioTracks = separateAudioTracks
         self.target = target
         self.replayWindow = replayWindow
         self.bitrateBps = bitrateBps
         self.showCursor = showCursor
         self.queueDepth = queueDepth
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 1920
+        self.height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 1080
+        self.fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 60
+        self.codec = try c.decodeIfPresent(String.self, forKey: .codec) ?? "h264"
+        self.captureSystemAudio = try c.decodeIfPresent(Bool.self, forKey: .captureSystemAudio) ?? true
+        self.captureMic = try c.decodeIfPresent(Bool.self, forKey: .captureMic) ?? false
+        self.separateAudioTracks = try c.decodeIfPresent(Bool.self, forKey: .separateAudioTracks) ?? true
+        self.target = try c.decodeIfPresent(CaptureTarget.self, forKey: .target) ?? .display(displayID: nil)
+        self.replayWindow = try c.decodeIfPresent(RollingReplayWindow.self, forKey: .replayWindow) ?? .sec60
+        self.bitrateBps = try c.decodeIfPresent(Int.self, forKey: .bitrateBps)
+        self.showCursor = try c.decodeIfPresent(Bool.self, forKey: .showCursor) ?? true
+        self.queueDepth = try c.decodeIfPresent(Int.self, forKey: .queueDepth) ?? 5
+    }
+
+    public var shouldAddMicrophoneTrack: Bool {
+        captureMic && (separateAudioTracks || !captureSystemAudio)
     }
 
     public var resolvedCodec: VideoCodec {
@@ -511,6 +823,13 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
 
     public func videoCompressionSettings() -> [String: Any] {
         let v = validated()
+        if v.resolvedCodec == .proRes422 {
+            return [
+                AVVideoCodecKey: v.resolvedCodec.avCodecType.rawValue,
+                AVVideoWidthKey: v.width,
+                AVVideoHeightKey: v.height,
+            ]
+        }
         var compression: [String: Any] = [
             AVVideoAverageBitRateKey: v.resolvedBitrateBps,
             AVVideoExpectedSourceFrameRateKey: v.fps,
@@ -547,6 +866,7 @@ public struct AssetWriterPlan: Codable, Sendable, Equatable {
     public let bitrateBps: Int
     public let hasSystemAudioTrack: Bool
     public let hasMicrophoneTrack: Bool
+    public let separateAudioTracks: Bool
     public let target: CaptureTarget
 
     public init(
@@ -558,6 +878,7 @@ public struct AssetWriterPlan: Codable, Sendable, Equatable {
         bitrateBps: Int,
         hasSystemAudioTrack: Bool,
         hasMicrophoneTrack: Bool,
+        separateAudioTracks: Bool = true,
         target: CaptureTarget
     ) {
         self.outputPath = outputPath
@@ -568,6 +889,7 @@ public struct AssetWriterPlan: Codable, Sendable, Equatable {
         self.bitrateBps = bitrateBps
         self.hasSystemAudioTrack = hasSystemAudioTrack
         self.hasMicrophoneTrack = hasMicrophoneTrack
+        self.separateAudioTracks = separateAudioTracks
         self.target = target
     }
 }
@@ -657,7 +979,7 @@ private enum VideoFrameWriter {
         let parentDir = outputURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: codec.avFileType)
         let cfg = RecorderConfig(
             width: width,
             height: height,
@@ -704,9 +1026,14 @@ private enum VideoFrameWriter {
                   let pb = createPixelBuffer(from: image, pool: pool, width: width, height: height) else {
                 continue
             }
+            guard writer.status == .writing else {
+                throw RecorderError.writerSetupFailed(writer.error?.localizedDescription ?? "Writer stopped unexpectedly")
+            }
             let relative = max(slot.timestampSec - firstTime, Double(index) * frameInterval)
             let pts = CMTime(seconds: relative, preferredTimescale: 600)
-            adaptor.append(pb, withPresentationTime: pts)
+            guard adaptor.append(pb, withPresentationTime: pts) else {
+                throw RecorderError.writerSetupFailed(writer.error?.localizedDescription ?? "Failed appending video frame")
+            }
             lastTimestampSec = relative
         }
 
@@ -791,10 +1118,12 @@ private final class StreamWriterBridge: NSObject, SCStreamOutput, SCStreamDelega
         var isPaused = false
         var pauseStartedPTS: CMTime?
         var accumulatedPauseOffset: CMTime = .zero
+        var lastVideoPTS: CMTime?
         var lastReplaySnapshotSec: Double = -.infinity
         var droppedFrames: Int = 0
         var sessionStartTimeSec: Double = 0
         var finished = false
+        var writeError: Error?
     }
 
     init(
@@ -838,11 +1167,15 @@ private final class StreamWriterBridge: NSObject, SCStreamOutput, SCStreamDelega
     ) {
         guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
 
+        if type == .screen {
+            guard isCompleteScreenFrame(sampleBuffer) else { return }
+        }
+
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard pts.isValid && !pts.isIndefinite else { return }
 
         let shouldDrop = stateLock.withLock { state -> Bool in
-            if state.finished { return true }
+            if state.finished || state.writeError != nil { return true }
             if state.isPaused {
                 if state.pauseStartedPTS == nil && type == .screen {
                     state.pauseStartedPTS = pts
@@ -853,16 +1186,21 @@ private final class StreamWriterBridge: NSObject, SCStreamOutput, SCStreamDelega
         }
         if shouldDrop { return }
 
-        // Ensure writer session has started on first valid video frame
-        let adjustedBuffer: CMSampleBuffer
+        // Ensure writer session has started on first valid complete video frame
         let offset = stateLock.withLock { state -> CMTime in
             if !state.sessionStarted {
                 guard type == .screen else { return .invalid }
                 if writer.status == .unknown {
-                    writer.startWriting()
+                    guard writer.startWriting() else {
+                        state.writeError = writer.error ?? RecorderError.writerSetupFailed("AVAssetWriter failed to start writing.")
+                        return .invalid
+                    }
                     writer.startSession(atSourceTime: pts)
                     state.sessionStarted = true
                     state.sessionStartTimeSec = CMTimeGetSeconds(pts)
+                } else if writer.status != .writing {
+                    state.writeError = writer.error ?? RecorderError.writerSetupFailed("AVAssetWriter status is \(writer.status.rawValue).")
+                    return .invalid
                 }
             }
             if let pauseStart = state.pauseStartedPTS {
@@ -876,42 +1214,83 @@ private final class StreamWriterBridge: NSObject, SCStreamOutput, SCStreamDelega
         }
         guard offset.isValid else { return }
 
+        let adjustedBuffer: CMSampleBuffer
         if CMTimeCompare(offset, .zero) > 0 {
             adjustedBuffer = shiftPresentationTime(sampleBuffer, subtract: offset) ?? sampleBuffer
         } else {
             adjustedBuffer = sampleBuffer
         }
 
+        guard writer.status == .writing else {
+            stateLock.withLock { state in
+                if state.writeError == nil {
+                    state.writeError = writer.error ?? RecorderError.writerSetupFailed("AVAssetWriter entered status \(writer.status.rawValue).")
+                }
+            }
+            return
+        }
+
         switch type {
         case .screen:
+            let adjustedPTS = CMSampleBufferGetPresentationTimeStamp(adjustedBuffer)
+            let isMonotonic = stateLock.withLock { state -> Bool in
+                if let last = state.lastVideoPTS, CMTimeCompare(adjustedPTS, last) <= 0 {
+                    return false
+                }
+                return true
+            }
+            guard isMonotonic else { return }
+
             if videoInput.isReadyForMoreMediaData {
-                videoInput.append(adjustedBuffer)
+                if videoInput.append(adjustedBuffer) {
+                    stateLock.withLock { $0.lastVideoPTS = adjustedPTS }
+                } else {
+                    stateLock.withLock { state in
+                        state.droppedFrames += 1
+                        if state.writeError == nil {
+                            state.writeError = writer.error ?? RecorderError.writerSetupFailed("Failed to append video sample buffer.")
+                        }
+                    }
+                    return
+                }
             } else {
                 stateLock.withLock { $0.droppedFrames += 1 }
             }
             maybeFeedReplayBuffer(sampleBuffer: adjustedBuffer, ptsSec: CMTimeGetSeconds(pts))
         case .audio:
             if let systemAudioInput, systemAudioInput.isReadyForMoreMediaData {
-                systemAudioInput.append(adjustedBuffer)
+                if !systemAudioInput.append(adjustedBuffer) {
+                    stateLock.withLock { state in
+                        if state.writeError == nil {
+                            state.writeError = writer.error
+                        }
+                    }
+                }
             }
         default:
             if #available(macOS 15.0, *), type == .microphone {
                 if let micInput, micInput.isReadyForMoreMediaData {
-                    micInput.append(adjustedBuffer)
+                    if !micInput.append(adjustedBuffer) {
+                        stateLock.withLock { state in
+                            if state.writeError == nil {
+                                state.writeError = writer.error
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
     func finish() async -> Error? {
-        let shouldFinish = stateLock.withLock { state -> Bool in
-            if state.finished { return false }
+        let snapshot = stateLock.withLock { state -> (Bool, Error?) in
+            if state.finished { return (false, state.writeError) }
             state.finished = true
-            return state.sessionStarted
+            return (state.sessionStarted, state.writeError)
         }
-        guard shouldFinish else {
+        guard snapshot.0 else {
             writer.cancelWriting()
-            return nil
+            return snapshot.1
         }
 
         return await withCheckedContinuation { continuation in
@@ -920,7 +1299,7 @@ private final class StreamWriterBridge: NSObject, SCStreamOutput, SCStreamDelega
                 self.systemAudioInput?.markAsFinished()
                 self.micInput?.markAsFinished()
                 self.writer.finishWriting {
-                    continuation.resume(returning: self.writer.error)
+                    continuation.resume(returning: self.writer.error ?? snapshot.1)
                 }
             }
         }
@@ -995,6 +1374,66 @@ private final class StreamWriterBridge: NSObject, SCStreamOutput, SCStreamDelega
     }
 }
 
+// MARK: - Lightweight Replay-Only Monitor Bridge
+
+private final class ReplayMonitorBridge: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let replayBuffer: RollingReplayBuffer
+    private let sampleIntervalSec: Double
+    private let lock = OSAllocatedUnfairLock(initialState: Double.leastNormalMagnitude)
+
+    init(replayBuffer: RollingReplayBuffer, fps: Int) {
+        self.replayBuffer = replayBuffer
+        self.sampleIntervalSec = 1.0 / Double(max(1, min(15, fps)))
+        super.init()
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        _ = error
+    }
+
+    func stream(
+        _ stream: SCStream,
+        didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
+        of type: SCStreamOutputType
+    ) {
+        guard type == .screen,
+              CMSampleBufferDataIsReady(sampleBuffer),
+              isCompleteScreenFrame(sampleBuffer) else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts.isValid && !pts.isIndefinite else { return }
+        let ptsSec = CMTimeGetSeconds(pts)
+
+        let shouldPush = lock.withLock { last -> Bool in
+            if ptsSec - last < sampleIntervalSec { return false }
+            last = ptsSec
+            return true
+        }
+        guard shouldPush, let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let width = CVPixelBufferGetWidth(imageBuffer)
+        let height = CVPixelBufferGetHeight(imageBuffer)
+        guard width > 0, height > 0 else { return }
+
+        CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
+
+        guard let base = CVPixelBufferGetBaseAddress(imageBuffer),
+              let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: base,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: CVPixelBufferGetBytesPerRow(imageBuffer),
+                  space: cs,
+                  bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+              ),
+              let cgImage = ctx.makeImage() else {
+            return
+        }
+        replayBuffer.push(image: cgImage, timestampSec: ptsSec, compressionQuality: 0.62)
+    }
+}
+
 // MARK: - Hardware VideoToolbox / ScreenCaptureKit Recorder Coordinator
 
 /// High-priority background-queue ScreenCaptureKit + AVAssetWriter recorder.
@@ -1002,6 +1441,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
     private struct SessionState {
         var active: Bool = false
         var isPaused: Bool = false
+        var isMonitoringReplay: Bool = false
         var startedAt: Date?
         var pauseStartedAt: Date?
         var accumulatedPauseSec: Double = 0
@@ -1010,13 +1450,27 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         var replayWindow: RollingReplayWindow = .sec60
         var stream: SCStream?
         var bridge: StreamWriterBridge?
+        var replayStream: SCStream?
+        var replayBridge: ReplayMonitorBridge?
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: SessionState())
     private let captureQueue = DispatchQueue(label: "ai.helms.ferrocapture.video", qos: .userInteractive)
     public let replayBuffer = RollingReplayBuffer(window: .sec60)
+    public let cursorTelemetry = CursorTelemetryLog()
+    public let cursorRecorder: CursorTelemetryRecorder
 
-    public init() {}
+    public init() {
+        self.cursorRecorder = CursorTelemetryRecorder(telemetryLog: cursorTelemetry)
+    }
+
+    public func setCursorEventHandler(_ handler: (@Sendable (CursorEvent) -> Void)?) {
+        cursorRecorder.setEventHandler(handler)
+    }
+
+    public func recordedCursorEvents() -> [CursorEvent] {
+        cursorRecorder.recordedEvents()
+    }
 
     public func replayWindow() -> RollingReplayWindow {
         lock.withLock { $0.replayWindow }
@@ -1037,7 +1491,8 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             fps: v.fps,
             bitrateBps: v.resolvedBitrateBps,
             hasSystemAudioTrack: v.captureSystemAudio,
-            hasMicrophoneTrack: v.captureMic,
+            hasMicrophoneTrack: v.shouldAddMicrophoneTrack,
+            separateAudioTracks: v.separateAudioTracks,
             target: v.target
         )
     }
@@ -1055,7 +1510,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         if case .region(let rect, _) = v.target, rect.width > 0, rect.height > 0 {
             scCfg.sourceRect = rect
         }
-        if #available(macOS 15.0, *), v.captureMic {
+        if #available(macOS 15.0, *), v.shouldAddMicrophoneTrack {
             scCfg.captureMicrophone = true
         }
         return scCfg
@@ -1140,10 +1595,126 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         _ = try await startRecording(config: config, outputURL: outputURL)
     }
 
+    public func isReplayMonitoring() -> Bool {
+        lock.withLock { $0.isMonitoringReplay }
+    }
+
+    /// Starts a lightweight, zero-disk-write low-FPS `SCStream` feeding `replayBuffer` until
+    /// `saveRetroactiveReplay(...)` or `startRecording(...)` is invoked.
+    public func startReplayMonitoring(
+        config: RecorderConfig = RecorderConfig(fps: 10, captureSystemAudio: false, captureMic: false)
+    ) async throws {
+        guard CaptureEngine.hasScreenRecordingPermission() else {
+            throw RecorderError.permissionDenied
+        }
+        let alreadyBusy = lock.withLock { $0.active || $0.isMonitoringReplay }
+        if alreadyBusy { return }
+
+        let validated = config.validated()
+        setReplayWindow(validated.replayWindow)
+
+        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = shareable.displays.first else {
+            throw RecorderError.noActiveDisplay
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let scCfg = SCStreamConfiguration()
+        // Cap monitor dimensions to keep memory/CPU overhead minimal
+        let maxDim = 1280
+        let scale = min(1.0, Double(maxDim) / Double(max(1, max(validated.width, validated.height))))
+        scCfg.width = max(16, Int((Double(validated.width) * scale).rounded()) & ~1)
+        scCfg.height = max(16, Int((Double(validated.height) * scale).rounded()) & ~1)
+        let monitorFPS = max(1, min(15, validated.fps))
+        scCfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(monitorFPS))
+        scCfg.capturesAudio = false
+        scCfg.showsCursor = validated.showCursor
+        scCfg.queueDepth = 3
+        scCfg.pixelFormat = kCVPixelFormatType_32BGRA
+
+        let bridge = ReplayMonitorBridge(replayBuffer: replayBuffer, fps: monitorFPS)
+        let scStream = SCStream(filter: filter, configuration: scCfg, delegate: bridge)
+        try scStream.addStreamOutput(bridge, type: .screen, sampleHandlerQueue: captureQueue)
+        try await scStream.startCapture()
+
+        lock.withLock { state in
+            state.replayStream = scStream
+            state.replayBridge = bridge
+            state.isMonitoringReplay = true
+        }
+    }
+
+    public func stopReplayMonitoring() async {
+        let streamToStop = lock.withLock { state -> SCStream? in
+            let s = state.replayStream
+            state.replayStream = nil
+            state.replayBridge = nil
+            state.isMonitoringReplay = false
+            return s
+        }
+        if let s = streamToStop {
+            try? await s.stopCapture()
+        }
+    }
+
+    /// Captures a real screen region over `durationSec` at `fps` using `SCScreenshotManager` and
+    /// encodes a budget-honoring Smart GIF to `outputURL`.
+    public func captureRegionGif(
+        rect: CGRect,
+        durationSec: Double = 3.0,
+        fps: Int = 10,
+        preset: GifPreset = .github,
+        to outputURL: URL
+    ) async throws -> GifEncodeResult {
+        guard CaptureEngine.hasScreenRecordingPermission() else {
+            throw RecorderError.permissionDenied
+        }
+        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = shareable.displays.first else {
+            throw RecorderError.noActiveDisplay
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let scCfg = SCStreamConfiguration()
+        if rect.width >= 2 && rect.height >= 2 {
+            scCfg.sourceRect = rect
+            let scale = min(1.0, Double(preset.maxWidth) / Double(max(1.0, rect.width)))
+            scCfg.width = max(16, Int((rect.width * scale).rounded()) & ~1)
+            scCfg.height = max(16, Int((rect.height * scale).rounded()) & ~1)
+        } else {
+            scCfg.width = min(preset.maxWidth, display.width)
+            scCfg.height = max(16, Int((Double(display.height) * Double(scCfg.width) / Double(max(1, display.width))).rounded()) & ~1)
+        }
+        scCfg.showsCursor = true
+
+        let safeFPS = max(1, min(20, fps))
+        let totalFrames = max(2, Int((max(0.25, durationSec) * Double(safeFPS)).rounded()))
+        let intervalNs = UInt64((1_000_000_000.0 / Double(safeFPS)).rounded())
+
+        var frames: [CGImage] = []
+        frames.reserveCapacity(totalFrames)
+        for i in 0..<totalFrames {
+            let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: scCfg)
+            frames.append(img)
+            if i + 1 < totalFrames {
+                try await Task.sleep(nanoseconds: intervalNs)
+            }
+        }
+
+        guard let encoded = SmartGifEncoder.encode(frames: frames, preset: preset, fps: Double(safeFPS)) else {
+            throw RecorderError.writerSetupFailed("Smart GIF encoding failed.")
+        }
+        let parent = outputURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        try encoded.data.write(to: outputURL, options: .atomic)
+        return encoded
+    }
+
     /// Starts hardware VideoToolbox H.264/HEVC recording with separate System Audio & Microphone tracks.
     public func startRecording(config: RecorderConfig, outputURL: URL) async throws -> RecordingStatus {
         guard CaptureEngine.hasScreenRecordingPermission() else {
             throw RecorderError.permissionDenied
+        }
+        if isReplayMonitoring() {
+            await stopReplayMonitoring()
         }
         let alreadyActive = lock.withLock { $0.active }
         if alreadyActive {
@@ -1177,7 +1748,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             filter = SCContentFilter(display: display, excludingWindows: [])
         }
 
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: validated.resolvedCodec.avFileType)
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: validated.videoCompressionSettings())
         videoInput.expectsMediaDataInRealTime = true
         guard writer.canAdd(videoInput) else {
@@ -1199,7 +1770,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         }
 
         var micInput: AVAssetWriterInput?
-        if #available(macOS 15.0, *), validated.captureMic {
+        if #available(macOS 15.0, *), validated.shouldAddMicrophoneTrack {
             let micIn = AVAssetWriterInput(
                 mediaType: .audio,
                 outputSettings: validated.audioSettings(sampleRate: 48_000, channels: 1, bitRate: 96_000)
@@ -1231,13 +1802,16 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         }
 
         try await scStream.startCapture()
+        let startDate = Date()
+        cursorTelemetry.clear()
+        cursorRecorder.start(referenceDate: startDate)
 
         lock.withLock { state in
             state.stream = scStream
             state.bridge = bridge
             state.active = true
             state.isPaused = false
-            state.startedAt = Date()
+            state.startedAt = startDate
             state.pauseStartedAt = nil
             state.accumulatedPauseSec = 0
             state.outputURL = outputURL
@@ -1247,6 +1821,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
     }
 
     public func stop() async -> RecordingStatus {
+        _ = cursorRecorder.stop()
         let snapshot = lock.withLock { state -> (SCStream?, StreamWriterBridge?) in
             let s = state.stream
             let b = state.bridge
@@ -1268,6 +1843,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
 
     /// Stops an active recording, finalizes `AVAssetWriter`, and returns file URL, duration, and byte count.
     public func stopRecording() async throws -> RecordingResult {
+        _ = cursorRecorder.stop()
         let snapshot = lock.withLock { state -> (Bool, SCStream?, StreamWriterBridge?, URL?, RecorderConfig, Double) in
             let wasActive = state.active
             let s = state.stream
@@ -1306,7 +1882,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             height: snapshot.4.height,
             fps: snapshot.4.fps,
             hasSystemAudio: snapshot.4.captureSystemAudio,
-            hasMicrophone: snapshot.4.captureMic
+            hasMicrophone: snapshot.4.shouldAddMicrophoneTrack
         )
     }
 
@@ -1325,6 +1901,19 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             codec: codec
         )
     }
+}
+
+private func isCompleteScreenFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
+    guard CMSampleBufferGetImageBuffer(sampleBuffer) != nil else {
+        return false
+    }
+    guard let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+          let attachments = attachmentsArray.first,
+          let statusRaw = attachments[.status] as? Int,
+          let status = SCFrameStatus(rawValue: statusRaw) else {
+        return true
+    }
+    return status == .complete
 }
 
 private extension String {

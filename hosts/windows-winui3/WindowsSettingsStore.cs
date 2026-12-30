@@ -1,0 +1,394 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace FerroCapture.Windows;
+
+/// <summary>
+/// Persistent application settings stored atomically at <c>&lt;stateDir&gt;\settings.json</c>.
+/// Mirrors macOS <c>AppSettings</c> keys plus <c>openInEditorAfterCapture</c> and <c>autoCopyVideoToClipboard</c>.
+/// </summary>
+public sealed record WindowsAppSettings
+{
+    // General & Tray
+    public bool LaunchAtLogin { get; init; } = false;
+    public bool KeepInTray { get; init; } = true;
+    public bool ShowTrayShortcuts { get; init; } = true;
+
+    // Still Capture & Naming Defaults
+    public string DefaultImageFormat { get; init; } = "PNG";
+    public string DefaultRetinaScale { get; init; } = "2x";
+    public bool IncludeWindowShadow { get; init; } = true;
+    public bool AutoCopyToClipboard { get; init; } = true;
+    public bool OpenInEditorAfterCapture { get; init; } = false;
+    public string FilenameTemplate { get; init; } = "{date}_{time}_{app}.{ext}";
+
+    // Video & Audio Defaults
+    public string VideoCodec { get; init; } = "H.264 Hardware";
+    public string VideoFps { get; init; } = "60 fps";
+    public bool SeparateAudioTracks { get; init; } = true;
+    public bool AutoCopyVideoToClipboard { get; init; } = false;
+    public bool SystemAudioOn { get; init; } = true;
+    public bool MicOn { get; init; } = false;
+    public int ReplaySeconds { get; init; } = 60;
+    public int CountdownSeconds { get; init; } = 0;
+    public bool HideDesktopIcons { get; init; } = false;
+
+    // Appearance & Storage
+    public string ThemeId { get; init; } = "ferro";
+    public string DefaultProviderId { get; init; } = "local";
+    public string? LocalVaultPath { get; init; } = null;
+
+    // AI Studio
+    public bool AiOfflineOnly { get; init; } = true;
+    public bool AiProposeMode { get; init; } = true;
+
+    // Video Studio
+    public bool VideoAutoZoom { get; init; } = true;
+    public bool VideoMotionBlur { get; init; } = true;
+    public bool VideoClickRipples { get; init; } = false;
+    public double VideoCursorSmoothing { get; init; } = 0.78;
+    public string VideoWebcamLayout { get; init; } = "Circle · Bottom Right";
+    public string VideoExportFormat { get; init; } = "MP4 · H.264 Hardware";
+    public string VideoSizeTarget { get; init; } = "GitHub <= 10 MB";
+
+    public static WindowsAppSettings Default { get; } = new();
+}
+
+/// <summary>
+/// Process-level CLI/MCP policy stored at <c>&lt;stateDir&gt;\mcp-policy.json</c>.
+/// Fail-closed defaults keep cloud uploads and mic/camera capture disabled unless explicitly enabled.
+/// </summary>
+public sealed record McpPolicyConfig
+{
+    public bool AutoRedactPii { get; init; } = true;
+    public bool PulseTrayOnActivity { get; init; } = true;
+    public bool AllowUpload { get; init; } = false;
+    public bool AllowAv { get; init; } = false;
+
+    public static McpPolicyConfig Default { get; } = new();
+}
+
+public sealed record VaultEntry
+{
+    public required string Id { get; init; }
+    public required string FileName { get; init; }
+    public required string FilePath { get; init; }
+    public required string Kind { get; init; } // "image" | "video" | "gif" | "ocr"
+    public required string CreatedAtIso { get; init; }
+    public required long ByteCount { get; init; }
+    public int Width { get; init; }
+    public int Height { get; init; }
+    public double? DurationSeconds { get; init; }
+    public string? SourceApp { get; init; }
+    public string? OcrText { get; init; }
+    public string? ProviderId { get; init; }
+    public IReadOnlyList<string> Tags { get; init; } = Array.Empty<string>();
+}
+
+public sealed record PipelineDefinition
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required string Trigger { get; init; }
+    public required IReadOnlyList<string> Steps { get; init; }
+    public string TargetProviderId { get; init; } = "local";
+    public bool Enabled { get; init; } = true;
+}
+
+public sealed record AuditLogEntry
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N")[..12];
+    public required string TimeLabel { get; init; }
+    public required string Harness { get; init; }
+    public required string Tool { get; init; }
+    public required string Target { get; init; }
+    public required string Status { get; init; }
+    public bool IsWarning { get; init; }
+}
+
+public static class WindowsAppPaths
+{
+    public static string GetDefaultStateDirectory()
+    {
+        var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(baseDir))
+        {
+            baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ferro-capture");
+        }
+        return Path.Combine(baseDir, "FerroCapture");
+    }
+
+    public static string GetDefaultCapturesDirectory()
+    {
+        var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        if (string.IsNullOrWhiteSpace(pictures))
+        {
+            pictures = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Pictures");
+        }
+        return Path.Combine(pictures, "FerroCapture");
+    }
+}
+
+public static class AtomicJsonFile
+{
+    public static readonly JsonSerializerOptions SerializerOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    public static T LoadOrDefault<T>(string filePath, T fallback)
+    {
+        try
+        {
+            if (!File.Exists(filePath)) return fallback;
+            var json = File.ReadAllText(filePath);
+            if (string.IsNullOrWhiteSpace(json)) return fallback;
+            return JsonSerializer.Deserialize<T>(json, SerializerOptions) ?? fallback;
+        }
+        catch (IOException)
+        {
+            return fallback;
+        }
+        catch (JsonException)
+        {
+            return fallback;
+        }
+    }
+
+    public static void SaveAtomic<T>(string filePath, T value)
+    {
+        var dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+        var tmpPath = $"{filePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        var json = JsonSerializer.Serialize(value, SerializerOptions);
+        File.WriteAllText(tmpPath, json);
+        File.Move(tmpPath, filePath, overwrite: true);
+    }
+}
+
+public sealed class WindowsSettingsStore
+{
+    public string FilePath { get; }
+
+    public WindowsSettingsStore(string? stateDirectory = null)
+    {
+        var dir = string.IsNullOrWhiteSpace(stateDirectory)
+            ? WindowsAppPaths.GetDefaultStateDirectory()
+            : stateDirectory;
+        FilePath = Path.Combine(dir, "settings.json");
+    }
+
+    public WindowsSettingsStore(string filePath, bool isExactFilePath)
+    {
+        FilePath = isExactFilePath ? filePath : Path.Combine(filePath, "settings.json");
+    }
+
+    public WindowsAppSettings Load()
+        => AtomicJsonFile.LoadOrDefault(FilePath, WindowsAppSettings.Default);
+
+    public void Save(WindowsAppSettings settings)
+    {
+        var clamped = settings with
+        {
+            ReplaySeconds = Math.Clamp(settings.ReplaySeconds, 15, 300),
+            CountdownSeconds = Math.Clamp(settings.CountdownSeconds, 0, 10),
+            VideoCursorSmoothing = Math.Clamp(settings.VideoCursorSmoothing, 0.0, 1.0),
+        };
+        AtomicJsonFile.SaveAtomic(FilePath, clamped);
+    }
+
+    public WindowsAppSettings Reset()
+    {
+        var defaults = WindowsAppSettings.Default;
+        Save(defaults);
+        return defaults;
+    }
+}
+
+public sealed class McpPolicyStore
+{
+    public string FilePath { get; }
+
+    public McpPolicyStore(string? stateDirectory = null)
+    {
+        var dir = string.IsNullOrWhiteSpace(stateDirectory)
+            ? WindowsAppPaths.GetDefaultStateDirectory()
+            : stateDirectory;
+        FilePath = Path.Combine(dir, "mcp-policy.json");
+    }
+
+    public McpPolicyConfig Load()
+        => AtomicJsonFile.LoadOrDefault(FilePath, McpPolicyConfig.Default);
+
+    public void Save(McpPolicyConfig policy)
+        => AtomicJsonFile.SaveAtomic(FilePath, policy);
+}
+
+public sealed class VaultIndexStore
+{
+    public string FilePath { get; }
+
+    public VaultIndexStore(string? stateDirectory = null)
+    {
+        var dir = string.IsNullOrWhiteSpace(stateDirectory)
+            ? WindowsAppPaths.GetDefaultStateDirectory()
+            : stateDirectory;
+        FilePath = Path.Combine(dir, "vault-index.json");
+    }
+
+    public IReadOnlyList<VaultEntry> Load()
+        => AtomicJsonFile.LoadOrDefault<List<VaultEntry>>(FilePath, []);
+
+    public void Save(IEnumerable<VaultEntry> entries)
+        => AtomicJsonFile.SaveAtomic(FilePath, entries.ToList());
+
+    public void Upsert(VaultEntry entry)
+    {
+        var items = Load().Where(e => !string.Equals(e.Id, entry.Id, StringComparison.Ordinal)).ToList();
+        items.Insert(0, entry);
+        Save(items);
+    }
+
+    public bool Delete(string entryId)
+    {
+        var items = Load().ToList();
+        var removed = items.RemoveAll(e => string.Equals(e.Id, entryId, StringComparison.Ordinal)) > 0;
+        if (removed) Save(items);
+        return removed;
+    }
+
+    public IReadOnlyList<VaultEntry> Search(string? query = null, string? kind = null, string? providerId = null)
+    {
+        IEnumerable<VaultEntry> items = Load();
+        if (!string.IsNullOrWhiteSpace(kind) && !string.Equals(kind, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            items = items.Where(e => string.Equals(e.Kind, kind, StringComparison.OrdinalIgnoreCase));
+        }
+        if (!string.IsNullOrWhiteSpace(providerId) && !string.Equals(providerId, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            items = items.Where(e => string.Equals(e.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
+        }
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            var q = query.Trim();
+            items = items.Where(e =>
+                e.FileName.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (e.SourceApp?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (e.OcrText?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                || e.Tags.Any(t => t.Contains(q, StringComparison.OrdinalIgnoreCase)));
+        }
+        return items.ToArray();
+    }
+}
+
+public sealed class PipelineStore
+{
+    public string FilePath { get; }
+
+    public PipelineStore(string? stateDirectory = null)
+    {
+        var dir = string.IsNullOrWhiteSpace(stateDirectory)
+            ? WindowsAppPaths.GetDefaultStateDirectory()
+            : stateDirectory;
+        FilePath = Path.Combine(dir, "pipelines.json");
+    }
+
+    public IReadOnlyList<PipelineDefinition> Load()
+        => AtomicJsonFile.LoadOrDefault<List<PipelineDefinition>>(FilePath, []);
+
+    public void Save(IEnumerable<PipelineDefinition> pipelines)
+        => AtomicJsonFile.SaveAtomic(FilePath, pipelines.ToList());
+}
+
+public sealed class AuditLogStore
+{
+    private readonly object _gate = new();
+    public string FilePath { get; }
+
+    public AuditLogStore(string? stateDirectory = null)
+    {
+        var dir = string.IsNullOrWhiteSpace(stateDirectory)
+            ? WindowsAppPaths.GetDefaultStateDirectory()
+            : stateDirectory;
+        FilePath = Path.Combine(dir, "audit.jsonl");
+    }
+
+    public void Append(AuditLogEntry entry)
+    {
+        var line = JsonSerializer.Serialize(entry, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            WriteIndented = false,
+        });
+        lock (_gate)
+        {
+            var dir = Path.GetDirectoryName(FilePath);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            File.AppendAllText(FilePath, line + Environment.NewLine);
+        }
+    }
+
+    public IReadOnlyList<AuditLogEntry> ReadRecent(int limit = 50)
+    {
+        if (limit <= 0 || !File.Exists(FilePath)) return Array.Empty<AuditLogEntry>();
+        try
+        {
+            var lines = File.ReadAllLines(FilePath);
+            var outList = new List<AuditLogEntry>(Math.Min(limit, lines.Length));
+            for (var i = lines.Length - 1; i >= 0 && outList.Count < limit; i--)
+            {
+                var raw = lines[i].Trim();
+                if (raw.Length == 0) continue;
+                var entry = JsonSerializer.Deserialize<AuditLogEntry>(raw, AtomicJsonFile.SerializerOptions);
+                if (entry is not null) outList.Add(entry);
+            }
+            return outList;
+        }
+        catch (IOException)
+        {
+            return Array.Empty<AuditLogEntry>();
+        }
+        catch (JsonException)
+        {
+            return Array.Empty<AuditLogEntry>();
+        }
+    }
+}
+
+/// <summary>
+/// Routes file activations (MSIX <c>uap:FileTypeAssociation</c> or command-line paths)
+/// directly to Image Studio or Video Studio.
+/// </summary>
+public static class FileActivationRouter
+{
+    public static readonly IReadOnlySet<string> ImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp",
+    };
+
+    public static readonly IReadOnlySet<string> VideoExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mov",
+    };
+
+    public static string? ResolveTargetScreen(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return null;
+        var ext = Path.GetExtension(filePath.Trim());
+        if (ImageExtensions.Contains(ext)) return "studio_image";
+        if (VideoExtensions.Contains(ext)) return "studio_video";
+        return null;
+    }
+
+    public static bool IsImageFile(string? filePath)
+        => !string.IsNullOrWhiteSpace(filePath) && ImageExtensions.Contains(Path.GetExtension(filePath.Trim()));
+
+    public static bool IsVideoFile(string? filePath)
+        => !string.IsNullOrWhiteSpace(filePath) && VideoExtensions.Contains(Path.GetExtension(filePath.Trim()));
+}

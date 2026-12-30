@@ -29,6 +29,43 @@ public enum FastTimestamp {
         return "\(pad2(c.hour ?? 0)):\(pad2(c.minute ?? 0)):\(pad2(c.second ?? 0))"
     }
 
+    /// Pure integer parser for `YYYY-MM-DDTHH:MM:SSZ` (zero `DateFormatter`).
+    public static func parseISO8601UTC(_ value: String) -> Date? {
+        let bytes = Array(value.utf8)
+        guard bytes.count >= 20,
+              bytes[4] == 0x2D, bytes[7] == 0x2D,
+              bytes[10] == 0x54, bytes[13] == 0x3A, bytes[16] == 0x3A else {
+            return nil
+        }
+        func num(_ start: Int, _ len: Int) -> Int? {
+            var out = 0
+            for i in start..<(start + len) {
+                let b = bytes[i]
+                guard b >= 0x30 && b <= 0x39 else { return nil }
+                out = out * 10 + Int(b - 0x30)
+            }
+            return out
+        }
+        guard let y = num(0, 4),
+              let mo = num(5, 2),
+              let d = num(8, 2),
+              let h = num(11, 2),
+              let mi = num(14, 2),
+              let s = num(17, 2) else {
+            return nil
+        }
+        var comps = DateComponents()
+        comps.calendar = utcCalendar
+        comps.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        comps.year = y
+        comps.month = mo
+        comps.day = d
+        comps.hour = h
+        comps.minute = mi
+        comps.second = s
+        return utcCalendar.date(from: comps)
+    }
+
     @inline(__always)
     private static func pad2(_ v: Int) -> String {
         v < 10 ? "0\(v)" : "\(v)"
@@ -293,6 +330,162 @@ public enum StorageError: LocalizedError, Sendable, Equatable {
     }
 }
 
+// MARK: - Zero-Config OAuth App Credential Resolution
+
+public enum OAuthCredentialSource: String, Sendable, Equatable {
+    case userOverride = "User Override"
+    case bundleInfoPlist = "Bundled App"
+    case environment = "Environment"
+}
+
+public struct OAuthAppEntry: Sendable, Equatable {
+    public let clientId: String
+    public let clientSecret: String?
+
+    public init(clientId: String, clientSecret: String? = nil) {
+        self.clientId = clientId
+        self.clientSecret = clientSecret
+    }
+}
+
+public struct OAuthAppCredentials: Sendable, Equatable {
+    public let clientId: String
+    public let clientSecret: String?
+    public let source: OAuthCredentialSource
+
+    public init(clientId: String, clientSecret: String? = nil, source: OAuthCredentialSource) {
+        self.clientId = clientId
+        self.clientSecret = clientSecret
+        self.source = source
+    }
+}
+
+public enum StorageProviderAvailability: String, Codable, Sendable, Equatable {
+    case available
+    case comingSoon
+}
+
+public enum OAuthAppConfig: Sendable {
+    public static let infoPlistKey = "FerroOAuthApps"
+
+    public static func plistKey(for providerId: StorageProviderId) -> String? {
+        switch providerId {
+        case .googleDrive, .googlePhotos: return "google"
+        case .oneDrive: return "onedrive"
+        case .dropbox: return "dropbox"
+        case .box: return "box"
+        case .local, .icloud, .nextcloud, .s3: return nil
+        }
+    }
+
+    public static func envClientIdKey(for providerId: StorageProviderId) -> String? {
+        switch providerId {
+        case .googleDrive, .googlePhotos: return "FERRO_OAUTH_GOOGLE_CLIENT_ID"
+        case .oneDrive: return "FERRO_OAUTH_ONEDRIVE_CLIENT_ID"
+        case .dropbox: return "FERRO_OAUTH_DROPBOX_CLIENT_ID"
+        case .box: return "FERRO_OAUTH_BOX_CLIENT_ID"
+        case .local, .icloud, .nextcloud, .s3: return nil
+        }
+    }
+
+    public static func envClientSecretKey(for providerId: StorageProviderId) -> String? {
+        switch providerId {
+        case .googleDrive, .googlePhotos: return "FERRO_OAUTH_GOOGLE_CLIENT_SECRET"
+        case .oneDrive: return "FERRO_OAUTH_ONEDRIVE_CLIENT_SECRET"
+        case .dropbox: return "FERRO_OAUTH_DROPBOX_CLIENT_SECRET"
+        case .box: return "FERRO_OAUTH_BOX_CLIENT_SECRET"
+        case .local, .icloud, .nextcloud, .s3: return nil
+        }
+    }
+
+    /// Extracts string-typed OAuth app entries from `Bundle.main.infoDictionary` into a `Sendable` map.
+    public static func extractPlistApps(from infoDictionary: [String: Any]?) -> [String: OAuthAppEntry] {
+        guard let rawApps = infoDictionary?[infoPlistKey] as? [String: Any] else {
+            return [:]
+        }
+        var result: [String: OAuthAppEntry] = [:]
+        for (key, value) in rawApps {
+            guard let dict = value as? [String: Any] else { continue }
+            let rawId = (dict["clientId"] as? String) ?? (dict["client_id"] as? String)
+            guard let clientId = trimmedNonEmpty(rawId) else { continue }
+            let rawSecret = (dict["clientSecret"] as? String) ?? (dict["client_secret"] as? String)
+            result[key] = OAuthAppEntry(clientId: clientId, clientSecret: trimmedNonEmpty(rawSecret))
+        }
+        return result
+    }
+
+    /// Resolves `(clientId, clientSecret)` in strict priority order:
+    /// 1) User BYO override, 2) Build-injected `Info.plist["FerroOAuthApps"]`, 3) `FERRO_OAUTH_*` env vars.
+    public static func resolve(
+        for providerId: StorageProviderId,
+        customClientId: String? = nil,
+        customClientSecret: String? = nil,
+        plistApps: [String: OAuthAppEntry] = extractPlistApps(from: Bundle.main.infoDictionary),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> OAuthAppCredentials? {
+        if let overrideId = trimmedNonEmpty(customClientId) {
+            return OAuthAppCredentials(
+                clientId: overrideId,
+                clientSecret: trimmedNonEmpty(customClientSecret),
+                source: .userOverride
+            )
+        }
+        if let key = plistKey(for: providerId), let entry = plistApps[key],
+           let plistId = trimmedNonEmpty(entry.clientId) {
+            return OAuthAppCredentials(
+                clientId: plistId,
+                clientSecret: trimmedNonEmpty(entry.clientSecret),
+                source: .bundleInfoPlist
+            )
+        }
+        if let idKey = envClientIdKey(for: providerId),
+           let envId = trimmedNonEmpty(environment[idKey]) {
+            let envSecret = envClientSecretKey(for: providerId).flatMap { trimmedNonEmpty(environment[$0]) }
+            return OAuthAppCredentials(
+                clientId: envId,
+                clientSecret: envSecret,
+                source: .environment
+            )
+        }
+        return nil
+    }
+
+    public static func availability(
+        for providerId: StorageProviderId,
+        customClientId: String? = nil,
+        customClientSecret: String? = nil,
+        plistApps: [String: OAuthAppEntry] = extractPlistApps(from: Bundle.main.infoDictionary),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> StorageProviderAvailability {
+        switch providerId {
+        case .local, .icloud, .nextcloud, .s3, .googleDrive, .googlePhotos:
+            return .available
+        case .oneDrive, .dropbox, .box:
+            return resolve(
+                for: providerId,
+                customClientId: customClientId,
+                customClientSecret: customClientSecret,
+                plistApps: plistApps,
+                environment: environment
+            ) != nil ? .available : .comingSoon
+        }
+    }
+
+    public static func missingConfigError(for provider: StorageProviderDescriptor) -> StorageError {
+        let envKey = envClientIdKey(for: provider.id) ?? "FERRO_OAUTH_<PROVIDER>_CLIENT_ID"
+        return .missingCredentials(
+            "\(provider.displayName) OAuth is not configured in this build. Set \(envKey) or enter your own Client ID in Settings → Storage Providers (see docs/OAUTH_APP_REGISTRATION.md)."
+        )
+    }
+
+    private static func trimmedNonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
 // MARK: - @ferro/storage@1 Default-Enabled Provider Catalog
 
 public enum StorageProviderCatalog {
@@ -317,7 +510,7 @@ public enum StorageProviderCatalog {
                 supportsShareLink: true,
                 scopes: ["https://www.googleapis.com/auth/drive.file"],
                 authorizeEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-                defaultClientId: "ferro-capture-google.apps.googleusercontent.com"
+                defaultClientId: nil
             ),
             StorageProviderDescriptor(
                 id: .googlePhotos,
@@ -332,7 +525,7 @@ public enum StorageProviderCatalog {
                     "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata",
                 ],
                 authorizeEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-                defaultClientId: "ferro-capture-google.apps.googleusercontent.com"
+                defaultClientId: nil
             ),
             StorageProviderDescriptor(
                 id: .oneDrive,
@@ -344,7 +537,7 @@ public enum StorageProviderCatalog {
                 supportsShareLink: true,
                 scopes: ["Files.ReadWrite.AppFolder", "offline_access"],
                 authorizeEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-                defaultClientId: "ferro-capture-msgraph-app-id"
+                defaultClientId: nil
             ),
             StorageProviderDescriptor(
                 id: .dropbox,
@@ -356,7 +549,7 @@ public enum StorageProviderCatalog {
                 supportsShareLink: true,
                 scopes: ["files.content.write", "sharing.write"],
                 authorizeEndpoint: "https://www.dropbox.com/oauth2/authorize",
-                defaultClientId: "ferro-capture-dropbox-app-key"
+                defaultClientId: nil
             ),
             StorageProviderDescriptor(
                 id: .box,
@@ -368,7 +561,7 @@ public enum StorageProviderCatalog {
                 supportsShareLink: true,
                 scopes: ["root_readwrite"],
                 authorizeEndpoint: "https://account.box.com/api/oauth2/authorize",
-                defaultClientId: "ferro-capture-box-client-id"
+                defaultClientId: nil
             ),
         ]
         if isAppleOS {
@@ -454,10 +647,21 @@ public enum StorageProviderCatalog {
         return comps.url
     }
 
-    public static func resolvedClientId(for provider: StorageProviderDescriptor, customClientId: String?) -> String {
-        let trimmed = customClientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmed.isEmpty { return trimmed }
-        return provider.defaultClientId ?? ""
+    public static func resolvedClientId(
+        for provider: StorageProviderDescriptor,
+        customClientId: String?,
+        plistApps: [String: OAuthAppEntry] = OAuthAppConfig.extractPlistApps(from: Bundle.main.infoDictionary),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        if let creds = OAuthAppConfig.resolve(
+            for: provider.id,
+            customClientId: customClientId,
+            plistApps: plistApps,
+            environment: environment
+        ) {
+            return creds.clientId
+        }
+        return provider.defaultClientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     public static func icloudDriveDirectory() -> URL {
@@ -558,8 +762,11 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
     public let connectionStore: ProviderConnectionStore
     private let http: HTTPTransport
     private let browserOpener: @Sendable (URL) -> Bool
+    private let plistApps: [String: OAuthAppEntry]
+    private let environment: [String: String]
     private let lock = OSAllocatedUnfairLock()
     private var activeServers: [StorageProviderId: OAuthLoopbackServer] = [:]
+    private var cachedFolderIds: [StorageProviderId: String] = [:]
 
     public init(
         secretStore: SecretStore = KeychainSecretStore(),
@@ -567,12 +774,16 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
         http: HTTPTransport = URLSessionHTTPTransport(),
         browserOpener: @escaping @Sendable (URL) -> Bool = { url in
             NSWorkspace.shared.open(url)
-        }
+        },
+        plistApps: [String: OAuthAppEntry] = OAuthAppConfig.extractPlistApps(from: Bundle.main.infoDictionary),
+        environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
         self.secretStore = secretStore
         self.connectionStore = connectionStore
         self.http = http
         self.browserOpener = browserOpener
+        self.plistApps = plistApps
+        self.environment = environment
     }
 
     public static func tokenAccount(for providerId: StorageProviderId) -> String {
@@ -581,6 +792,110 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
 
     public static func credentialAccount(for providerId: StorageProviderId) -> String {
         "cred.\(providerId.rawValue)"
+    }
+
+    public static func customClientIdAccount(for providerId: StorageProviderId) -> String {
+        "oauth.client_id.\(providerId.rawValue)"
+    }
+
+    public static func customClientSecretAccount(for providerId: StorageProviderId) -> String {
+        "oauth.client_secret.\(providerId.rawValue)"
+    }
+
+    /// Saves a user's BYO OAuth override. Client secret is stored exclusively in `SecretStore` (Keychain).
+    public func saveCustomOAuthOverride(
+        for providerId: StorageProviderId,
+        clientId: String,
+        clientSecret: String? = nil
+    ) throws {
+        let trimmedId = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedId.isEmpty {
+            secretStore.delete(forAccount: Self.customClientIdAccount(for: providerId))
+        } else {
+            try secretStore.save(secret: trimmedId, forAccount: Self.customClientIdAccount(for: providerId))
+        }
+        let trimmedSecret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmedSecret.isEmpty {
+            secretStore.delete(forAccount: Self.customClientSecretAccount(for: providerId))
+        } else {
+            try secretStore.save(secret: trimmedSecret, forAccount: Self.customClientSecretAccount(for: providerId))
+        }
+    }
+
+    public func readCustomOAuthClientId(for providerId: StorageProviderId) -> String? {
+        if let fromConn = connectionStore.connection(for: providerId)?.customClientId?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !fromConn.isEmpty {
+            return fromConn
+        }
+        guard let fromStore = secretStore.read(forAccount: Self.customClientIdAccount(for: providerId))?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !fromStore.isEmpty else {
+            return nil
+        }
+        return fromStore
+    }
+
+    public func readCustomOAuthClientSecret(for providerId: StorageProviderId) -> String? {
+        guard let raw = secretStore.read(forAccount: Self.customClientSecretAccount(for: providerId))?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    public func clearCustomOAuthOverride(for providerId: StorageProviderId) {
+        secretStore.delete(forAccount: Self.customClientIdAccount(for: providerId))
+        secretStore.delete(forAccount: Self.customClientSecretAccount(for: providerId))
+        if let prev = connectionStore.connection(for: providerId), prev.customClientId != nil {
+            let cleared = StoredProviderConnection(
+                providerId: prev.providerId,
+                accountLabel: prev.accountLabel,
+                destinationPath: prev.destinationPath,
+                endpointURL: prev.endpointURL,
+                bucketName: prev.bucketName,
+                cdnBaseURL: prev.cdnBaseURL,
+                region: prev.region,
+                customClientId: nil,
+                hasRefreshToken: prev.hasRefreshToken,
+                expiresAtISO: prev.expiresAtISO,
+                connectedAtISO: prev.connectedAtISO
+            )
+            try? connectionStore.save(cleared)
+        }
+    }
+
+    public func resolvedCredentials(
+        for providerId: StorageProviderId,
+        customClientId: String? = nil,
+        customClientSecret: String? = nil
+    ) -> OAuthAppCredentials? {
+        let effectiveId: String? = {
+            let trimmed = customClientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? readCustomOAuthClientId(for: providerId) : trimmed
+        }()
+        let effectiveSecret: String? = {
+            let trimmed = customClientSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? readCustomOAuthClientSecret(for: providerId) : trimmed
+        }()
+        return OAuthAppConfig.resolve(
+            for: providerId,
+            customClientId: effectiveId,
+            customClientSecret: effectiveSecret,
+            plistApps: plistApps,
+            environment: environment
+        )
+    }
+
+    public func availability(for providerId: StorageProviderId) -> StorageProviderAvailability {
+        if connectedProviderIds().contains(providerId) {
+            return .available
+        }
+        return OAuthAppConfig.availability(
+            for: providerId,
+            customClientId: readCustomOAuthClientId(for: providerId),
+            customClientSecret: readCustomOAuthClientSecret(for: providerId),
+            plistApps: plistApps,
+            environment: environment
+        )
     }
 
     /// Reads the stored OAuth token bundle from Keychain without ever exposing it to logs.
@@ -598,6 +913,95 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
             throw StorageError.missingCredentials("Failed to encode token bundle.")
         }
         try secretStore.save(secret: str, forAccount: Self.tokenAccount(for: providerId))
+    }
+
+    /// Returns true if `bundle.expiresAtISO` is expired or within `skewSeconds` of `now`.
+    public func isTokenExpiring(_ bundle: OAuthTokenBundle, withinSeconds skewSeconds: TimeInterval = 60, now: Date = Date()) -> Bool {
+        guard let iso = bundle.expiresAtISO,
+              let expiry = FastTimestamp.parseISO8601UTC(iso) else {
+            return false
+        }
+        return expiry <= now.addingTimeInterval(skewSeconds)
+    }
+
+    /// Automatically refreshes an OAuth 2.0 token via `grant_type=refresh_token` if expired
+    /// or within `skewSeconds` of expiry, persisting the updated bundle in `SecretStore`.
+    public func refreshTokenIfNeeded(
+        for providerId: StorageProviderId,
+        customClientId: String? = nil,
+        customClientSecret: String? = nil,
+        skewSeconds: TimeInterval = 60,
+        now: Date = Date()
+    ) async throws -> OAuthTokenBundle {
+        guard let existing = readTokenBundle(for: providerId) else {
+            throw StorageError.missingCredentials("Not signed in to \(providerId.rawValue). Click Sign In for OAuth 2.0 PKCE.")
+        }
+        guard isTokenExpiring(existing, withinSeconds: skewSeconds, now: now) else {
+            return existing
+        }
+        guard let refreshToken = existing.refreshToken, !refreshToken.isEmpty else {
+            throw StorageError.tokenExchangeFailed(401, "Stored token expired and no refresh token is available — please sign in again.")
+        }
+        guard let provider = StorageProviderCatalog.provider(for: providerId),
+              let tokenURLStr = StorageProviderCatalog.tokenEndpoint(for: providerId),
+              let tokenURL = URL(string: tokenURLStr) else {
+            throw StorageError.missingTokenEndpoint(providerId.rawValue)
+        }
+        guard let creds = resolvedCredentials(
+            for: providerId,
+            customClientId: customClientId,
+            customClientSecret: customClientSecret
+        ) else {
+            throw OAuthAppConfig.missingConfigError(for: provider)
+        }
+
+        var req = URLRequest(url: tokenURL)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        var pairs: [(String, String)] = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refreshToken),
+            ("client_id", creds.clientId),
+        ]
+        if let secret = creds.clientSecret, !secret.isEmpty {
+            pairs.append(("client_secret", secret))
+        }
+        req.httpBody = formEncode(pairs).data(using: .utf8)
+
+        let (data, httpResp) = try await http.send(req)
+        guard (200...299).contains(httpResp.statusCode) else {
+            throw StorageError.tokenExchangeFailed(httpResp.statusCode, "Provider rejected token refresh.")
+        }
+        let decoded = try JSONDecoder().decode(OAuthTokenHTTPResponse.self, from: data)
+        let expiresISO = decoded.expiresIn.map { FastTimestamp.iso8601UTC(now.addingTimeInterval(TimeInterval($0))) }
+        let refreshed = OAuthTokenBundle(
+            accessToken: decoded.accessToken,
+            refreshToken: decoded.refreshToken ?? refreshToken,
+            tokenType: decoded.tokenType ?? existing.tokenType,
+            scope: decoded.scope ?? existing.scope,
+            expiresAtISO: expiresISO
+        )
+        try saveTokenBundle(refreshed, for: providerId)
+
+        if let prev = connectionStore.connection(for: providerId) {
+            let updatedConn = StoredProviderConnection(
+                providerId: prev.providerId,
+                accountLabel: prev.accountLabel,
+                destinationPath: prev.destinationPath,
+                endpointURL: prev.endpointURL,
+                bucketName: prev.bucketName,
+                cdnBaseURL: prev.cdnBaseURL,
+                region: prev.region,
+                customClientId: prev.customClientId,
+                hasRefreshToken: refreshed.refreshToken != nil,
+                expiresAtISO: refreshed.expiresAtISO,
+                connectedAtISO: prev.connectedAtISO
+            )
+            try? connectionStore.save(updatedConn)
+        }
+        return refreshed
     }
 
     public func connectedProviderIds() -> Set<StorageProviderId> {
@@ -630,10 +1034,12 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
         server?.stop()
     }
 
-    /// Runs full OAuth 2.0 PKCE (`S256`) flow: loopback server -> browser -> code callback -> token exchange -> Keychain.
+    /// Runs full OAuth 2.0 PKCE (`S256`) flow: resolve credentials -> loopback server -> browser -> code callback -> token exchange -> profile fetch -> Keychain.
     public func signIn(
         provider: StorageProviderDescriptor,
         customClientId: String? = nil,
+        customClientSecret: String? = nil,
+        preferredPort: UInt16? = nil,
         onSessionReady: (@Sendable (OAuthSignInSessionInfo) -> Void)? = nil
     ) async throws -> StoredProviderConnection {
         guard provider.authKind == .oauthPkce else {
@@ -643,26 +1049,34 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
               let tokenURL = URL(string: tokenURLStr) else {
             throw StorageError.missingTokenEndpoint(provider.displayName)
         }
+        // Fail closed before starting loopback listener or opening a browser.
+        guard let creds = resolvedCredentials(
+            for: provider.id,
+            customClientId: customClientId,
+            customClientSecret: customClientSecret
+        ) else {
+            throw OAuthAppConfig.missingConfigError(for: provider)
+        }
 
         let pkce = PkceChallenge.generate()
         let state = PkceChallenge.randomState()
         let server = OAuthLoopbackServer()
         let port: Int
         do {
-            port = try server.start()
+            port = try server.start(preferredPort: preferredPort)
         } catch {
             throw StorageError.loopbackStartFailed(error.localizedDescription)
         }
 
         guard let authURL = StorageProviderCatalog.authorizationURL(
             for: provider,
-            customClientId: customClientId,
+            customClientId: creds.clientId,
             redirectPort: port,
             state: state,
             pkce: pkce
         ) else {
             server.stop()
-            throw StorageError.missingCredentials("Missing OAuth client ID for \(provider.displayName).")
+            throw OAuthAppConfig.missingConfigError(for: provider)
         }
 
         lock.withLock {
@@ -693,23 +1107,27 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
             throw StorageError.authorizationCancelledOrTimedOut(provider.displayName)
         }
 
-        let clientId = StorageProviderCatalog.resolvedClientId(for: provider, customClientId: customClientId)
         let redirectURI = "http://127.0.0.1:\(port)/callback"
         let bundle = try await exchangeCodeForToken(
             tokenURL: tokenURL,
-            clientId: clientId,
+            clientId: creds.clientId,
             code: authCode,
             redirectURI: redirectURI,
-            codeVerifier: pkce.verifier
+            codeVerifier: pkce.verifier,
+            clientSecret: creds.clientSecret
         )
 
         try saveTokenBundle(bundle, for: provider.id)
         let trimmedCustom = customClientId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let customSecret = customClientSecret?.trimmingCharacters(in: .whitespacesAndNewlines), !customSecret.isEmpty {
+            try? secretStore.save(secret: customSecret, forAccount: Self.customClientSecretAccount(for: provider.id))
+        }
+        let accountIdentity = await fetchAccountIdentity(providerId: provider.id, token: bundle) ?? "Connected"
         let conn = StoredProviderConnection(
             providerId: provider.id,
-            accountLabel: "Connected via PKCE",
+            accountLabel: accountIdentity,
             destinationPath: provider.defaultDestination,
-            customClientId: (trimmedCustom?.isEmpty == false) ? trimmedCustom : nil,
+            customClientId: (trimmedCustom?.isEmpty == false) ? trimmedCustom : (creds.source == .userOverride ? creds.clientId : nil),
             hasRefreshToken: bundle.refreshToken != nil,
             expiresAtISO: bundle.expiresAtISO
         )
@@ -722,20 +1140,24 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
         clientId: String,
         code: String,
         redirectURI: String,
-        codeVerifier: String
+        codeVerifier: String,
+        clientSecret: String? = nil
     ) async throws -> OAuthTokenBundle {
         var req = URLRequest(url: tokenURL)
         req.httpMethod = "POST"
         req.timeoutInterval = 20
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let pairs: [(String, String)] = [
+        var pairs: [(String, String)] = [
             ("grant_type", "authorization_code"),
             ("client_id", clientId),
             ("code", code),
             ("redirect_uri", redirectURI),
             ("code_verifier", codeVerifier),
         ]
+        if let secret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines), !secret.isEmpty {
+            pairs.append(("client_secret", secret))
+        }
         req.httpBody = formEncode(pairs).data(using: .utf8)
 
         let (data, httpResp) = try await http.send(req)
@@ -752,6 +1174,101 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
             scope: decoded.scope,
             expiresAtISO: expiresISO
         )
+    }
+
+    /// Fetches the signed-in user's real display name / email from the provider's lightweight profile endpoint.
+    /// Returns `nil` when offline, unauthorized for profile scope, or malformed (caller falls back to `"Connected"`).
+    public func fetchAccountIdentity(providerId: StorageProviderId, token: OAuthTokenBundle) async -> String? {
+        let endpoint: (method: String, url: String)? = {
+            switch providerId {
+            case .googleDrive:
+                return ("GET", "https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)")
+            case .googlePhotos:
+                return ("GET", "https://www.googleapis.com/oauth2/v2/userinfo")
+            case .oneDrive:
+                return ("GET", "https://graph.microsoft.com/v1.0/me?$select=displayName,userPrincipalName,mail")
+            case .dropbox:
+                return ("POST", "https://api.dropboxapi.com/2/users/get_current_account")
+            case .box:
+                return ("GET", "https://api.box.com/2.0/users/me?fields=name,login")
+            case .local, .icloud, .nextcloud, .s3:
+                return nil
+            }
+        }()
+        guard let spec = endpoint, let url = URL(string: spec.url) else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = spec.method
+        req.timeoutInterval = 8
+        req.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        if spec.method == "POST" {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = Data("null".utf8)
+        }
+        do {
+            let (data, resp) = try await http.send(req)
+            guard (200...299).contains(resp.statusCode) else { return nil }
+            return Self.parseAccountIdentity(providerId: providerId, data: data)
+        } catch {
+            return nil
+        }
+    }
+
+    public static func parseAccountIdentity(providerId: StorageProviderId, data: Data) -> String? {
+        func format(name: String?, email: String?) -> String? {
+            let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let e = email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !n.isEmpty && !e.isEmpty && n.caseInsensitiveCompare(e) != .orderedSame {
+                return "\(n) (\(e))"
+            }
+            if !n.isEmpty { return n }
+            if !e.isEmpty { return e }
+            return nil
+        }
+
+        switch providerId {
+        case .googleDrive:
+            struct Resp: Decodable {
+                struct User: Decodable { let displayName: String?; let emailAddress: String? }
+                let user: User?
+            }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.user?.displayName, email: parsed.user?.emailAddress)
+
+        case .googlePhotos:
+            struct Resp: Decodable { let name: String?; let email: String? }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.name, email: parsed.email)
+
+        case .oneDrive:
+            struct Resp: Decodable {
+                let displayName: String?
+                let mail: String?
+                let userPrincipalName: String?
+            }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.displayName, email: parsed.mail ?? parsed.userPrincipalName)
+
+        case .dropbox:
+            struct Resp: Decodable {
+                struct Name: Decodable { let displayName: String?
+                    enum CodingKeys: String, CodingKey { case displayName = "display_name" }
+                }
+                let email: String?
+                let name: Name?
+            }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.name?.displayName, email: parsed.email)
+
+        case .box:
+            struct Resp: Decodable { let name: String?; let login: String? }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.name, email: parsed.login)
+
+        case .local, .icloud, .nextcloud, .s3:
+            return nil
+        }
     }
 
     /// Saves app-password (Nextcloud/WebDAV) or access-key (S3) credentials securely into SecretStore.
@@ -805,9 +1322,20 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
 
     public func disconnect(providerId: StorageProviderId) {
         cancelSignIn(for: providerId)
+        lock.withLock {
+            _ = cachedFolderIds.removeValue(forKey: providerId)
+        }
         secretStore.delete(forAccount: Self.tokenAccount(for: providerId))
         secretStore.delete(forAccount: Self.credentialAccount(for: providerId))
         try? connectionStore.remove(providerId: providerId)
+    }
+
+    func cachedFolderId(for providerId: StorageProviderId) -> String? {
+        lock.withLock { cachedFolderIds[providerId] }
+    }
+
+    func cacheFolderId(_ folderId: String, for providerId: StorageProviderId) {
+        lock.withLock { cachedFolderIds[providerId] = folderId }
     }
 
     // MARK: - Live Provider Health Checks
@@ -858,7 +1386,7 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
             )
 
         case .googleDrive, .googlePhotos, .oneDrive, .dropbox, .box:
-            guard let token = readTokenBundle(for: providerId) else {
+            guard let existing = readTokenBundle(for: providerId) else {
                 let name = StorageProviderCatalog.provider(for: providerId)?.displayName ?? providerId.rawValue
                 return StorageHealthResult(
                     providerId: providerId,
@@ -869,7 +1397,8 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
                     detail: "\(name) is not signed in yet. Click Sign In to run OAuth 2.0 PKCE."
                 )
             }
-            return await probeOAuthProvider(providerId: providerId, token: token, elapsedMs: elapsedMs)
+            let activeToken = (try? await refreshTokenIfNeeded(for: providerId)) ?? existing
+            return await probeOAuthProvider(providerId: providerId, token: activeToken, elapsedMs: elapsedMs)
 
         case .nextcloud:
             guard let conn = connectionStore.connection(for: .nextcloud),
@@ -1182,17 +1711,25 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         }
     }
 
-    private func requireToken() throws -> OAuthTokenBundle {
-        guard let token = orchestrator.readTokenBundle(for: providerId) else {
-            throw StorageError.missingCredentials("Not signed in to \(providerId.rawValue). Click Sign In for OAuth 2.0 PKCE.")
-        }
-        return token
+    private func requireToken() async throws -> OAuthTokenBundle {
+        try await orchestrator.refreshTokenIfNeeded(for: providerId)
     }
 
+    private static let oneDriveSinglePutLimitBytes = 4 * 1024 * 1024
+    /// 3.2 MiB (10 × 320 KiB), matching Microsoft Graph resumable upload alignment requirements.
+    private static let oneDriveChunkSizeBytes = 3_276_800
+    private static let defaultFolderName = "FerroCapture"
+
     private func uploadGoogleDrive(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
+        let folderId = await resolveGoogleDriveFolderId(token: token)
         let boundary = "ferro-\(UUID().uuidString)"
-        let meta = #"{"name":"\#(escapeJSON(envelope.fileName))"}"#
+        let meta: String
+        if let folderId, !folderId.isEmpty {
+            meta = #"{"name":"\#(escapeJSON(envelope.fileName))","parents":["\#(escapeJSON(folderId))"]}"#
+        } else {
+            meta = #"{"name":"\#(escapeJSON(envelope.fileName))"}"#
+        }
         var body = Data()
         body.append(Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n\(meta)\r\n".utf8))
         body.append(Data("--\(boundary)\r\nContent-Type: \(mimeType(for: envelope.fileName))\r\n\r\n".utf8))
@@ -1217,8 +1754,61 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         )
     }
 
+    private func resolveGoogleDriveFolderId(token: OAuthTokenBundle) async -> String? {
+        if let cached = orchestrator.cachedFolderId(for: .googleDrive) {
+            return cached
+        }
+        var comps = URLComponents(string: "https://www.googleapis.com/drive/v3/files")
+        let query = "mimeType = 'application/vnd.google-apps.folder' and name = '\(Self.defaultFolderName)' and trashed = false"
+        comps?.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "fields", value: "files(id,name)"),
+            URLQueryItem(name: "spaces", value: "drive"),
+        ]
+        guard let listURL = comps?.url else { return nil }
+        var listReq = URLRequest(url: listURL)
+        listReq.httpMethod = "GET"
+        listReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        do {
+            let (listData, listResp) = try await http.send(listReq)
+            guard (200...299).contains(listResp.statusCode) else { return nil }
+            struct DriveFileList: Decodable {
+                struct Entry: Decodable { let id: String? }
+                let files: [Entry]?
+            }
+            if let existingId = (try? JSONDecoder().decode(DriveFileList.self, from: listData))?.files?.first?.id,
+               !existingId.isEmpty {
+                orchestrator.cacheFolderId(existingId, for: .googleDrive)
+                return existingId
+            }
+        } catch {
+            return nil
+        }
+
+        var createReq = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files?fields=id")!)
+        createReq.httpMethod = "POST"
+        createReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        createReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        createReq.httpBody = Data(
+            #"{"name":"\#(Self.defaultFolderName)","mimeType":"application/vnd.google-apps.folder"}"#.utf8
+        )
+        do {
+            let (createData, createResp) = try await http.send(createReq)
+            guard (200...299).contains(createResp.statusCode) else { return nil }
+            struct CreatedFolder: Decodable { let id: String? }
+            if let newId = (try? JSONDecoder().decode(CreatedFolder.self, from: createData))?.id,
+               !newId.isEmpty {
+                orchestrator.cacheFolderId(newId, for: .googleDrive)
+                return newId
+            }
+        } catch {
+            return nil
+        }
+        return nil
+    }
+
     private func uploadGooglePhotos(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
         // Step 1: Raw bytes upload (photoslibrary.appendonly scope; supportsShareLink == false)
         var uploadReq = URLRequest(url: URL(string: "https://photoslibrary.googleapis.com/v1/uploads")!)
         uploadReq.httpMethod = "POST"
@@ -1263,8 +1853,16 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
     }
 
     private func uploadOneDrive(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
         let encodedName = envelope.fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? envelope.fileName
+        if data.count > Self.oneDriveSinglePutLimitBytes {
+            return try await uploadOneDriveChunked(
+                envelope: envelope,
+                encodedName: encodedName,
+                data: data,
+                token: token
+            )
+        }
         let url = URL(string: "https://graph.microsoft.com/v1.0/me/drive/special/approot:/\(encodedName):/content")!
         var req = URLRequest(url: url)
         req.httpMethod = "PUT"
@@ -1284,8 +1882,61 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         )
     }
 
+    private func uploadOneDriveChunked(
+        envelope: UploadEnvelope,
+        encodedName: String,
+        data: Data,
+        token: OAuthTokenBundle
+    ) async throws -> AdapterUploadOutcome {
+        let sessionURL = URL(string: "https://graph.microsoft.com/v1.0/me/drive/special/approot:/\(encodedName):/createUploadSession")!
+        var sessionReq = URLRequest(url: sessionURL)
+        sessionReq.httpMethod = "POST"
+        sessionReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        sessionReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        sessionReq.httpBody = Data(
+            #"{"item":{"@microsoft.graph.conflictBehavior":"rename","name":"\#(escapeJSON(envelope.fileName))"}}"#.utf8
+        )
+
+        let (sessionData, sessionResp) = try await http.send(sessionReq)
+        guard (200...299).contains(sessionResp.statusCode) else {
+            throw StorageError.uploadFailed(sessionResp.statusCode, "OneDrive failed to create upload session.")
+        }
+        struct UploadSessionResp: Decodable { let uploadUrl: String? }
+        guard let uploadUrlString = (try? JSONDecoder().decode(UploadSessionResp.self, from: sessionData))?.uploadUrl,
+              let uploadURL = URL(string: uploadUrlString) else {
+            throw StorageError.uploadFailed(sessionResp.statusCode, "OneDrive upload session response missing uploadUrl.")
+        }
+
+        let total = data.count
+        var offset = 0
+        var finalData = Data()
+        while offset < total {
+            let end = min(offset + Self.oneDriveChunkSizeBytes, total)
+            let chunk = data.subdata(in: offset..<end)
+            var chunkReq = URLRequest(url: uploadURL)
+            chunkReq.httpMethod = "PUT"
+            chunkReq.setValue("\(chunk.count)", forHTTPHeaderField: "Content-Length")
+            chunkReq.setValue("bytes \(offset)-\(end - 1)/\(total)", forHTTPHeaderField: "Content-Range")
+            chunkReq.httpBody = chunk
+
+            let (chunkData, chunkResp) = try await http.send(chunkReq)
+            guard (200...299).contains(chunkResp.statusCode) else {
+                throw StorageError.uploadFailed(chunkResp.statusCode, "OneDrive chunk upload failed at byte offset \(offset).")
+            }
+            finalData = chunkData
+            offset = end
+        }
+
+        struct GraphItem: Decodable { let id: String?; let webUrl: String? }
+        let parsed = try? JSONDecoder().decode(GraphItem.self, from: finalData)
+        return AdapterUploadOutcome(
+            remotePath: "/Apps/FerroCapture/\(envelope.fileName)",
+            shareLink: parsed?.webUrl
+        )
+    }
+
     private func uploadDropbox(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
         let dbPath = "/Apps/FerroCapture/\(envelope.fileName)"
         var req = URLRequest(url: URL(string: "https://content.dropboxapi.com/2/files/upload")!)
         req.httpMethod = "POST"
@@ -1294,17 +1945,97 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         req.setValue(#"{"path":"\#(escapeJSON(dbPath))","mode":"add","autorename":true}"#, forHTTPHeaderField: "Dropbox-API-Arg")
         req.httpBody = data
 
-        let (_, resp) = try await http.send(req)
+        let (respData, resp) = try await http.send(req)
         guard (200...299).contains(resp.statusCode) else {
             throw StorageError.uploadFailed(resp.statusCode, "Dropbox rejected upload.")
         }
-        return AdapterUploadOutcome(remotePath: dbPath, shareLink: nil)
+        struct DropboxFileMeta: Decodable {
+            let pathDisplay: String?
+            let pathLower: String?
+            enum CodingKeys: String, CodingKey {
+                case pathDisplay = "path_display"
+                case pathLower = "path_lower"
+            }
+        }
+        let uploadedMeta = try? JSONDecoder().decode(DropboxFileMeta.self, from: respData)
+        let actualPath = uploadedMeta?.pathDisplay ?? uploadedMeta?.pathLower ?? dbPath
+        let shareLink = await createDropboxShareLink(path: actualPath, token: token)
+        return AdapterUploadOutcome(remotePath: actualPath, shareLink: shareLink)
+    }
+
+    private func createDropboxShareLink(path: String, token: OAuthTokenBundle) async -> String? {
+        var req = URLRequest(url: URL(string: "https://api.dropboxapi.com/2/sharing/create_shared_link_with_settings")!)
+        req.httpMethod = "POST"
+        req.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data(
+            #"{"path":"\#(escapeJSON(path))","settings":{"requested_visibility":"public"}}"#.utf8
+        )
+        do {
+            let (respData, resp) = try await http.send(req)
+            if (200...299).contains(resp.statusCode) {
+                struct SharedLinkResp: Decodable { let url: String? }
+                if let url = (try? JSONDecoder().decode(SharedLinkResp.self, from: respData))?.url,
+                   !url.isEmpty {
+                    return url
+                }
+                return nil
+            }
+            if resp.statusCode == 409 {
+                struct ConflictResp: Decodable {
+                    struct ErrorDetail: Decodable {
+                        struct AlreadyExists: Decodable {
+                            struct Meta: Decodable { let url: String? }
+                            let metadata: Meta?
+                        }
+                        let sharedLinkAlreadyExists: AlreadyExists?
+                        enum CodingKeys: String, CodingKey {
+                            case sharedLinkAlreadyExists = "shared_link_already_exists"
+                        }
+                    }
+                    let error: ErrorDetail?
+                }
+                if let existing = (try? JSONDecoder().decode(ConflictResp.self, from: respData))?
+                    .error?.sharedLinkAlreadyExists?.metadata?.url,
+                   !existing.isEmpty {
+                    return existing
+                }
+                return await listExistingDropboxShareLink(path: path, token: token)
+            }
+        } catch {
+            return nil
+        }
+        return nil
+    }
+
+    private func listExistingDropboxShareLink(path: String, token: OAuthTokenBundle) async -> String? {
+        var req = URLRequest(url: URL(string: "https://api.dropboxapi.com/2/sharing/list_shared_links")!)
+        req.httpMethod = "POST"
+        req.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data(#"{"path":"\#(escapeJSON(path))","direct_only":true}"#.utf8)
+        do {
+            let (respData, resp) = try await http.send(req)
+            guard (200...299).contains(resp.statusCode) else { return nil }
+            struct ListLinksResp: Decodable {
+                struct LinkEntry: Decodable { let url: String? }
+                let links: [LinkEntry]?
+            }
+            if let url = (try? JSONDecoder().decode(ListLinksResp.self, from: respData))?.links?.first?.url,
+               !url.isEmpty {
+                return url
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 
     private func uploadBox(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
+        let folderId = await resolveBoxFolderId(token: token)
         let boundary = "ferro-\(UUID().uuidString)"
-        let attrs = #"{"name":"\#(escapeJSON(envelope.fileName))","parent":{"id":"0"}}"#
+        let attrs = #"{"name":"\#(escapeJSON(envelope.fileName))","parent":{"id":"\#(escapeJSON(folderId))"}}"#
         var body = Data()
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"attributes\"\r\n\r\n\(attrs)\r\n".utf8))
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(envelope.fileName)\"\r\nContent-Type: \(mimeType(for: envelope.fileName))\r\n\r\n".utf8))
@@ -1317,11 +2048,117 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
 
-        let (_, resp) = try await http.send(req)
+        let (respData, resp) = try await http.send(req)
         guard (200...299).contains(resp.statusCode) else {
             throw StorageError.uploadFailed(resp.statusCode, "Box rejected upload.")
         }
-        return AdapterUploadOutcome(remotePath: "/FerroCapture/\(envelope.fileName)", shareLink: nil)
+        struct BoxUploadResp: Decodable {
+            struct Entry: Decodable { let id: String? }
+            let entries: [Entry]?
+        }
+        let fileId = (try? JSONDecoder().decode(BoxUploadResp.self, from: respData))?.entries?.first?.id
+        let shareLink: String?
+        if let fileId, !fileId.isEmpty {
+            shareLink = await createBoxShareLink(fileId: fileId, token: token)
+        } else {
+            shareLink = nil
+        }
+        return AdapterUploadOutcome(remotePath: "/FerroCapture/\(envelope.fileName)", shareLink: shareLink)
+    }
+
+    private func resolveBoxFolderId(token: OAuthTokenBundle) async -> String {
+        if let cached = orchestrator.cachedFolderId(for: .box) {
+            return cached
+        }
+        let listURL = URL(string: "https://api.box.com/2.0/folders/0/items?fields=id,name,type&limit=100")!
+        var listReq = URLRequest(url: listURL)
+        listReq.httpMethod = "GET"
+        listReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        do {
+            let (listData, listResp) = try await http.send(listReq)
+            guard (200...299).contains(listResp.statusCode) else { return "0" }
+            struct BoxItemsResp: Decodable {
+                struct Entry: Decodable {
+                    let id: String?
+                    let name: String?
+                    let type: String?
+                }
+                let entries: [Entry]?
+            }
+            if let existing = (try? JSONDecoder().decode(BoxItemsResp.self, from: listData))?
+                .entries?.first(where: { $0.type == "folder" && $0.name == Self.defaultFolderName })?.id,
+               !existing.isEmpty {
+                orchestrator.cacheFolderId(existing, for: .box)
+                return existing
+            }
+        } catch {
+            return "0"
+        }
+
+        var createReq = URLRequest(url: URL(string: "https://api.box.com/2.0/folders")!)
+        createReq.httpMethod = "POST"
+        createReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        createReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        createReq.httpBody = Data(#"{"name":"\#(Self.defaultFolderName)","parent":{"id":"0"}}"#.utf8)
+        do {
+            let (createData, createResp) = try await http.send(createReq)
+            if (200...299).contains(createResp.statusCode) {
+                struct BoxFolderResp: Decodable { let id: String? }
+                if let newId = (try? JSONDecoder().decode(BoxFolderResp.self, from: createData))?.id,
+                   !newId.isEmpty {
+                    orchestrator.cacheFolderId(newId, for: .box)
+                    return newId
+                }
+            } else if createResp.statusCode == 409 {
+                struct BoxConflictResp: Decodable {
+                    struct ContextInfo: Decodable {
+                        struct Conflict: Decodable { let id: String? }
+                        let conflicts: [Conflict]?
+                    }
+                    let contextInfo: ContextInfo?
+                    enum CodingKeys: String, CodingKey {
+                        case contextInfo = "context_info"
+                    }
+                }
+                if let conflictId = (try? JSONDecoder().decode(BoxConflictResp.self, from: createData))?
+                    .contextInfo?.conflicts?.first?.id,
+                   !conflictId.isEmpty {
+                    orchestrator.cacheFolderId(conflictId, for: .box)
+                    return conflictId
+                }
+            }
+        } catch {
+            return "0"
+        }
+        return "0"
+    }
+
+    private func createBoxShareLink(fileId: String, token: OAuthTokenBundle) async -> String? {
+        let encodedId = fileId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileId
+        guard let url = URL(string: "https://api.box.com/2.0/files/\(encodedId)") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data(#"{"shared_link":{"access":"open"}}"#.utf8)
+        do {
+            let (respData, resp) = try await http.send(req)
+            guard (200...299).contains(resp.statusCode) else { return nil }
+            struct BoxShareResp: Decodable {
+                struct SharedLink: Decodable { let url: String? }
+                let sharedLink: SharedLink?
+                enum CodingKeys: String, CodingKey {
+                    case sharedLink = "shared_link"
+                }
+            }
+            if let shareURL = (try? JSONDecoder().decode(BoxShareResp.self, from: respData))?.sharedLink?.url,
+               !shareURL.isEmpty {
+                return shareURL
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 
     private func uploadNextcloud(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
@@ -1331,14 +2168,23 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
               let base = URL(string: endpoint) else {
             throw StorageError.missingCredentials("Configure Nextcloud server URL and app password first.")
         }
-        let target = base
+        let basic = Data("\(creds.identity):\(creds.secret)".utf8).base64EncodedString()
+        let folderURL = base
             .appendingPathComponent("remote.php/dav/files")
             .appendingPathComponent(creds.identity)
-            .appendingPathComponent("FerroCapture")
-            .appendingPathComponent(envelope.fileName)
+            .appendingPathComponent(Self.defaultFolderName, isDirectory: true)
+
+        var mkcolReq = URLRequest(url: folderURL)
+        mkcolReq.httpMethod = "MKCOL"
+        mkcolReq.setValue("Basic \(basic)", forHTTPHeaderField: "Authorization")
+        let (_, mkcolResp) = try await http.send(mkcolReq)
+        guard mkcolResp.statusCode == 201 || mkcolResp.statusCode == 405 || (200...299).contains(mkcolResp.statusCode) else {
+            throw StorageError.uploadFailed(mkcolResp.statusCode, "Nextcloud WebDAV MKCOL failed.")
+        }
+
+        let target = folderURL.appendingPathComponent(envelope.fileName)
         var req = URLRequest(url: target)
         req.httpMethod = "PUT"
-        let basic = Data("\(creds.identity):\(creds.secret)".utf8).base64EncodedString()
         req.setValue("Basic \(basic)", forHTTPHeaderField: "Authorization")
         req.setValue(mimeType(for: envelope.fileName), forHTTPHeaderField: "Content-Type")
         req.httpBody = data
@@ -1347,7 +2193,53 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         guard (200...299).contains(resp.statusCode) else {
             throw StorageError.uploadFailed(resp.statusCode, "Nextcloud WebDAV PUT failed.")
         }
-        return AdapterUploadOutcome(remotePath: target.absoluteString, shareLink: target.absoluteString)
+        let ocsLink = await createNextcloudOcsShareLink(
+            base: base,
+            remoteFilePath: "/\(Self.defaultFolderName)/\(envelope.fileName)",
+            basicAuth: basic
+        )
+        return AdapterUploadOutcome(remotePath: target.absoluteString, shareLink: ocsLink ?? target.absoluteString)
+    }
+
+    private func createNextcloudOcsShareLink(
+        base: URL,
+        remoteFilePath: String,
+        basicAuth: String
+    ) async -> String? {
+        var comps = URLComponents(
+            url: base.appendingPathComponent("ocs/v2.php/apps/files_sharing/api/v1/shares"),
+            resolvingAgainstBaseURL: false
+        )
+        comps?.queryItems = [URLQueryItem(name: "format", value: "json")]
+        guard let ocsURL = comps?.url else { return nil }
+
+        var req = URLRequest(url: ocsURL)
+        req.httpMethod = "POST"
+        req.setValue("Basic \(basicAuth)", forHTTPHeaderField: "Authorization")
+        req.setValue("true", forHTTPHeaderField: "OCS-APIRequest")
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encodedPath = remoteFilePath.addingPercentEncoding(withAllowedCharacters: allowed) ?? remoteFilePath
+        req.httpBody = Data("path=\(encodedPath)&shareType=3".utf8)
+        do {
+            let (respData, resp) = try await http.send(req)
+            guard (200...299).contains(resp.statusCode) else { return nil }
+            struct OcsShareResp: Decodable {
+                struct Ocs: Decodable {
+                    struct DataPayload: Decodable { let url: String? }
+                    let data: DataPayload?
+                }
+                let ocs: Ocs?
+            }
+            if let shareURL = (try? JSONDecoder().decode(OcsShareResp.self, from: respData))?.ocs?.data?.url,
+               !shareURL.isEmpty {
+                return shareURL
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 
     private func uploadS3(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {

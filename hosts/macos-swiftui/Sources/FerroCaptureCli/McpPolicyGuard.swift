@@ -68,14 +68,39 @@ public struct CliEnvelope: Sendable {
     }
 
     private func jsonEsc(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+        var out = ""
+        out.reserveCapacity(s.utf8.count)
+        for scalar in s.unicodeScalars {
+            switch scalar {
+            case "\\": out.append("\\\\")
+            case "\"": out.append("\\\"")
+            case "\n": out.append("\\n")
+            case "\r": out.append("\\r")
+            case "\t": out.append("\\t")
+            default:
+                if scalar.value < 0x20 {
+                    out.append(String(format: "\\u%04x", scalar.value))
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        return out
     }
 }
 
 // MARK: - Process-Level Policy Guard + Low-Overhead Append-Only JSONL Audit Log
 
+private struct PersistedMcpPolicy: Decodable {
+    let autoRedactPii: Bool?
+    let pulseTrayOnActivity: Bool?
+    let allowUpload: Bool?
+    let allowAv: Bool?
+}
+
 public final class McpPolicyGuard: @unchecked Sendable {
+    public static let policyFilename = "mcp-policy.json"
+
     public let policy: McpPolicyConfig
     public let auditURL: URL
     private let lock = OSAllocatedUnfairLock()
@@ -83,6 +108,56 @@ public final class McpPolicyGuard: @unchecked Sendable {
     public init(policy: McpPolicyConfig, stateDirectory: URL) {
         self.policy = policy
         self.auditURL = stateDirectory.appendingPathComponent("audit.jsonl")
+    }
+
+    public static func policyURL(in stateDirectory: URL) -> URL {
+        stateDirectory.appendingPathComponent(policyFilename)
+    }
+
+    /// Loads `<stateDir>/mcp-policy.json` fail-closed.
+    /// Missing, unreadable, corrupt, or wrong-typed payloads fall back to safe defaults
+    /// (`autoRedactPii: true, pulseTrayOnActivity: true, allowUpload: false, allowAv: false`).
+    /// Omitted fields in an otherwise valid JSON object default fail-closed.
+    public static func loadPolicy(from stateDirectory: URL) -> McpPolicyConfig {
+        let defaults = McpPolicyConfig(
+            autoRedactPii: true,
+            pulseTrayOnActivity: true,
+            allowUpload: false,
+            allowAv: false
+        )
+        let url = policyURL(in: stateDirectory)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(PersistedMcpPolicy.self, from: data) else {
+            return defaults
+        }
+        return McpPolicyConfig(
+            autoRedactPii: decoded.autoRedactPii ?? defaults.autoRedactPii,
+            pulseTrayOnActivity: decoded.pulseTrayOnActivity ?? defaults.pulseTrayOnActivity,
+            allowUpload: decoded.allowUpload ?? defaults.allowUpload,
+            allowAv: decoded.allowAv ?? defaults.allowAv
+        )
+    }
+
+    /// Resolves the effective process-level policy by loading `<stateDir>/mcp-policy.json`
+    /// as the baseline and applying explicit process CLI override flags on top.
+    /// Absent flags preserve persisted policy values.
+    public static func resolveProcessPolicy(
+        stateDirectory: URL,
+        allowUploadFlag: Bool = false,
+        allowAvFlag: Bool = false,
+        noAutoRedactPiiFlag: Bool = false
+    ) -> McpPolicyConfig {
+        var policy = loadPolicy(from: stateDirectory)
+        if allowUploadFlag {
+            policy.allowUpload = true
+        }
+        if allowAvFlag {
+            policy.allowAv = true
+        }
+        if noAutoRedactPiiFlag {
+            policy.autoRedactPii = false
+        }
+        return policy
     }
 
     public func check(command: String, args: [String: String]) -> CliErrorDetail? {
@@ -94,7 +169,7 @@ public final class McpPolicyGuard: @unchecked Sendable {
                 fixCommand: "ferro-capture storage-upload --help --json"
             )
         }
-        let wantsAv = command == "record-start" && (args["mic"] == "true" || args["camera"] == "true" || args["webcam"] == "true")
+        let wantsAv = command == "record-start" && (Self.isTruthy(args["mic"]) || Self.isTruthy(args["camera"]) || Self.isTruthy(args["webcam"]))
         if wantsAv && !policy.allowAv {
             return CliErrorDetail(
                 code: "POLICY_AV_DISABLED",
@@ -104,6 +179,13 @@ public final class McpPolicyGuard: @unchecked Sendable {
             )
         }
         return nil
+    }
+
+    private static func isTruthy(_ value: String?) -> Bool {
+        guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return false
+        }
+        return v == "true" || v == "1" || v == "yes"
     }
 
     public func appendAudit(harness: String, tool: String, target: String, status: String, isWarning: Bool) {

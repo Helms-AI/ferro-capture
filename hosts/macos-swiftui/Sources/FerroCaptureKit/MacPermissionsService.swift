@@ -1,0 +1,201 @@
+import AppKit
+import ApplicationServices
+import AVFoundation
+import CoreGraphics
+import Foundation
+import Speech
+
+// MARK: - macOS Privacy & Security Permissions Service
+
+public enum MacPermissionKind: String, Codable, Sendable, CaseIterable, Identifiable {
+    case screenRecording
+    case accessibility
+    case microphone
+    case camera
+    case speechRecognition
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .screenRecording: return "Screen Recording"
+        case .accessibility: return "Accessibility"
+        case .microphone: return "Microphone"
+        case .camera: return "Camera"
+        case .speechRecognition: return "Speech Recognition"
+        }
+    }
+
+    public var purpose: String {
+        switch self {
+        case .screenRecording: return "Required to capture screenshots, scrolling frames, and video."
+        case .accessibility: return "Enables window snapping, cursor telemetry, and auto-zoom."
+        case .microphone: return "Records optional voiceover track alongside screen video."
+        case .camera: return "Shows optional webcam bubble overlay during recordings."
+        case .speechRecognition: return "Generates optional captions strictly on-device."
+        }
+    }
+
+    public var isRequired: Bool {
+        self == .screenRecording
+    }
+
+    public var supportsDragAndDrop: Bool {
+        self == .screenRecording || self == .accessibility
+    }
+
+    public var settingsURL: URL {
+        switch self {
+        case .screenRecording:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+        case .accessibility:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        case .microphone:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
+        case .camera:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!
+        case .speechRecognition:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition")!
+        }
+    }
+}
+
+public enum MacPermissionState: String, Codable, Sendable, Equatable {
+    case granted
+    case notDetermined
+    case denied
+    case restricted
+}
+
+public struct MacPermissionStatus: Sendable, Identifiable, Equatable {
+    public let kind: MacPermissionKind
+    public let title: String
+    public let purpose: String
+    public let state: MacPermissionState
+    public let isRequired: Bool
+    public let settingsURL: URL
+    public let supportsDragAndDrop: Bool
+
+    public var id: MacPermissionKind { kind }
+
+    public init(kind: MacPermissionKind, state: MacPermissionState) {
+        self.kind = kind
+        self.title = kind.title
+        self.purpose = kind.purpose
+        self.state = state
+        self.isRequired = kind.isRequired
+        self.settingsURL = kind.settingsURL
+        self.supportsDragAndDrop = kind.supportsDragAndDrop
+    }
+}
+
+public enum MacPermissionsService {
+    /// Non-prompting live probe of a single macOS permission.
+    public static func currentState(for kind: MacPermissionKind) -> MacPermissionState {
+        switch kind {
+        case .screenRecording:
+            return CGPreflightScreenCaptureAccess() ? .granted : .notDetermined
+        case .accessibility:
+            return AXIsProcessTrusted() ? .granted : .notDetermined
+        case .microphone:
+            return mapAVStatus(AVCaptureDevice.authorizationStatus(for: .audio))
+        case .camera:
+            return mapAVStatus(AVCaptureDevice.authorizationStatus(for: .video))
+        case .speechRecognition:
+            return mapSpeechStatus(SFSpeechRecognizer.authorizationStatus())
+        }
+    }
+
+    public static func currentStatus(for kind: MacPermissionKind) -> MacPermissionStatus {
+        MacPermissionStatus(kind: kind, state: currentState(for: kind))
+    }
+
+    public static func allStatuses() -> [MacPermissionStatus] {
+        MacPermissionKind.allCases.map { currentStatus(for: $0) }
+    }
+
+    /// Explicit user-triggered permission request.
+    public static func requestAccess(for kind: MacPermissionKind) async -> MacPermissionState {
+        switch kind {
+        case .screenRecording:
+            return CGRequestScreenCaptureAccess() ? .granted : .denied
+        case .accessibility:
+            let options = ["AXTrustedCheckOptionPrompt" as CFString: true] as CFDictionary
+            return AXIsProcessTrustedWithOptions(options) ? .granted : .notDetermined
+        case .microphone:
+            let granted = await AVCaptureDevice.requestAccess(for: .audio)
+            return granted ? .granted : currentState(for: .microphone)
+        case .camera:
+            let granted = await AVCaptureDevice.requestAccess(for: .video)
+            return granted ? .granted : currentState(for: .camera)
+        case .speechRecognition:
+            return await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { status in
+                    continuation.resume(returning: mapSpeechStatus(status))
+                }
+            }
+        }
+    }
+
+    public static func openSystemSettings(for kind: MacPermissionKind) {
+        NSWorkspace.shared.open(kind.settingsURL)
+    }
+
+    public static func revealAppInFinder(bundleURL: URL = Bundle.main.bundleURL) {
+        let target = resolveDraggableAppBundleURL(bundleURL: bundleURL) ?? bundleURL.standardizedFileURL
+        NSWorkspace.shared.activateFileViewerSelecting([target])
+    }
+
+    /// Returns the `.app` bundle URL if running inside a real macOS app bundle on disk, or `nil` otherwise.
+    public static func resolveDraggableAppBundleURL(bundleURL: URL = Bundle.main.bundleURL) -> URL? {
+        let standardized = bundleURL.standardizedFileURL
+        guard standardized.pathExtension.lowercased() == "app",
+              FileManager.default.fileExists(atPath: standardized.path) else {
+            return nil
+        }
+        return standardized
+    }
+
+    public static func badgeLabel(for status: MacPermissionStatus) -> String {
+        switch status.state {
+        case .granted:
+            return "Granted"
+        case .denied, .restricted:
+            return "Action Needed"
+        case .notDetermined:
+            return status.isRequired ? "Action Needed" : "Optional"
+        }
+    }
+
+    public static func summaryLine(for statuses: [MacPermissionStatus]) -> String {
+        let total = statuses.count
+        let granted = statuses.filter { $0.state == .granted }.count
+        if granted == total && total > 0 {
+            return "All \(total) permissions granted"
+        }
+        if let screen = statuses.first(where: { $0.kind == .screenRecording }), screen.state != .granted {
+            return "Screen Recording required · \(granted)/\(total) granted"
+        }
+        return "\(granted)/\(total) granted · Screen Recording active"
+    }
+
+    private static func mapAVStatus(_ status: AVAuthorizationStatus) -> MacPermissionState {
+        switch status {
+        case .authorized: return .granted
+        case .notDetermined: return .notDetermined
+        case .denied: return .denied
+        case .restricted: return .restricted
+        @unknown default: return .notDetermined
+        }
+    }
+
+    private static func mapSpeechStatus(_ status: SFSpeechRecognizerAuthorizationStatus) -> MacPermissionState {
+        switch status {
+        case .authorized: return .granted
+        case .notDetermined: return .notDetermined
+        case .denied: return .denied
+        case .restricted: return .restricted
+        @unknown default: return .notDetermined
+        }
+    }
+}

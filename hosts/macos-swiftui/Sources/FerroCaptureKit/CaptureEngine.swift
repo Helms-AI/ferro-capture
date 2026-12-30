@@ -2,9 +2,46 @@ import AppKit
 import CoreGraphics
 import CryptoKit
 import Foundation
+import ImageIO
 import os
 @preconcurrency import ScreenCaptureKit
 import Vision
+
+// MARK: - Vision Detection Contracts (Top-Left Normalized [0, 1])
+
+public struct DetectedPiiRegion: Codable, Sendable, Equatable {
+    public let kind: PiiKind
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public let maskedPreview: String
+
+    public init(kind: PiiKind, x: Double, y: Double, width: Double, height: Double, maskedPreview: String) {
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.maskedPreview = maskedPreview
+    }
+}
+
+public struct CalloutAnchor: Codable, Sendable, Equatable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public let label: String
+
+    public init(x: Double, y: Double, width: Double, height: Double, label: String) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.label = label
+    }
+}
 
 // MARK: - Smart Local PII & Secret Scanner (Precompiled Zero-Compile Hot Path)
 
@@ -118,7 +155,11 @@ public enum CaptureEngine {
     }
 
     /// Captures a display region to a PNG file using native macOS `screencapture -R x,y,w,h`.
-    public static func captureRegionToFile(rect: CGRect, outputURL: URL) throws {
+    public static func captureRegionToFile(
+        rect: CGRect,
+        outputURL: URL,
+        includeWindowShadow: Bool = true
+    ) throws {
         let std = rect.standardized
         let x = Int(std.origin.x.rounded())
         let y = Int(std.origin.y.rounded())
@@ -128,7 +169,12 @@ public enum CaptureEngine {
         if !FileManager.default.fileExists(atPath: parent.path) {
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         }
-        try runScreenCapture(outputURL: outputURL, mode: "region", region: "\(x),\(y),\(w),\(h)")
+        try runScreenCapture(
+            outputURL: outputURL,
+            mode: "region",
+            region: "\(x),\(y),\(w),\(h)",
+            includeWindowShadow: includeWindowShadow
+        )
     }
 
     /// Captures an in-memory Retina snapshot of the specified (or main) display via `ScreenCaptureKit`.
@@ -238,11 +284,18 @@ public enum CaptureEngine {
         }
     }
 
-    /// Invokes native macOS `screencapture` CLI cleanly for region/display/window PNG output.
-    public static func runScreenCapture(outputURL: URL, mode: String, region: String? = nil, windowId: Int? = nil) throws {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    /// Builds native macOS `screencapture` CLI arguments cleanly for region/display/window PNG output.
+    public static func screenCaptureArguments(
+        outputURL: URL,
+        mode: String,
+        region: String? = nil,
+        windowId: Int? = nil,
+        includeWindowShadow: Bool = true
+    ) -> [String] {
         var args = ["-x", "-t", "png"]
+        if mode == "window" && !includeWindowShadow {
+            args.append("-o")
+        }
         if mode == "region", let r = region, !r.isEmpty {
             args.append(contentsOf: ["-R", r])
         } else if mode == "region" {
@@ -253,7 +306,26 @@ public enum CaptureEngine {
             args.append("-iw")
         }
         args.append(outputURL.path)
-        proc.arguments = args
+        return args
+    }
+
+    /// Invokes native macOS `screencapture` CLI cleanly for region/display/window PNG output.
+    public static func runScreenCapture(
+        outputURL: URL,
+        mode: String,
+        region: String? = nil,
+        windowId: Int? = nil,
+        includeWindowShadow: Bool = true
+    ) throws {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        proc.arguments = screenCaptureArguments(
+            outputURL: outputURL,
+            mode: mode,
+            region: region,
+            windowId: windowId,
+            includeWindowShadow: includeWindowShadow
+        )
         try proc.run()
         proc.waitUntilExit()
         if proc.terminationStatus != 0 {
@@ -294,6 +366,155 @@ public enum CaptureEngine {
     /// Convenience alias for decoding QR codes and barcodes from an image file URL.
     public static func decodeQrCodes(fromImageURL url: URL) throws -> [String] {
         try decodeBarcodes(fromImageURL: url)
+    }
+
+    /// Fast header-only pixel dimensions lookup (zero pixel decoding).
+    public static func imageDimensions(at url: URL) -> (width: Int, height: Int)? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let rawW = props[kCGImagePropertyPixelWidth] as? NSNumber,
+              let rawH = props[kCGImagePropertyPixelHeight] as? NSNumber else {
+            return nil
+        }
+        let w = rawW.intValue
+        let h = rawH.intValue
+        guard w > 0, h > 0 else { return nil }
+        if let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue,
+           (5...8).contains(orientation) {
+            return (width: h, height: w)
+        }
+        return (width: w, height: h)
+    }
+
+    /// Detects exact bounding boxes of secrets/PII via offline Apple Vision OCR + `PiiScanner`.
+    /// Returned coordinates are top-left normalized `[0, 1]` ready for `VectorAnnotation`.
+    public static func detectPiiRegions(inImageURL url: URL) throws -> [DetectedPiiRegion] {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            throw NSError(domain: "FerroCapture.Vision", code: 3, userInfo: [NSLocalizedDescriptionKey: "Could not load image at \(url.path)"])
+        }
+        return try detectPiiRegions(inCGImage: cg)
+    }
+
+    /// Detects exact bounding boxes of secrets/PII in a `CGImage` (top-left normalized `[0, 1]`).
+    public static func detectPiiRegions(inCGImage cg: CGImage) throws -> [DetectedPiiRegion] {
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
+        req.usesLanguageCorrection = false
+        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+        try handler.perform([req])
+
+        var regions: [DetectedPiiRegion] = []
+        let padX = 0.008
+        let padY = 0.006
+
+        for obs in req.results ?? [] {
+            guard let candidate = obs.topCandidates(1).first else { continue }
+            let text = candidate.string
+            let scan = PiiScanner.scan(text: text)
+            guard !scan.findings.isEmpty else { continue }
+
+            for finding in scan.findings {
+                var visionBox = obs.boundingBox
+                let nsRange = NSRange(location: finding.location, length: finding.length)
+                if let swiftRange = Range(nsRange, in: text),
+                   let subObs = try? candidate.boundingBox(for: swiftRange) {
+                    visionBox = subObs.boundingBox
+                }
+                // Vision uses bottom-left origin; convert to top-left normalized [0, 1].
+                let nx = max(0.0, Double(visionBox.origin.x) - padX)
+                let ny = max(0.0, 1.0 - Double(visionBox.origin.y + visionBox.size.height) - padY)
+                let nw = min(1.0 - nx, max(0.04, Double(visionBox.size.width) + padX * 2))
+                let nh = min(1.0 - ny, max(0.03, Double(visionBox.size.height) + padY * 2))
+                let candidateRegion = DetectedPiiRegion(
+                    kind: finding.kind,
+                    x: nx,
+                    y: ny,
+                    width: nw,
+                    height: nh,
+                    maskedPreview: finding.maskedPreview
+                )
+                let overlapsExisting = regions.contains { existing in
+                    abs(existing.x - candidateRegion.x) < 0.02 && abs(existing.y - candidateRegion.y) < 0.02
+                }
+                if !overlapsExisting {
+                    regions.append(candidateRegion)
+                }
+            }
+        }
+        return regions.sorted { ($0.y, $0.x) < ($1.y, $1.x) }
+    }
+
+    /// Detects prominent UI rectangle/text callout anchors via Apple Vision (top-left normalized `[0, 1]`),
+    /// avoiding overlap with any existing annotations.
+    public static func detectCalloutAnchorPoints(
+        inImageURL url: URL,
+        existing: [VectorAnnotation] = [],
+        maxCount: Int = 3
+    ) throws -> [CalloutAnchor] {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            throw NSError(domain: "FerroCapture.Vision", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not load image at \(url.path)"])
+        }
+        return try detectCalloutAnchorPoints(inCGImage: cg, existing: existing, maxCount: maxCount)
+    }
+
+    /// Detects prominent UI callout anchors in a `CGImage` (top-left normalized `[0, 1]`).
+    public static func detectCalloutAnchorPoints(
+        inCGImage cg: CGImage,
+        existing: [VectorAnnotation] = [],
+        maxCount: Int = 3
+    ) throws -> [CalloutAnchor] {
+        let cap = max(1, maxCount)
+        let rectReq = VNDetectRectanglesRequest()
+        rectReq.maximumObservations = 10
+        rectReq.minimumConfidence = 0.50
+        rectReq.minimumSize = 0.08
+        rectReq.minimumAspectRatio = 0.25
+
+        let textReq = VNRecognizeTextRequest()
+        textReq.recognitionLevel = .fast
+        textReq.usesLanguageCorrection = false
+
+        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+        try handler.perform([rectReq, textReq])
+
+        var candidates: [CalloutAnchor] = []
+        for rectObs in rectReq.results ?? [] {
+            let b = rectObs.boundingBox
+            let nx = max(0.02, min(0.92, Double(b.origin.x)))
+            let ny = max(0.02, min(0.90, 1.0 - Double(b.origin.y + b.size.height)))
+            let nw = max(0.05, min(0.96 - nx, Double(b.size.width)))
+            let nh = max(0.05, min(0.96 - ny, Double(b.size.height)))
+            candidates.append(CalloutAnchor(x: nx, y: ny, width: nw, height: nh, label: "Region"))
+        }
+
+        for textObs in textReq.results ?? [] {
+            guard let top = textObs.topCandidates(1).first else { continue }
+            let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count >= 4, trimmed.count <= 48 else { continue }
+            let b = textObs.boundingBox
+            let nx = max(0.02, min(0.90, Double(b.origin.x)))
+            let ny = max(0.02, min(0.90, 1.0 - Double(b.origin.y + b.size.height)))
+            let nw = max(0.05, min(0.96 - nx, Double(b.size.width)))
+            let nh = max(0.04, min(0.96 - ny, Double(b.size.height)))
+            candidates.append(CalloutAnchor(x: nx, y: ny, width: nw, height: nh, label: trimmed))
+        }
+
+        func overlaps(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double) -> Bool {
+            abs(ax - bx) < 0.08 && abs(ay - by) < 0.08
+        }
+
+        var chosen: [CalloutAnchor] = []
+        for cand in candidates.sorted(by: { ($0.y, $0.x) < ($1.y, $1.x) }) {
+            let hitsExisting = existing.contains { overlaps(cand.x, cand.y, $0.x, $0.y) }
+            let hitsChosen = chosen.contains { overlaps(cand.x, cand.y, $0.x, $0.y) }
+            if !hitsExisting && !hitsChosen {
+                chosen.append(cand)
+                if chosen.count >= cap { break }
+            }
+        }
+        return chosen
     }
 
     public static func sha256Hex(of data: Data) -> String {
@@ -427,14 +648,21 @@ public final class LocalVaultStore: @unchecked Sendable {
         }
     }
 
-    public func removeEntry(withId id: String) throws -> Bool {
+    @discardableResult
+    public func removeEntry(withId id: String, deleteFile: Bool = true, permanent: Bool = false) throws -> Bool {
         try lock.withLock {
             guard let idx = entries.firstIndex(where: { $0.id == id }) else { return false }
             let removed = entries.remove(at: idx)
-            if let p = removed.filePath {
+            if deleteFile, let p = removed.filePath, FileManager.default.fileExists(atPath: p) {
                 let url = URL(fileURLWithPath: p)
-                if FileManager.default.fileExists(atPath: p) {
-                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                if permanent {
+                    try? FileManager.default.removeItem(at: url)
+                } else {
+                    do {
+                        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                    } catch {
+                        try? FileManager.default.removeItem(at: url)
+                    }
                 }
             }
             try persistLocked()

@@ -6,7 +6,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
+import json
+import os
+from pathlib import Path
+from typing import Callable, Optional
 
 
 class HotkeyCategory(Enum):
@@ -282,3 +285,183 @@ class HotkeyAndTrayRegistry:
                 ),
             ),
         )
+
+
+def _atomic_write_json(path: Path, payload: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def save_hotkeys_registry(registry: HotkeyAndTrayRegistry, path: Path) -> None:
+    """Persist preset and all 23 shortcut bindings atomically to `hotkeys.json`."""
+    payload: dict[str, object] = {
+        "schema_version": 1,
+        "preset": registry.preset.value,
+        "bindings": {
+            b.action.value: {
+                "display_string": b.display_string,
+                "portal_trigger": b.portal_trigger,
+            }
+            for b in registry.bindings
+        },
+    }
+    _atomic_write_json(path, payload)
+
+
+def load_hotkeys_registry(path: Path) -> HotkeyAndTrayRegistry:
+    """Load persisted `hotkeys.json` (returning default `ferro` preset when absent or invalid)."""
+    if not path.exists():
+        return HotkeyAndTrayRegistry(HotkeyPreset.FERRO)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return HotkeyAndTrayRegistry(HotkeyPreset.FERRO)
+
+    preset_val = str(raw.get("preset", HotkeyPreset.FERRO.value))
+    preset = HotkeyPreset.FERRO
+    for candidate in HotkeyPreset:
+        if candidate.value == preset_val:
+            preset = candidate
+            break
+    reg = HotkeyAndTrayRegistry(preset)
+    raw_bindings = raw.get("bindings")
+    if isinstance(raw_bindings, dict):
+        for action in HotkeyAction:
+            entry = raw_bindings.get(action.value)
+            if isinstance(entry, dict):
+                disp = entry.get("display_string")
+                trig = entry.get("portal_trigger")
+                if isinstance(disp, str) and disp.strip():
+                    reg.update_binding(action, disp.strip(), str(trig) if isinstance(trig, str) else None)
+    return reg
+
+
+class GlobalHotkeyDispatcher:
+    """Maps GTK/X11/Portal trigger strings to `HotkeyAction` callbacks."""
+
+    def __init__(self, registry: HotkeyAndTrayRegistry) -> None:
+        self._registry = registry
+        self._handlers: dict[HotkeyAction, Callable[[], None]] = {}
+
+    @property
+    def registry(self) -> HotkeyAndTrayRegistry:
+        return self._registry
+
+    def register(self, action: HotkeyAction, handler: Callable[[], None]) -> None:
+        self._handlers[action] = handler
+
+    def dispatch_action(self, action: HotkeyAction) -> bool:
+        fn = self._handlers.get(action)
+        if fn is None:
+            return False
+        fn()
+        return True
+
+    def attach_gtk_shortcuts(self, window: object) -> int:
+        """Attach GTK4 `ShortcutController` entries to the main window when `gi` is available."""
+        try:
+            import gi  # type: ignore[import-not-found]
+
+            gi.require_version("Gtk", "4.0")
+            from gi.repository import Gtk  # type: ignore[import-not-found]
+        except Exception:
+            return 0
+        controller = Gtk.ShortcutController.new()
+        controller.set_scope(Gtk.ShortcutScope.GLOBAL)
+        added = 0
+        for binding in self._registry.bindings:
+            handler = self._handlers.get(binding.action)
+            if handler is None or not binding.portal_trigger:
+                continue
+            trigger = Gtk.ShortcutTrigger.parse_string(binding.portal_trigger)
+            if trigger is None:
+                continue
+
+            def _make_cb(cb: Callable[[], None]) -> Callable[..., bool]:
+                def _inner(*_args: object) -> bool:
+                    cb()
+                    return True
+
+                return _inner
+
+            shortcut = Gtk.Shortcut.new(trigger, Gtk.CallbackAction.new(_make_cb(handler)))
+            controller.add_shortcut(shortcut)
+            added += 1
+        add_ctrl = getattr(window, "add_controller", None)
+        if callable(add_ctrl):
+            add_ctrl(controller)
+        return added
+
+
+class TrayController:
+    """Builds and exposes the StatusNotifierItem / AppIndicator tray menu when available."""
+
+    def __init__(self, registry: HotkeyAndTrayRegistry) -> None:
+        self._registry = registry
+        self._indicator: object = None
+        self.available = False
+
+    def build_menu_sections(
+        self,
+        default_provider_name: str,
+        replay_seconds: int,
+        is_recording: bool,
+        hide_desktop_icons: bool,
+        recent_count: int,
+    ) -> tuple[TrayMenuSection, ...]:
+        return self._registry.build_status_notifier_menu(
+            default_provider_name=default_provider_name,
+            replay_seconds=replay_seconds,
+            is_recording=is_recording,
+            hide_desktop_icons=hide_desktop_icons,
+            recent_count=recent_count,
+        )
+
+    def try_attach_indicator(
+        self,
+        on_action: Callable[[str], None],
+        default_provider_name: str = "Local Folder",
+        replay_seconds: int = 60,
+        is_recording: bool = False,
+        hide_desktop_icons: bool = False,
+        recent_count: int = 0,
+    ) -> bool:
+        try:
+            import gi  # type: ignore[import-not-found]
+
+            gi.require_version("AyatanaAppIndicator3", "0.1")
+            from gi.repository import AyatanaAppIndicator3, Gtk  # type: ignore[import-not-found]
+        except Exception:
+            self.available = False
+            return False
+
+        indicator = AyatanaAppIndicator3.Indicator.new(
+            "ai.helms.ferro-capture",
+            "camera-photo-symbolic",
+            AyatanaAppIndicator3.IndicatorCategory.APPLICATION_STATUS,
+        )
+        indicator.set_status(AyatanaAppIndicator3.IndicatorStatus.ACTIVE)
+        menu = Gtk.Menu()
+        sections = self.build_menu_sections(
+            default_provider_name, replay_seconds, is_recording, hide_desktop_icons, recent_count
+        )
+        for idx, section in enumerate(sections):
+            if idx > 0:
+                menu.append(Gtk.SeparatorMenuItem())
+            for item in section.items:
+                label = item.title
+                if item.status_suffix:
+                    label = f"{label} ({item.status_suffix})"
+                elif item.shortcut:
+                    label = f"{label}  {item.shortcut}"
+                mi = Gtk.MenuItem(label=label)
+                action_id = item.id
+                mi.connect("activate", lambda _w, aid=action_id: on_action(aid))
+                menu.append(mi)
+        menu.show_all()
+        indicator.set_menu(menu)
+        self._indicator = indicator
+        self.available = True
+        return True

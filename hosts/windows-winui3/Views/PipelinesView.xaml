@@ -1,0 +1,62 @@
+<UserControl
+    x:Class="FerroCapture.Windows.Views.PipelinesView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer Padding="24">
+        <StackPanel Spacing="16" MaxWidth="1120">
+            <Border Background="{ThemeResource FerroBgSurface}"
+                    BorderBrush="{ThemeResource FerroBorderSubtle}"
+                    BorderThickness="1" CornerRadius="8" Padding="20">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="New Automation Pipeline" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{ThemeResource FerroTextPrimary}"/>
+                    <TextBlock Text="Pipeline Name" FontSize="12" Foreground="{ThemeResource FerroTextSecondary}"/>
+                    <TextBox x:Name="PipelineNameBox" PlaceholderText="e.g. OCR &amp; Save"/>
+                    <TextBlock Text="Trigger Action" FontSize="12" Foreground="{ThemeResource FerroTextSecondary}"/>
+                    <ComboBox x:Name="TriggerCombo" SelectedIndex="0" MinWidth="220">
+                        <ComboBoxItem Content="After region capture"/>
+                        <ComboBoxItem Content="After video recording"/>
+                        <ComboBoxItem Content="After OCR extract"/>
+                    </ComboBox>
+                    <Button Content="Save Pipeline" Click="OnAddPipelineClick"
+                            Background="{ThemeResource FerroBgElevated}"
+                            Foreground="{ThemeResource FerroTextPrimary}"
+                            BorderBrush="{ThemeResource FerroBorderSubtle}" CornerRadius="4"/>
+                    <TextBlock x:Name="PipelineStatus" Text="" FontSize="12" Foreground="{ThemeResource FerroTextMuted}"/>
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource FerroBgSurface}"
+                    BorderBrush="{ThemeResource FerroBorderSubtle}"
+                    BorderThickness="1" CornerRadius="8" Padding="20">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Saved Pipelines" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{ThemeResource FerroTextPrimary}"/>
+                    <TextBlock x:Name="PipelinesEmptyText"
+                               Text="No automation pipelines configured yet."
+                               FontSize="12.5" Foreground="{ThemeResource FerroTextMuted}"/>
+                    <ListView x:Name="PipelinesList" SelectionMode="None" Visibility="Collapsed">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Padding="0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium"
+                                                   Foreground="{ThemeResource FerroTextPrimary}"/>
+                                        <TextBlock Text="{Binding Trigger}" FontSize="11.5"
+                                                   Foreground="{ThemeResource FerroTextMuted}"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding TargetProviderId}" FontSize="11.5"
+                                               Foreground="{ThemeResource FerroTextSecondary}" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

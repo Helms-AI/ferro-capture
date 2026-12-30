@@ -1,3 +1,4 @@
+import AppKit
 import FerroCaptureKit
 import SwiftUI
 
@@ -90,7 +91,7 @@ struct SettingsShellScreen: View {
             }
 
             HStack(spacing: 24) {
-                HStack { Text("Launch at login").font(.system(size: 12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.launchAtLogin) { model.launchAtLogin.toggle() } }
+                HStack { Text("Launch at login").font(.system(size: 12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.launchAtLogin) { model.setLaunchAtLogin(!model.launchAtLogin) } }
                 HStack { Text("Keep running in system tray").font(.system(size: 12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.keepInTray) { model.keepInTray.toggle() } }
                 HStack { Text("Show shortcuts in tray menu").font(.system(size: 12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showTrayShortcuts) { model.showTrayShortcuts.toggle(); model.onTrayStateChanged?() } }
             }
@@ -237,7 +238,38 @@ struct SettingsShellScreen: View {
                             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
                     }
                     HStack { Text("Include window shadow").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeWindowShadow) { model.includeWindowShadow.toggle() } }
-                    HStack { Text("Auto-copy to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyToClipboard) { model.autoCopyToClipboard.toggle() } }
+                    HStack { Text("Open captures in Studio editor").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openInEditorAfterCapture) { model.openInEditorAfterCapture.toggle() } }
+                    HStack { Text("Auto-copy screenshots to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyToClipboard) { model.autoCopyToClipboard.toggle() } }
+                    HStack { Text("Auto-copy recordings & files to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyVideoToClipboard) { model.autoCopyVideoToClipboard.toggle() } }
+
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Default Image Editor")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(theme.textPrimary)
+                            Spacer()
+                            FerroStatusLabel(
+                                text: model.defaultEditorStatus.statusSummary,
+                                color: model.defaultEditorStatus.isDefaultForAll ? theme.success : theme.textMuted
+                            )
+                        }
+                        HStack(spacing: 8) {
+                            FerroActionButton(
+                                title: model.isSettingDefaultEditor ? "Registering…" : "Set as Default Image Editor",
+                                height: 28,
+                                fullWidth: true
+                            ) {
+                                model.setAsDefaultImageEditor()
+                            }
+                            .disabled(model.isSettingDefaultEditor)
+                            .opacity(model.isSettingDefaultEditor ? 0.6 : 1.0)
+                        }
+                    }
+                    .onAppear {
+                        model.refreshDefaultEditorStatus()
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -263,7 +295,16 @@ struct SettingsShellScreen: View {
                     HStack {
                         Text("Replay Ring Buffer").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
                         Spacer()
-                        FerroDropdown(selection: $model.replaySeconds, options: [30, 60, 120, 0], label: { $0 == 0 ? "Off" : "\($0) s" }, minWidth: 140, height: 28)
+                        FerroDropdown(
+                            selection: Binding<Int>(
+                                get: { model.replaySeconds },
+                                set: { model.setReplaySeconds($0) }
+                            ),
+                            options: [30, 60, 120, 0],
+                            label: { $0 == 0 ? "Off" : "\($0) s" },
+                            minWidth: 140,
+                            height: 28
+                        )
                     }
                     HStack {
                         Text("Self-Timer Countdown").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
@@ -278,6 +319,131 @@ struct SettingsShellScreen: View {
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
             }
+
+            macPermissionsCard
+        }
+    }
+
+    private var macPermissionsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("macOS Privacy & Security")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Text("Grant Screen Recording and optional capture permissions in System Settings.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textMuted)
+                }
+                Spacer()
+                FerroStatusLabel(
+                    text: model.permissionsSummary,
+                    color: model.isScreenRecordingGranted ? theme.success : theme.warning
+                )
+                FerroActionButton(title: "Refresh", height: 26, horizontalPadding: 10) {
+                    model.refreshMacPermissions()
+                }
+            }
+
+            HStack(spacing: 12) {
+                DraggableAppIconView(appURL: model.draggableAppBundleURL)
+                    .frame(width: 42, height: 42)
+                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Drag FerroCapture.app into System Settings")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Text(
+                        model.draggableAppBundleURL != nil
+                            ? "Drop this app icon onto Screen Recording or Accessibility in Privacy & Security."
+                            : "Launch the bundled FerroCapture.app to drag directly into Privacy & Security."
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textMuted)
+                }
+
+                Spacer()
+
+                FerroActionButton(title: "Reveal in Finder", height: 26, horizontalPadding: 10) {
+                    model.revealAppBundleInFinder()
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas.opacity(0.65)))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+
+            VStack(spacing: 0) {
+                ForEach(model.macPermissions) { perm in
+                    let badge = MacPermissionsService.badgeLabel(for: perm)
+                    let badgeColor: Color = {
+                        switch perm.state {
+                        case .granted: return theme.success
+                        case .denied, .restricted: return theme.warning
+                        case .notDetermined: return perm.isRequired ? theme.warning : theme.textMuted
+                        }
+                    }()
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(perm.title)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(theme.textPrimary)
+                            Text(perm.purpose)
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.textMuted)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        FerroStatusLabel(text: badge, color: badgeColor)
+                            .frame(width: 112, alignment: .trailing)
+                        if perm.state == .granted {
+                            FerroActionButton(title: "Open Settings", height: 24, horizontalPadding: 10) {
+                                model.openMacPermissionSettings(perm.kind)
+                            }
+                            .frame(width: 108, alignment: .trailing)
+                        } else if perm.state == .notDetermined && !perm.supportsDragAndDrop {
+                            FerroActionButton(title: "Request", height: 24, horizontalPadding: 10) {
+                                model.requestMacPermission(perm.kind)
+                            }
+                            .frame(width: 108, alignment: .trailing)
+                        } else {
+                            FerroActionButton(title: "Open Settings", height: 24, horizontalPadding: 10) {
+                                model.openMacPermissionSettings(perm.kind)
+                            }
+                            .frame(width: 108, alignment: .trailing)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                    .overlay(alignment: .top) {
+                        if perm.kind != MacPermissionKind.allCases.first {
+                            Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Text("macOS requires quitting and reopening FerroCapture after granting Screen Recording.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textMuted)
+                Spacer()
+                if !model.isScreenRecordingGranted && model.draggableAppBundleURL != nil {
+                    FerroActionButton(title: "Relaunch", height: 24, horizontalPadding: 10) {
+                        model.relaunchAppBundle()
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+        .onAppear {
+            model.refreshMacPermissions()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshMacPermissions()
         }
     }
 
@@ -290,7 +456,7 @@ struct SettingsShellScreen: View {
                     Text("Storage Providers")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("All 9 providers ship enabled out of the box. Sign in via OAuth 2.0 PKCE—zero FerroCapture hosting or accounts.")
+                    Text("Local, iCloud, Google Drive, Google Photos, Nextcloud & S3 ready. OneDrive, Dropbox & Box unlock automatically when configured.")
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textMuted)
                 }
@@ -309,10 +475,13 @@ struct SettingsShellScreen: View {
                 ForEach(model.providers) { p in
                     let isConnected = model.connectedProviders.contains(p.id)
                     let isSigningIn = model.isSigningInProvider == p.id
+                    let isDefault = model.defaultProvider == p.id
+                    let isComingSoon = model.isProviderComingSoon(p.id)
                     let statusText: String = {
                         if isSigningIn { return "Signing In…" }
-                        if p.id == .local { return "Active · Default" }
-                        if p.id == .icloud { return isConnected ? "Active · Native" : "Unavailable" }
+                        if isComingSoon { return "Coming Soon" }
+                        if isDefault { return isConnected ? "Default · Active" : "Default · Ready" }
+                        if p.id == .icloud { return isConnected ? "Native" : "Unavailable" }
                         return isConnected ? "Connected" : "Ready"
                     }()
                     let actionLabel: String = {
@@ -326,7 +495,7 @@ struct SettingsShellScreen: View {
                     }()
 
                     VStack(spacing: 0) {
-                        HStack(spacing: 14) {
+                        HStack(spacing: 12) {
                             Text(p.code)
                                 .font(theme.monoFont(11))
                                 .foregroundStyle(theme.textPrimary)
@@ -342,42 +511,67 @@ struct SettingsShellScreen: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
-                            .frame(width: 210, alignment: .leading)
+                            .frame(width: 196, alignment: .leading)
 
                             Text(p.note)
                                 .font(.system(size: 12))
                                 .foregroundStyle(theme.textSecondary)
                                 .lineLimit(1)
 
-                            Spacer()
+                            Spacer(minLength: 8)
 
                             FerroStatusLabel(
                                 text: statusText,
-                                color: isSigningIn ? theme.warning : (isConnected ? theme.success : theme.textMuted)
+                                color: isSigningIn ? theme.warning : (isComingSoon ? theme.textMuted : (isDefault ? theme.accent : (isConnected ? theme.success : theme.textMuted)))
                             )
                             .frame(width: 112, alignment: .trailing)
 
-                            FerroActionButton(title: actionLabel, height: 26, fullWidth: true) {
-                                if isSigningIn {
-                                    model.cancelOAuthSignIn(for: p.id)
+                            Group {
+                                if isComingSoon {
+                                    Color.clear.frame(width: 100, height: 26)
+                                } else if isDefault {
+                                    Text("Default")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(theme.textMuted)
+                                        .frame(width: 100, alignment: .center)
                                 } else {
-                                    switch p.id {
-                                    case .local:
-                                        model.chooseLocalVaultFolder()
-                                    case .icloud:
-                                        model.openICloudFolder()
-                                    case .nextcloud, .s3:
-                                        model.toggleConfigureProvider(p.id)
-                                    default:
-                                        if isConnected {
-                                            model.toggleManageProvider(p.id)
-                                        } else {
-                                            model.beginOAuthSignIn(for: p)
-                                        }
+                                    FerroActionButton(title: "Set Default", height: 26, fullWidth: true) {
+                                        model.setDefaultProvider(p.id)
                                     }
+                                    .frame(width: 100)
                                 }
                             }
-                            .frame(width: 108)
+
+                            Group {
+                                if isComingSoon {
+                                    Text("Not configured")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(theme.textMuted)
+                                        .frame(width: 104, alignment: .center)
+                                } else {
+                                    FerroActionButton(title: actionLabel, height: 26, fullWidth: true) {
+                                        if isSigningIn {
+                                            model.cancelOAuthSignIn(for: p.id)
+                                        } else {
+                                            switch p.id {
+                                            case .local:
+                                                model.chooseLocalVaultFolder()
+                                            case .icloud:
+                                                model.openICloudFolder()
+                                            case .nextcloud, .s3:
+                                                model.toggleConfigureProvider(p.id)
+                                            default:
+                                                if isConnected {
+                                                    model.toggleManageProvider(p.id)
+                                                } else {
+                                                    model.beginOAuthSignIn(for: p)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .frame(width: 104)
+                                }
+                            }
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
@@ -394,39 +588,83 @@ struct SettingsShellScreen: View {
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
             .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Custom OAuth Client ID Override (Optional)").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    TextField("Use bundled client ID…", text: $model.customClientIdOverride)
-                        .textFieldStyle(.plain)
-                        .font(theme.monoFont(12))
-                        .foregroundStyle(theme.textPrimary)
-                        .padding(.horizontal, 10).frame(height: 30)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            let overrideProviderBinding = Binding<StorageProviderId>(
+                get: { model.storageOverrideProvider },
+                set: { newId in
+                    model.storageOverrideProvider = newId
+                    model.loadCustomOAuthOverrideInputs(for: newId)
                 }
-                .frame(maxWidth: .infinity)
+            )
+            let configStatus = model.oauthConfigStatus(for: model.storageOverrideProvider)
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Provider Override").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    FerroDropdown(
-                        selection: $model.storageOverrideProvider,
-                        options: model.providers.filter { $0.authKind == .oauthPkce }.map(\.id),
-                        label: { id in model.providers.first { $0.id == id }?.displayName ?? id.rawValue },
-                        minWidth: 170,
-                        height: 30
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Custom OAuth App Override (Optional)")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Spacer()
+                    FerroStatusLabel(
+                        text: configStatus.label,
+                        color: configStatus.isConfigured ? theme.success : theme.textMuted
                     )
                 }
-                .fixedSize(horizontal: true, vertical: false)
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Token Storage").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    Text("macOS Keychain · Protected")
-                        .font(theme.monoFont(11.5))
-                        .foregroundStyle(theme.success)
-                        .padding(.horizontal, 10).frame(height: 30)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Provider").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        FerroDropdown(
+                            selection: overrideProviderBinding,
+                            options: model.providers.filter { $0.authKind == .oauthPkce }.map(\.id),
+                            label: { id in model.providers.first { $0.id == id }?.displayName ?? id.rawValue },
+                            minWidth: 168,
+                            height: 30
+                        )
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Client ID").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        TextField("Use bundled client ID…", text: $model.customClientIdOverride)
+                            .textFieldStyle(.plain)
+                            .font(theme.monoFont(12))
+                            .foregroundStyle(theme.textPrimary)
+                            .padding(.horizontal, 10).frame(height: 30)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(model.hasStoredCustomClientSecret ? "Client Secret (Saved in Keychain)" : "Client Secret (Optional)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.textSecondary)
+                        SecureField(
+                            model.hasStoredCustomClientSecret ? "Leave blank to keep saved" : "Stored in macOS Keychain",
+                            text: $model.customClientSecretOverride
+                        )
+                            .textFieldStyle(.plain)
+                            .font(theme.monoFont(12))
+                            .foregroundStyle(theme.textPrimary)
+                            .padding(.horizontal, 10).frame(height: 30)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+
+                HStack(spacing: 10) {
+                    Text("Token & secret storage: macOS Keychain · Protected")
+                        .font(theme.monoFont(11))
+                        .foregroundStyle(theme.textMuted)
+                    Spacer()
+                    if !model.customClientIdOverride.isEmpty || model.hasStoredCustomClientSecret {
+                        FerroActionButton(title: "Clear", height: 26) {
+                            model.clearCustomOAuthOverride()
+                        }
+                    }
+                    FerroActionButton(title: "Save Override", height: 26) {
+                        model.saveCustomOAuthOverride()
+                    }
                 }
             }
             .padding(14)
@@ -526,7 +764,7 @@ struct SettingsShellScreen: View {
         let conn = model.connectionStore.connection(for: p.id)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(conn?.accountLabel ?? "Connected via OAuth 2.0 PKCE")
+                Text(conn?.accountLabel ?? "Connected")
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(theme.textPrimary)
                 Text("Scopes: \(p.scopes.joined(separator: ", "))")
                     .font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
@@ -614,9 +852,18 @@ struct SettingsShellScreen: View {
                         .foregroundStyle(theme.textMuted)
                 }
                 Spacer()
+                FerroActionButton(title: model.isTestingMcp ? "Testing…" : "Test MCP", height: 28) {
+                    model.testMcpConnection()
+                }
                 FerroActionButton(title: "Copy MCP Config", height: 28, isPrimary: true) {
                     model.copyMcpConfig()
                 }
+            }
+
+            if !model.mcpTestStatus.isEmpty {
+                Text(model.mcpTestStatus)
+                    .font(theme.monoFont(11))
+                    .foregroundStyle(model.mcpTestStatus.hasPrefix("MCP healthy") ? theme.success : theme.warning)
             }
 
             // 2-Column Install & AI-Native Help Card
@@ -625,7 +872,7 @@ struct SettingsShellScreen: View {
                     HStack {
                         Text("Install Universal Plugin").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         Spacer()
-                        FerroStatusLabel(text: "stdio MCP Ready · 30 tools", color: theme.success)
+                        FerroStatusLabel(text: "stdio MCP Ready · \(model.mcpToolCount) tools", color: theme.success)
                     }
                     HStack(spacing: 2) {
                         ForEach(harnesses, id: \.self) { h in
@@ -721,7 +968,7 @@ struct SettingsShellScreen: View {
                     HStack(spacing: 12) {
                         Text("TIME").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 72, alignment: .leading)
                         Text("HARNESS").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 96, alignment: .leading)
-                        Text("TOOL").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 150, alignment: .leading)
+                        Text("TOOL").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 184, alignment: .leading)
                         Text("TARGET").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(maxWidth: .infinity, alignment: .leading)
                         Text("STATUS").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 130, alignment: .leading)
                     }
@@ -729,16 +976,40 @@ struct SettingsShellScreen: View {
                     .background(theme.elevated.opacity(0.6))
                     .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 
-                    ForEach(model.auditLog) { row in
-                        HStack(spacing: 12) {
-                            Text(row.timeLabel).font(theme.monoFont(11)).foregroundStyle(theme.textMuted).frame(width: 72, alignment: .leading)
-                            HStack { FerroCategoryTag(label: row.harness); Spacer(minLength: 0) }.frame(width: 96, alignment: .leading)
-                            Text(row.tool).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary).frame(width: 150, alignment: .leading)
-                            Text(row.target).font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                            FerroStatusLabel(text: row.status, color: row.isWarning ? theme.warning : theme.success).frame(width: 130, alignment: .leading)
+                    if model.auditLog.isEmpty {
+                        Text("No CLI or MCP activity recorded yet.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textMuted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 20)
+                    } else {
+                        ForEach(model.auditLog) { row in
+                            HStack(spacing: 12) {
+                                Text(formatAuditTime(row.timeLabel))
+                                    .font(theme.monoFont(11))
+                                    .foregroundStyle(theme.textMuted)
+                                    .lineLimit(1)
+                                    .frame(width: 72, alignment: .leading)
+                                HStack { FerroCategoryTag(label: row.harness); Spacer(minLength: 0) }.frame(width: 96, alignment: .leading)
+                                Text(row.tool)
+                                    .font(theme.monoFont(11.5))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(width: 184, alignment: .leading)
+                                Text(row.target)
+                                    .font(theme.monoFont(11))
+                                    .foregroundStyle(theme.textSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                FerroStatusLabel(text: row.status, color: row.isWarning ? theme.warning : theme.success)
+                                    .lineLimit(1)
+                                    .frame(width: 130, alignment: .leading)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
@@ -755,5 +1026,14 @@ struct SettingsShellScreen: View {
                     .foregroundStyle(theme.success)
             }
         }
+    }
+
+    private func formatAuditTime(_ raw: String) -> String {
+        if let tIdx = raw.firstIndex(of: "T") {
+            let afterT = raw[raw.index(after: tIdx)...]
+            let clock = afterT.prefix(8)
+            if clock.count == 8 { return String(clock) }
+        }
+        return String(raw.prefix(8))
     }
 }

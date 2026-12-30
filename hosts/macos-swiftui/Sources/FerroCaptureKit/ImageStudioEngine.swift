@@ -4,6 +4,7 @@ import CoreText
 import Darwin
 import Foundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 // MARK: - Vector Annotation & Beautifier Models
@@ -82,25 +83,107 @@ public enum BackdropPreset: String, Codable, Sendable, CaseIterable, Identifiabl
     }
 }
 
+public enum StudioAspectRatio: String, Codable, Sendable, CaseIterable, Identifiable {
+    case auto = "auto"
+    case r16x9 = "16:9"
+    case r4x3 = "4:3"
+    case r1x1 = "1:1"
+    case r9x16 = "9:16"
+
+    public var id: String { rawValue }
+
+    public var ratio: Double? {
+        switch self {
+        case .auto: return nil
+        case .r16x9: return 16.0 / 9.0
+        case .r4x3: return 4.0 / 3.0
+        case .r1x1: return 1.0
+        case .r9x16: return 9.0 / 16.0
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .auto: return "Auto · Source"
+        case .r16x9: return "16 : 9 · Landscape"
+        case .r4x3: return "4 : 3 · Docs"
+        case .r1x1: return "1 : 1 · Square"
+        case .r9x16: return "9 : 16 · Social"
+        }
+    }
+
+    public static func from(displayLabel: String) -> StudioAspectRatio {
+        let lower = displayLabel.lowercased().replacingOccurrences(of: " ", with: "")
+        if lower.contains("16:9") { return .r16x9 }
+        if lower.contains("4:3") { return .r4x3 }
+        if lower.contains("1:1") { return .r1x1 }
+        if lower.contains("9:16") { return .r9x16 }
+        return .auto
+    }
+}
+
 public struct BeautifierConfig: Codable, Sendable, Equatable {
     public var backdrop: BackdropPreset
     public var padding: Double
     public var cornerRadius: Double
-    public var shadowOpacity: Double
+    public var shadowOpacity: Double {
+        didSet {
+            let clamped = min(1.0, max(0.0, shadowOpacity))
+            if shadowOpacity != clamped { shadowOpacity = clamped }
+            if dropShadow != clamped { dropShadow = clamped }
+        }
+    }
+    public var dropShadow: Double {
+        didSet {
+            let clamped = min(1.0, max(0.0, dropShadow))
+            if dropShadow != clamped { dropShadow = clamped }
+            if shadowOpacity != clamped { shadowOpacity = clamped }
+        }
+    }
     public var windowChrome: Bool
+    public var aspectRatio: StudioAspectRatio?
+
+    enum CodingKeys: String, CodingKey {
+        case backdrop
+        case padding
+        case cornerRadius
+        case shadowOpacity
+        case dropShadow
+        case windowChrome
+        case aspectRatio
+    }
 
     public init(
         backdrop: BackdropPreset = .crimsonSteel,
         padding: Double = 40,
         cornerRadius: Double = 12,
-        shadowOpacity: Double = 0.6,
-        windowChrome: Bool = true
+        shadowOpacity: Double = 0.65,
+        windowChrome: Bool = true,
+        dropShadow: Double? = nil,
+        aspectRatio: StudioAspectRatio? = nil
     ) {
         self.backdrop = backdrop
         self.padding = padding
         self.cornerRadius = cornerRadius
-        self.shadowOpacity = shadowOpacity
+        let resolvedShadow = min(1.0, max(0.0, dropShadow ?? shadowOpacity))
+        self.shadowOpacity = resolvedShadow
+        self.dropShadow = resolvedShadow
         self.windowChrome = windowChrome
+        self.aspectRatio = aspectRatio
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.backdrop = try container.decodeIfPresent(BackdropPreset.self, forKey: .backdrop) ?? .crimsonSteel
+        self.padding = try container.decodeIfPresent(Double.self, forKey: .padding) ?? 40
+        self.cornerRadius = try container.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? 12
+        let legacyShadow = try container.decodeIfPresent(Double.self, forKey: .shadowOpacity)
+        let explicitDrop = try container.decodeIfPresent(Double.self, forKey: .dropShadow)
+        let resolvedShadow = min(1.0, max(0.0, explicitDrop ?? legacyShadow ?? 0.65))
+        self.shadowOpacity = resolvedShadow
+        self.dropShadow = resolvedShadow
+        self.windowChrome = try container.decodeIfPresent(Bool.self, forKey: .windowChrome) ?? true
+        self.aspectRatio = try container.decodeIfPresent(StudioAspectRatio.self, forKey: .aspectRatio)
     }
 }
 
@@ -136,8 +219,27 @@ public enum ImageStudioRenderer {
         }
     }
 
-    // CIContext is documented thread-safe; reuse to avoid per-render GPU/CPU allocation.
-    nonisolated(unsafe) private static let sharedCIContext = CIContext(options: [.cacheIntermediates: false])
+    // Lazily initialize CIContext on first pixelate call to keep idle RSS low.
+    // CIContext is documented thread-safe; guard lazy init with NSLock for Swift 6.0 Sendable compatibility.
+    private final class LazyCIContextBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cached: CIContext?
+
+        func get() -> CIContext {
+            lock.lock()
+            defer { lock.unlock() }
+            if let cached { return cached }
+            let created = CIContext(options: [.cacheIntermediates: false])
+            cached = created
+            return created
+        }
+    }
+
+    private static let ciContextBox = LazyCIContextBox()
+
+    private static func sharedCIContext() -> CIContext {
+        ciContextBox.get()
+    }
 
     public static func loadCGImage(fromPath path: String) -> CGImage? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -184,8 +286,24 @@ public enum ImageStudioRenderer {
         let chromeH = config.windowChrome ? Int((28.0 * clampedScale).rounded()) : 0
         let drawW = max(1, Int((Double(workingSource.width) * clampedScale).rounded()))
         let drawH = max(1, Int((Double(workingSource.height) * clampedScale).rounded()))
-        let outW = drawW + pad * 2
-        let outH = drawH + pad * 2 + chromeH
+        let minOutW = drawW + pad * 2
+        let minOutH = drawH + pad * 2 + chromeH
+
+        let outW: Int
+        let outH: Int
+        if let targetRatio = config.aspectRatio?.ratio, targetRatio > 0 {
+            let currentRatio = Double(minOutW) / Double(max(1, minOutH))
+            if currentRatio < targetRatio {
+                outH = minOutH
+                outW = max(minOutW, Int((Double(outH) * targetRatio).rounded()))
+            } else {
+                outW = minOutW
+                outH = max(minOutH, Int((Double(outW) / targetRatio).rounded()))
+            }
+        } else {
+            outW = minOutW
+            outH = minOutH
+        }
         guard outW > 0, outH > 0,
               let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(
@@ -215,17 +333,21 @@ public enum ImageStudioRenderer {
             )
         }
 
-        let cardRect = CGRect(x: pad, y: pad, width: drawW, height: drawH + chromeH)
+        let cardTotalH = drawH + chromeH
+        let cardX = (CGFloat(outW) - CGFloat(drawW)) * 0.5
+        let cardY = (CGFloat(outH) - CGFloat(cardTotalH)) * 0.5
+        let cardRect = CGRect(x: cardX, y: cardY, width: CGFloat(drawW), height: CGFloat(cardTotalH))
         let radius = CGFloat(max(0, config.cornerRadius)) * s
         let cardPath = CGPath(roundedRect: cardRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
         // 2. Shadow + clipped card
         ctx.saveGState()
-        if config.shadowOpacity > 0.01 {
+        let effectiveShadow = min(1.0, max(0.0, config.dropShadow))
+        if effectiveShadow > 0.01 {
             ctx.setShadow(
                 offset: CGSize(width: 0, height: -10 * s),
                 blur: 24 * s,
-                color: CGColor(colorSpace: colorSpace, components: [0, 0, 0, CGFloat(min(1, max(0, config.shadowOpacity)))])
+                color: CGColor(colorSpace: colorSpace, components: [0, 0, 0, CGFloat(effectiveShadow)])
             )
             ctx.addPath(cardPath)
             ctx.setFillColor(cgColor(hex: "#10151f", alpha: 1.0, space: colorSpace))
@@ -457,70 +579,6 @@ public enum ImageStudioRenderer {
         }
     }
 
-    /// Generates a crisp preview card fallback when no Local Vault capture is loaded.
-    public static func makePreviewCardImage(width: Int = 960, height: Int = 540) -> CGImage? {
-        guard width > 0, height > 0,
-              let cs = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
-                  data: nil,
-                  width: width,
-                  height: height,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: cs,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else { return nil }
-
-        let w = CGFloat(width)
-        let h = CGFloat(height)
-        ctx.setFillColor(cgColor(hex: "#0f141e", alpha: 1.0, space: cs))
-        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-
-        let pad = w * 0.055
-        drawLeftText(ctx: ctx, text: "OneDrive & R2 Upload Pipeline", at: CGPoint(x: pad + w * 0.05, y: h * 0.80), fontSize: h * 0.044, color: cgColor(hex: "#f1f5f9", alpha: 1.0, space: cs), bold: true)
-        drawLeftText(ctx: ctx, text: "● Keychain protected", at: CGPoint(x: w - pad - w * 0.22, y: h * 0.805), fontSize: h * 0.030, color: cgColor(hex: "#34d399", alpha: 1.0, space: cs), bold: false)
-
-        let panelRect = CGRect(x: pad, y: h * 0.34, width: w - pad * 2, height: h * 0.38)
-        let panelPath = CGPath(roundedRect: panelRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
-        ctx.setFillColor(cgColor(hex: "#131926", alpha: 1.0, space: cs))
-        ctx.addPath(panelPath)
-        ctx.fillPath()
-        ctx.setStrokeColor(cgColor(hex: "#272e3f", alpha: 1.0, space: cs))
-        ctx.setLineWidth(1.5)
-        ctx.addPath(panelPath)
-        ctx.strokePath()
-
-        let rows: [(String, String, CGFloat)] = [
-            ("Endpoint", "https://r2.example.dev/captures", 0.62),
-            ("Access Token", "sk-live-••••••••••", 0.50),
-            ("Default Folder", "/Apps/FerroCapture", 0.39),
-        ]
-        for (k, v, yf) in rows {
-            drawLeftText(ctx: ctx, text: k, at: CGPoint(x: panelRect.minX + 24, y: h * yf), fontSize: h * 0.031, color: cgColor(hex: "#94a3b8", alpha: 1.0, space: cs), bold: false)
-            drawLeftText(ctx: ctx, text: v, at: CGPoint(x: panelRect.maxX - w * 0.34, y: h * yf), fontSize: h * 0.031, color: cgColor(hex: "#e2e8f0", alpha: 1.0, space: cs), bold: false)
-        }
-
-        let tileGap: CGFloat = 18
-        let tileW = (panelRect.width - tileGap) * 0.5
-        let tileH = h * 0.16
-        let tileY = h * 0.12
-        for (idx, item) in [("Auto-Redact", "1 secret masked"), ("Upload Target", "Local + OneDrive")].enumerated() {
-            let tx = panelRect.minX + CGFloat(idx) * (tileW + tileGap)
-            let tileRect = CGRect(x: tx, y: tileY, width: tileW, height: tileH)
-            let tp = CGPath(roundedRect: tileRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
-            ctx.setFillColor(cgColor(hex: "#151c29", alpha: 1.0, space: cs))
-            ctx.addPath(tp)
-            ctx.fillPath()
-            ctx.setStrokeColor(cgColor(hex: "#272e3f", alpha: 1.0, space: cs))
-            ctx.addPath(tp)
-            ctx.strokePath()
-            drawLeftText(ctx: ctx, text: item.0, at: CGPoint(x: tx + 18, y: tileY + tileH * 0.58), fontSize: h * 0.025, color: cgColor(hex: "#94a3b8", alpha: 1.0, space: cs), bold: false)
-            drawLeftText(ctx: ctx, text: item.1, at: CGPoint(x: tx + 18, y: tileY + tileH * 0.25), fontSize: h * 0.034, color: cgColor(hex: "#f1f5f9", alpha: 1.0, space: cs), bold: true)
-        }
-
-        return ctx.makeImage()
-    }
-
     private static func drawArrow(ctx: CGContext, from start: CGPoint, to end: CGPoint, color: CGColor, scale s: CGFloat) {
         let dx = end.x - start.x
         let dy = end.y - start.y
@@ -576,7 +634,7 @@ public enum ImageStudioRenderer {
             filter.setValue(inputCI, forKey: kCIInputImageKey)
             filter.setValue(max(6.0, Double(min(sw, sh)) * 0.24), forKey: kCIInputScaleKey)
             if let outCI = filter.outputImage,
-               let pixelated = sharedCIContext.createCGImage(outCI, from: inputCI.extent) {
+               let pixelated = sharedCIContext().createCGImage(outCI, from: inputCI.extent) {
                 ctx.saveGState()
                 let clipPath = CGPath(roundedRect: destRect, cornerWidth: 3 * s, cornerHeight: 3 * s, transform: nil)
                 ctx.addPath(clipPath)
@@ -764,18 +822,29 @@ public final class OAuthLoopbackServer: @unchecked Sendable {
 
     public init() {}
 
-    public func start() throws -> Int {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            throw NSError(domain: "FerroCapture.OAuth", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to create loopback socket"])
+    public func start(preferredPort: UInt16? = nil) throws -> Int {
+        if let preferred = preferredPort, preferred > 0 {
+            if let boundFd = Self.bindAndListen(port: preferred) {
+                return finalizeStart(fd: boundFd)
+            }
+            // Preferred port is busy or unavailable; fall back cleanly to an ephemeral port.
         }
+        guard let ephemeralFd = Self.bindAndListen(port: 0) else {
+            throw NSError(domain: "FerroCapture.OAuth", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to bind loopback socket"])
+        }
+        return finalizeStart(fd: ephemeralFd)
+    }
+
+    private static func bindAndListen(port: UInt16) -> Int32? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
 
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0 // ephemeral OS-assigned port
+        addr.sin_port = port.bigEndian
         addr.sin_addr.s_addr = inet_addr("127.0.0.1")
 
         let bindRes = withUnsafePointer(to: &addr) {
@@ -785,9 +854,12 @@ public final class OAuthLoopbackServer: @unchecked Sendable {
         }
         guard bindRes == 0, listen(fd, 4) == 0 else {
             close(fd)
-            throw NSError(domain: "FerroCapture.OAuth", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to bind loopback socket"])
+            return nil
         }
+        return fd
+    }
 
+    private func finalizeStart(fd: Int32) -> Int {
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         var bound = sockaddr_in()
         _ = withUnsafeMutablePointer(to: &bound) {

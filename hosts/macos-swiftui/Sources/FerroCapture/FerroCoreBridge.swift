@@ -1,9 +1,12 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
 import FerroCaptureAcp
 import FerroCaptureKit
 import Foundation
 import Observation
+import ServiceManagement
+import UniformTypeIdentifiers
 
 // MARK: - Isolated Streaming Draft (Prevents Full-Shell Re-Diffing at 40 Hz)
 
@@ -60,66 +63,63 @@ enum StudioTool: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Sendable Background Task Payloads
-
-private struct CaptureTaskOutput: Sendable {
-    let entry: VaultEntry
-    let refreshed: [VaultEntry]
-    let bytes: Int
-    let ocrText: String
-    let qrCodes: [String]
-}
-
-private struct SmartGifTaskOutput: Sendable {
-    let name: String
-    let byteCount: Int
-    let presetLabel: String
-    let refreshed: [VaultEntry]
-}
-
-private struct ImageStudioExportOutput: Sendable {
-    let encoded: ImageStudioRenderer.EncodedImage
-    let width: Int
-    let height: Int
-    let fileName: String
-    let savedPath: String?
-    let entries: [VaultEntry]
-}
-
 // MARK: - App State & Pure-Ferro MVU Core Bridge (`ferro-capture-core`)
 
 @Observable
 @MainActor
 final class FerroCaptureAppModel {
     var activeScreen: String = "capture_hub"
-    var theme: UiThemeStyle = UiThemeStyle(from: .resolve("ferro"))
+    var theme: UiThemeStyle = UiThemeStyle(from: .resolve("ferro")) {
+        didSet { persistSettingsIfReady() }
+    }
     var statusNotice: String = ""
 
+    // Settings Persistence Store (`<stateDir>/settings.json`)
+    let settingsStore: AppSettingsStore
+    private var isSettingsReady: Bool = false
+
     // Hardware & Capture Readiness
-    var systemAudioOn: Bool = true
-    var micOn: Bool = true
-    var webcamMode: String = "Circle"
-    var replaySeconds: Int = 60
-    var countdownSeconds: Int = 3
-    var hideDesktopIcons: Bool = true
+    var systemAudioOn: Bool = true { didSet { persistSettingsIfReady() } }
+    var micOn: Bool = true { didSet { persistSettingsIfReady() } }
+    var webcamMode: String = "Off" {
+        didSet {
+            guard webcamMode != oldValue else { return }
+            syncWebcamBubble()
+        }
+    }
+    var replaySeconds: Int = 60 { didSet { persistSettingsIfReady() } }
+    var countdownSeconds: Int = 3 { didSet { persistSettingsIfReady() } }
+    var hideDesktopIcons: Bool = true { didSet { persistSettingsIfReady() } }
     var isRecording: Bool = false
     var recordingElapsedSec: Double = 0
     private var recordingTimerTask: Task<Void, Never>?
 
     // Capture & Audio Defaults
-    var defaultImageFormat: String = "PNG"
-    var defaultRetinaScale: String = "2×"
-    var includeWindowShadow: Bool = true
-    var autoCopyToClipboard: Bool = true
-    var filenameTemplate: String = "{date}_{time}_{app}.{ext}"
-    var videoCodec: String = "H.264 Hardware"
-    var videoFps: String = "60 fps"
-    var separateAudioTracks: Bool = true
+    var defaultImageFormat: String = "PNG" { didSet { persistSettingsIfReady() } }
+    var defaultRetinaScale: String = "2×" { didSet { persistSettingsIfReady() } }
+    var includeWindowShadow: Bool = true { didSet { persistSettingsIfReady() } }
+    var openInEditorAfterCapture: Bool = true { didSet { persistSettingsIfReady() } }
+    var autoCopyToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
+    var autoCopyVideoToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
+    var filenameTemplate: String = "{date}_{time}_{app}.{ext}" { didSet { persistSettingsIfReady() } }
+    var videoCodec: String = "H.264 Hardware" { didSet { persistSettingsIfReady() } }
+    var videoFps: String = "60 fps" { didSet { persistSettingsIfReady() } }
+    var separateAudioTracks: Bool = true { didSet { persistSettingsIfReady() } }
+    var defaultEditorStatus: DefaultEditorStatus = DefaultImageEditorService.currentStatus()
+    var isSettingDefaultEditor: Bool = false
+    var macPermissions: [MacPermissionStatus] = MacPermissionsService.allStatuses()
+    var draggableAppBundleURL: URL? { MacPermissionsService.resolveDraggableAppBundleURL() }
+    var isScreenRecordingGranted: Bool {
+        macPermissions.first(where: { $0.kind == .screenRecording })?.state == .granted
+    }
+    var permissionsSummary: String {
+        MacPermissionsService.summaryLine(for: macPermissions)
+    }
 
     // Hotkeys & Tray
-    var launchAtLogin: Bool = true
-    var keepInTray: Bool = true
-    var showTrayShortcuts: Bool = true
+    var launchAtLogin: Bool = true { didSet { persistSettingsIfReady() } }
+    var keepInTray: Bool = true { didSet { persistSettingsIfReady() } }
+    var showTrayShortcuts: Bool = true { didSet { persistSettingsIfReady() } }
     var hotkeys: HotkeyRegistry = HotkeyRegistry(preset: .ferro)
     var hotkeySearchQuery: String = ""
     var recordingHotkeyAction: HotkeyAction?
@@ -131,10 +131,13 @@ final class FerroCaptureAppModel {
     var vaultTypeFilter: String = "All types"
     var vaultProviderFilter: String = "All providers"
     var pendingUploadsCount: Int = 0
-    var defaultProvider: StorageProviderId = .oneDrive
+    var defaultProvider: StorageProviderId = .local { didSet { persistSettingsIfReady() } }
+    var oauthConfigRevision: Int = 0
     var storageOverrideProvider: StorageProviderId = .googleDrive
     var connectedProviders: Set<StorageProviderId> = [.local, .icloud]
     var customClientIdOverride: String = ""
+    var customClientSecretOverride: String = ""
+    var hasStoredCustomClientSecret: Bool = false
     var pipelines: [PipelineDefinition] = PipelineDefinition.defaultPipelines
     let providers: [StorageProviderDescriptor] = StorageProviderCatalog.defaultProviders(isAppleOS: true)
 
@@ -143,7 +146,7 @@ final class FerroCaptureAppModel {
     let connectionStore: ProviderConnectionStore
     let oauthOrchestrator: OAuthPkceOrchestrator
     let uploadService: StorageUploadService
-    var localVaultPath: String
+    var localVaultPath: String { didSet { persistSettingsIfReady() } }
     var configuringProviderId: StorageProviderId?
     var managingProviderId: StorageProviderId?
     var providerEndpointInput: String = ""
@@ -164,66 +167,126 @@ final class FerroCaptureAppModel {
     }
 
     // AI Studio (`FerroCaptureAcp`)
-    var aiProposeMode: Bool = true
-    var aiOfflineOnly: Bool = true
+    var aiProposeMode: Bool = true { didSet { persistSettingsIfReady() } }
+    var aiOfflineOnly: Bool = true { didSet { persistSettingsIfReady() } }
     var aiPrompt: String = ""
-    var aiProviderLabel: String = "Ollama · qwen2.5vl (Local)"
+    var aiProviderLabel: String = "Offline Vision & Regex"
     var probedAiProviders: [AcpProbedProvider] = []
-    var lastAiUserPrompt: String = "Sanitize real customer names and secrets in the screenshot for our docs, then turn the walkthrough video into a clean step-by-step SOP guide."
-    var aiReasoningSummary: String = "Reasoning (1.4s · local)   ✓ redact_scan_pii (3 hits)   ✓ studio_sanitize_demo   ✓ video_generate_sop (5 steps)"
-    var aiSummaryText: String = "Found 1 live API key and 2 customer identifiers in the active capture, and mapped 5 click keyframes into an illustrated walkthrough. Review approval-gated proposals below before applying."
+    var lastAiUserPrompt: String = ""
+    var aiReasoningSummary: String = ""
+    var aiSummaryText: String = "Select a starter action below or ask a question about the active capture. Review approval-gated proposals before applying."
     var demoSanitizerApplied: Bool = false
     let aiDraft = AiStreamingDraft()
     private var activeAiTask: Task<Void, Never>?
+    private var activeAiRunId: UUID?
+
+    var selectedAiProvider: AcpProbedProvider? {
+        if let exact = probedAiProviders.first(where: { $0.effectiveDisplayName == aiProviderLabel }) {
+            return exact
+        }
+        return probedAiProviders.first(where: { $0.isAvailable && $0.descriptor.transport == .localDeterministic })
+    }
+
+    var aiComposerFooterNote: String {
+        AiComposerPolicy.footerNote(offlineOnly: aiOfflineOnly, provider: selectedAiProvider)
+    }
+
+    var availableAiProviderLabels: [String] {
+        if probedAiProviders.isEmpty {
+            return ["Offline Vision & Regex"]
+        }
+        let available = probedAiProviders.filter(\.isAvailable).map(\.effectiveDisplayName)
+        return available.isEmpty ? ["Offline Vision & Regex"] : available
+    }
+
+    var attachedAiContextLabels: [String] {
+        var labels: [String] = []
+        if let path = activeStudioImagePath {
+            labels.append((path as NSString).lastPathComponent)
+        }
+        if let vurl = activeVideoURL {
+            labels.append(vurl.lastPathComponent)
+        }
+        if labels.isEmpty, let latest = vaultEntries.first {
+            labels.append(latest.fileName)
+        }
+        let ocrLen = vaultEntries.first?.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).count ?? 0
+        if ocrLen > 0 {
+            labels.append("OCR (\(ocrLen) chars)")
+        }
+        if !sampledColorSummary.isEmpty {
+            labels.append(sampledColorSummary)
+        }
+        if labels.isEmpty {
+            labels.append("No capture attached")
+        }
+        return Array(labels.prefix(3))
+    }
+
+    // Dynamic MCP Tool Count (resolved from `ferro-capture help --json`)
+    var mcpToolCount: Int = 35
+    var mcpTestStatus: String = ""
+    var isTestingMcp: Bool = false
 
     // Process-Level MCP Safety Gates & Persisted JSONL Audit Log
     var selectedPluginHarness: String = "Antigravity"
     var mcpPolicy: McpPolicyConfig = McpPolicyConfig()
-    var auditLog: [AuditLogEntry] = FerroCaptureAppModel.seedAuditEntries
-
-    private static let seedAuditEntries: [AuditLogEntry] = [
-        AuditLogEntry(timeLabel: "12:14:08", harness: "Antigravity", tool: "capture_region", target: "x:276,y:90 · 920×540 (2 PII masked)", status: "Allowed"),
-        AuditLogEntry(timeLabel: "12:12:41", harness: "Claude Code", tool: "ocr_extract", target: "xcode_build_error.png", status: "Allowed"),
-        AuditLogEntry(timeLabel: "12:09:15", harness: "Codex", tool: "storage_upload", target: "demo_clip.mp4 → OneDrive", status: "Blocked (policy)", isWarning: true),
-        AuditLogEntry(timeLabel: "12:04:53", harness: "CLI", tool: "help --llms", target: "1.4 KB cheat sheet", status: "OK"),
-    ]
+    var auditLog: [AuditLogEntry] = []
 
     // Video Studio & Live Privacy
-    var videoAutoZoom: Bool = true
-    var videoMotionBlur: Bool = true
-    var videoClickRipples: Bool = false
-    var videoCursorSmoothing: Double = 0.78
+    var videoAutoZoom: Bool = true { didSet { persistSettingsIfReady() } }
+    var videoMotionBlur: Bool = true { didSet { persistSettingsIfReady() } }
+    var videoClickRipples: Bool = false { didSet { persistSettingsIfReady() } }
+    var videoCursorSmoothing: Double = 0.78 { didSet { persistSettingsIfReady() } }
     var videoPlaybackSpeed: String = "1.0×"
     var videoIsPlaying: Bool = false
-    var videoPlayheadFraction: Double = 0.36
-    var videoWebcamLayout: String = "Circle · Bottom Right"
-    var videoExportFormat: String = "MP4 · H.264 Hardware"
-    var videoSizeTarget: String = "GitHub ≤ 10 MB"
-    var videoZoomKeyframes: [String] = ["1.4×", "1.6× Click", "1.5×"]
+    var videoPlayheadFraction: Double = 0.0
+    var videoWebcamLayout: String = "Circle · Bottom Right" {
+        didSet {
+            persistSettingsIfReady()
+            guard isSettingsReady, videoWebcamLayout != oldValue else { return }
+            syncWebcamLayoutIfActive()
+        }
+    }
+    var videoExportFormat: String = "MP4 · H.264 Hardware" { didSet { persistSettingsIfReady() } }
+    var videoSizeTarget: String = "GitHub ≤ 10 MB" { didSet { persistSettingsIfReady() } }
+    var videoZoomKeyframes: [String] = []
     var videoReframeSummary: String = ""
+    var videoReframeCropNormalized: CGRect?
     var activeVideoURL: URL?
-    var clipTimeline = ClipTimeline(sourceDurationSec: 96.0, initialLabel: "Walkthrough")
+    var activeVideoMetadataSummary: String = ""
+    var videoWaveformPeaks: [Float] = []
+    var videoSystemWaveformPeaks: [Float] = []
+    var videoMicWaveformPeaks: [Float] = []
+    var clipTimeline = ClipTimeline(sourceDurationSec: 0, segments: [])
     var livePrivacyRules: [LivePrivacyRule] = LivePrivacyEngine.defaultRules
     var pendingPipelineProposal: PipelineDefinition?
     let cursorTelemetry = CursorTelemetryLog()
     let recorder = ScreenRecorderCoordinator()
+    private var scrollSession: ScrollStitchSession?
+    private var scrollTargetRect: CGRect?
+    private var scrollAutoTask: Task<Void, Never>?
+    private var isScrollAutoRunning: Bool = false
 
     // Image Studio & Overlays
     var activeStudioImagePath: String?
     var selectedAnnotationId: String?
     var studioCropNormalized: CGRect?
     var activeStudioTool: StudioTool = .arrow
-    var studioDropShadow: Double = 65
-    var studioAspectRatio: String = "16 : 9 · Landscape"
+    var studioDropShadow: Double = 65 {
+        didSet {
+            beautifier.dropShadow = min(1.0, max(0.0, studioDropShadow / 100.0))
+        }
+    }
+    var studioAspectRatio: String = "16 : 9 · Landscape" {
+        didSet {
+            beautifier.aspectRatio = StudioAspectRatio.from(displayLabel: studioAspectRatio)
+        }
+    }
     var studioExportFormat: String = "PNG"
     var studioExportScale: String = "2×"
     var studioZoomPercent: Int = 100
-    var studioAnnotations: [VectorAnnotation] = [
-        VectorAnnotation(kind: .stepBadge, x: 0.04, y: 0.08, width: 0.05, height: 0.08, text: "1"),
-        VectorAnnotation(kind: .stepBadge, x: 0.44, y: 0.39, width: 0.05, height: 0.08, text: "2"),
-        VectorAnnotation(kind: .blurRedact, x: 0.50, y: 0.39, width: 0.34, height: 0.09),
-        VectorAnnotation(kind: .stepBadge, x: 0.89, y: 0.72, width: 0.05, height: 0.08, text: "3"),
-    ]
+    var studioAnnotations: [VectorAnnotation] = []
     private var undoStack: [[VectorAnnotation]] = []
     private var redoStack: [[VectorAnnotation]] = []
     var beautifier = BeautifierConfig()
@@ -231,6 +294,18 @@ final class FerroCaptureAppModel {
     var oauthStatusMessage: String = ""
     var sampledColorSummary: String = ""
     let overlays = OverlayWindowManager()
+
+    var hasStudioImageLoaded: Bool {
+        guard let path = activeStudioImagePath, !path.isEmpty else { return false }
+        return FileManager.default.fileExists(atPath: path)
+    }
+
+    var latestVaultImageEntry: VaultEntry? {
+        vaultEntries.first { entry in
+            entry.mediaType != .video &&
+            (entry.filePath.map { FileManager.default.fileExists(atPath: $0) } ?? false)
+        }
+    }
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
@@ -254,9 +329,19 @@ final class FerroCaptureAppModel {
     }
 
     init() {
-        let store = try? LocalVaultStore()
+        let defaultStateDir = StorageProviderCatalog.defaultStateDirectory()
+        let appSettingsStore = AppSettingsStore(stateDirectory: defaultStateDir)
+        self.settingsStore = appSettingsStore
+        let saved = appSettingsStore.load()
+
+        let store: LocalVaultStore?
+        if let customPath = saved.localVaultPath, !customPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            store = (try? LocalVaultStore(rootDirectory: URL(fileURLWithPath: customPath))) ?? (try? LocalVaultStore())
+        } else {
+            store = try? LocalVaultStore()
+        }
         self.vault = store
-        let stateDir = store?.rootDirectory ?? StorageProviderCatalog.defaultStateDirectory()
+        let stateDir = store?.rootDirectory ?? defaultStateDir
         self.localVaultPath = stateDir.path
         self.vaultEntries = store?.allEntries() ?? []
 
@@ -267,9 +352,47 @@ final class FerroCaptureAppModel {
         self.uploadService = StorageUploadService(orchestrator: orch, stateDirectory: stateDir)
         self.connectedProviders = orch.connectedProviderIds()
         self.pendingUploadsCount = uploadService.queuedCount()
+        self.customClientIdOverride = orch.readCustomOAuthClientId(for: self.storageOverrideProvider) ?? ""
+        self.hasStoredCustomClientSecret = orch.readCustomOAuthClientSecret(for: self.storageOverrideProvider) != nil
+
+        self.launchAtLogin = saved.launchAtLogin
+        self.keepInTray = saved.keepInTray
+        self.showTrayShortcuts = saved.showTrayShortcuts
+        self.defaultImageFormat = saved.defaultImageFormat
+        self.defaultRetinaScale = saved.defaultRetinaScale
+        self.includeWindowShadow = saved.includeWindowShadow
+        self.openInEditorAfterCapture = saved.openInEditorAfterCapture
+        self.autoCopyToClipboard = saved.autoCopyToClipboard
+        self.autoCopyVideoToClipboard = saved.autoCopyVideoToClipboard
+        self.filenameTemplate = saved.filenameTemplate
+        self.videoCodec = saved.videoCodec
+        self.videoFps = saved.videoFps
+        self.separateAudioTracks = saved.separateAudioTracks
+        self.systemAudioOn = saved.systemAudioOn
+        self.micOn = saved.micOn
+        self.replaySeconds = saved.replaySeconds
+        self.countdownSeconds = saved.countdownSeconds
+        self.hideDesktopIcons = saved.hideDesktopIcons
+        self.theme = UiThemeStyle(from: .resolve(saved.themeId))
+        if let pid = StorageProviderId(rawValue: saved.defaultProviderId) {
+            self.defaultProvider = isProviderComingSoon(pid) ? .local : pid
+        }
+        self.aiOfflineOnly = saved.aiOfflineOnly
+        self.aiProposeMode = saved.aiProposeMode
+        self.videoAutoZoom = saved.videoAutoZoom
+        self.videoMotionBlur = saved.videoMotionBlur
+        self.videoClickRipples = saved.videoClickRipples
+        self.videoCursorSmoothing = saved.videoCursorSmoothing
+        self.videoWebcamLayout = saved.videoWebcamLayout
+        self.videoExportFormat = saved.videoExportFormat
+        self.videoSizeTarget = saved.videoSizeTarget
+        self.beautifier.dropShadow = min(1.0, max(0.0, self.studioDropShadow / 100.0))
+        self.beautifier.aspectRatio = StudioAspectRatio.from(displayLabel: self.studioAspectRatio)
+        self.isSettingsReady = true
 
         loadPersistedPolicy(from: stateDir)
         loadPersistedHotkeys(from: stateDir)
+        loadPersistedPipelines(from: stateDir)
         GlobalHotkeyManager.shared.register(registry: hotkeys)
         reloadAuditLog()
         bootCoreBridge()
@@ -278,7 +401,260 @@ final class FerroCaptureAppModel {
             let probed = await AcpCatalog.probeAllConcurrently()
             probedAiProviders = probed
             if let ollama = probed.first(where: { $0.descriptor.transport == .ollamaHttp && $0.isAvailable }) {
-                aiProviderLabel = ollama.descriptor.displayName
+                aiProviderLabel = ollama.effectiveDisplayName
+            } else if let firstAvail = probed.first(where: { $0.isAvailable }) {
+                aiProviderLabel = firstAvail.effectiveDisplayName
+            }
+        }
+        Task { @MainActor [weak self] in
+            let count = await Task.detached(priority: .utility) {
+                FerroCaptureAppModel.resolveCliMcpToolCount()
+            }.value
+            if let count {
+                self?.mcpToolCount = count
+            }
+        }
+    }
+
+    func syncWebcamBubble() {
+        if webcamMode == "Off" || webcamMode.isEmpty {
+            overlays.dismissWebcamBubble()
+        } else {
+            overlays.showWebcamBubble(shape: webcamMode, theme: theme)
+        }
+    }
+
+    private func syncWebcamLayoutIfActive() {
+        guard webcamMode != "Off", !webcamMode.isEmpty else { return }
+        let lower = videoWebcamLayout.lowercased()
+        if lower.contains("hidden") {
+            webcamMode = "Off"
+        } else if lower.contains("rounded"), webcamMode != "Rounded" {
+            webcamMode = "Rounded"
+        } else if lower.contains("circle"), webcamMode != "Circle" {
+            webcamMode = "Circle"
+        }
+    }
+
+    func openPresenterOverlay() {
+        overlays.showPresenterOverlay(theme: theme) { [weak self] in
+            self?.statusNotice = "Presenter overlay closed"
+        }
+        statusNotice = "Presenter draw & laser active (C clear · Esc exit)"
+    }
+
+    func openPixelRulerOverlay() {
+        overlays.showPixelRulerOverlay(
+            theme: theme,
+            onCopyColor: { [weak self] formats in
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(formats.hex, forType: .string)
+                self?.sampledColorSummary = "\(formats.hex) · \(formats.oklch)"
+                self?.statusNotice = "Copied \(formats.hex) (\(formats.oklch))"
+            },
+            onDismiss: { [weak self] in
+                self?.statusNotice = "Pixel ruler closed"
+            }
+        )
+    }
+
+    private func loadWaveformPeaks(for url: URL) {
+        Task { [weak self] in
+            let tracks = await AudioWaveformExtractor.extractTrackPeaks(from: url, bucketCount: 96)
+            await MainActor.run {
+                guard let self, self.activeVideoURL == url else { return }
+                self.videoSystemWaveformPeaks = tracks.systemPeaks
+                self.videoMicWaveformPeaks = tracks.micPeaks
+                self.videoWaveformPeaks = tracks.systemPeaks
+            }
+        }
+    }
+
+    func bringMainWindowForward() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let main = NSApp.windows.first(where: { $0.canBecomeMain && !($0 is NSPanel) }) {
+            main.makeKeyAndOrderFront(nil)
+        } else {
+            NSApp.windows.first?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func handleOpenedFileURL(_ url: URL) {
+        guard url.isFileURL else { return }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            statusNotice = "File not found: \(url.lastPathComponent)"
+            return
+        }
+        if DefaultImageEditorService.isImageURL(url) {
+            openImageInStudio(url: url)
+        } else if DefaultImageEditorService.isVideoURL(url) {
+            openVideoInStudio(url: url)
+        } else {
+            statusNotice = "Unsupported file type: \(url.lastPathComponent)"
+        }
+    }
+
+    func openImageInStudio(url: URL) {
+        activeStudioImagePath = url.path
+        studioAnnotations = []
+        undoStack.removeAll()
+        redoStack.removeAll()
+        selectedAnnotationId = nil
+        studioCropNormalized = nil
+        lastExportSummary = ""
+        activeScreen = "studio_image"
+        sendCoreCommand(#"{"op":"nav","screen":"studio_image"}"#)
+        bringMainWindowForward()
+        if let dims = CaptureEngine.imageDimensions(at: url) {
+            statusNotice = "Opened \(url.lastPathComponent) (\(dims.width)×\(dims.height))"
+        } else {
+            statusNotice = "Opened \(url.lastPathComponent)"
+        }
+    }
+
+    func openVideoInStudio(url: URL) {
+        openVideoFile(url: url)
+        activeScreen = "studio_video"
+        sendCoreCommand(#"{"op":"nav","screen":"studio_video"}"#)
+        bringMainWindowForward()
+    }
+
+    func refreshDefaultEditorStatus() {
+        defaultEditorStatus = DefaultImageEditorService.currentStatus()
+    }
+
+    func refreshMacPermissions() {
+        macPermissions = MacPermissionsService.allStatuses()
+    }
+
+    func requestMacPermission(_ kind: MacPermissionKind) {
+        Task { @MainActor [weak self] in
+            let state = await MacPermissionsService.requestAccess(for: kind)
+            guard let self else { return }
+            self.refreshMacPermissions()
+            if state == .granted {
+                self.statusNotice = "\(kind.title) granted"
+            } else if kind == .screenRecording {
+                self.statusNotice = "Enable FerroCapture in System Settings → Screen Recording, then relaunch"
+            } else {
+                self.statusNotice = "\(kind.title): open System Settings to grant access"
+            }
+        }
+    }
+
+    func openMacPermissionSettings(_ kind: MacPermissionKind) {
+        MacPermissionsService.openSystemSettings(for: kind)
+    }
+
+    func revealAppBundleInFinder() {
+        MacPermissionsService.revealAppInFinder()
+    }
+
+    func relaunchAppBundle() {
+        guard let appURL = MacPermissionsService.resolveDraggableAppBundleURL() else {
+            statusNotice = "Relaunch is available when running FerroCapture.app"
+            return
+        }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: cfg) { _, error in
+            if error == nil {
+                Task { @MainActor in
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+    }
+
+    func setAsDefaultImageEditor() {
+        guard !isSettingDefaultEditor else { return }
+        isSettingDefaultEditor = true
+        Task { @MainActor [weak self] in
+            let result = await DefaultImageEditorService.setAsDefaultImageEditor()
+            guard let self else { return }
+            self.isSettingDefaultEditor = false
+            self.defaultEditorStatus = result.status
+            if result.errors.isEmpty {
+                self.statusNotice = result.status.statusSummary
+            } else {
+                self.statusNotice = result.errors.first ?? result.status.statusSummary
+            }
+        }
+    }
+
+    private struct McpHealthProbeResult: Sendable {
+        let toolCount: Int
+        let latencyMs: Int
+        let binaryPath: String
+    }
+
+    private nonisolated static func probeCliMcpHealth() -> McpHealthProbeResult? {
+        var candidates: [String] = []
+        if let resURL = Bundle.main.resourceURL {
+            candidates.append(resURL.appendingPathComponent("ferro-capture").path)
+            candidates.append(resURL.appendingPathComponent("ferro-capture-macos-arm64").path)
+        }
+        let repoRoot = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        candidates.append(repoRoot.appendingPathComponent("plugin/runtime/ferro-capture-macos-arm64").path)
+        candidates.append(repoRoot.appendingPathComponent("plugin/runtime/ferro-capture").path)
+        let cwd = FileManager.default.currentDirectoryPath
+        candidates.append(cwd + "/plugin/runtime/ferro-capture-macos-arm64")
+        candidates.append(cwd + "/plugin/runtime/ferro-capture")
+        candidates.append("/opt/homebrew/bin/ferro-capture")
+        candidates.append("/usr/local/bin/ferro-capture")
+        guard let bin = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            return nil
+        }
+        let start = CFAbsoluteTimeGetCurrent()
+        let proc = Process()
+        let out = Pipe()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["help", "--json"]
+        proc.standardOutput = out
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0 else { return nil }
+            struct HelpCountDTO: Decodable {
+                struct Cmd: Decodable { let command: String }
+                let commands: [Cmd]
+            }
+            guard let decoded = try? JSONDecoder().decode(HelpCountDTO.self, from: data) else {
+                return nil
+            }
+            let elapsedMs = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
+            return McpHealthProbeResult(toolCount: decoded.commands.count, latencyMs: elapsedMs, binaryPath: bin)
+        } catch {
+            return nil
+        }
+    }
+
+    private nonisolated static func resolveCliMcpToolCount() -> Int? {
+        probeCliMcpHealth()?.toolCount
+    }
+
+    func testMcpConnection() {
+        guard !isTestingMcp else { return }
+        isTestingMcp = true
+        mcpTestStatus = "Probing ferro-capture help --json…"
+        Task { @MainActor [weak self] in
+            let probe = await Task.detached(priority: .userInitiated) {
+                FerroCaptureAppModel.probeCliMcpHealth()
+            }.value
+            guard let self else { return }
+            self.isTestingMcp = false
+            if let probe {
+                self.mcpToolCount = probe.toolCount
+                let msg = "MCP healthy · \(probe.toolCount) tools · \(probe.latencyMs) ms"
+                self.mcpTestStatus = msg
+                self.oauthStatusMessage = msg
+            } else {
+                let msg = "ferro-capture binary not found or help --json failed"
+                self.mcpTestStatus = msg
+                self.oauthStatusMessage = msg
             }
         }
     }
@@ -291,6 +667,76 @@ final class FerroCaptureAppModel {
         sendCoreCommand(#"{"op":"nav","screen":"\#(screen)"}"#)
     }
 
+    func currentAppSettings() -> AppSettings {
+        AppSettings(
+            launchAtLogin: launchAtLogin,
+            keepInTray: keepInTray,
+            showTrayShortcuts: showTrayShortcuts,
+            defaultImageFormat: defaultImageFormat,
+            defaultRetinaScale: defaultRetinaScale,
+            includeWindowShadow: includeWindowShadow,
+            openInEditorAfterCapture: openInEditorAfterCapture,
+            autoCopyToClipboard: autoCopyToClipboard,
+            autoCopyVideoToClipboard: autoCopyVideoToClipboard,
+            filenameTemplate: filenameTemplate,
+            videoCodec: videoCodec,
+            videoFps: videoFps,
+            separateAudioTracks: separateAudioTracks,
+            systemAudioOn: systemAudioOn,
+            micOn: micOn,
+            replaySeconds: replaySeconds,
+            countdownSeconds: countdownSeconds,
+            hideDesktopIcons: hideDesktopIcons,
+            themeId: theme.id,
+            defaultProviderId: defaultProvider.rawValue,
+            localVaultPath: localVaultPath,
+            aiOfflineOnly: aiOfflineOnly,
+            aiProposeMode: aiProposeMode,
+            videoAutoZoom: videoAutoZoom,
+            videoMotionBlur: videoMotionBlur,
+            videoClickRipples: videoClickRipples,
+            videoCursorSmoothing: videoCursorSmoothing,
+            videoWebcamLayout: videoWebcamLayout,
+            videoExportFormat: videoExportFormat,
+            videoSizeTarget: videoSizeTarget
+        )
+    }
+
+    private func persistSettingsIfReady() {
+        guard isSettingsReady else { return }
+        try? settingsStore.save(currentAppSettings())
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if enabled {
+                try service.register()
+                launchAtLogin = true
+                statusNotice = "Launch at login enabled"
+            } else {
+                try service.unregister()
+                launchAtLogin = false
+                statusNotice = "Launch at login disabled"
+            }
+        } catch {
+            let isDevBundle = !Bundle.main.bundleURL.path.hasPrefix("/Applications/")
+            let hint = isDevBundle ? " (move FerroCapture.app to /Applications to enable login items)" : ""
+            launchAtLogin = service.status == .enabled
+            statusNotice = "Launch at login unavailable: \(error.localizedDescription)\(hint)"
+        }
+        persistSettingsIfReady()
+    }
+
+    private func copyCaptureToClipboard(url: URL, data: Data, fileExtension: String) {
+        CaptureClipboard.writeImageCapture(
+            url: url,
+            data: data,
+            fileExtension: fileExtension,
+            to: .general
+        )
+    }
+
     func setTheme(_ themeId: String) {
         theme = UiThemeStyle(from: .resolve(themeId))
         sendCoreCommand(#"{"op":"theme","theme_id":"\#(themeId)"}"#)
@@ -298,50 +744,114 @@ final class FerroCaptureAppModel {
 
     // MARK: - Capture & Overlays
 
-    func triggerCapture(mode: String) {
+    func runWithCountdown(
+        seconds: Int? = nil,
+        label: String = "Capture",
+        action: @escaping @MainActor () -> Void
+    ) {
+        let delay = seconds ?? countdownSeconds
+        guard delay > 0 else {
+            overlays.dismissCountdownOverlay()
+            action()
+            return
+        }
+        statusNotice = "\(label) in \(delay)s (Esc to cancel)"
+        overlays.showCountdownOverlay(
+            seconds: delay,
+            theme: theme,
+            onComplete: { [weak self] in
+                guard self != nil else { return }
+                action()
+            },
+            onCancel: { [weak self] in
+                self?.statusNotice = "\(label) cancelled"
+            }
+        )
+    }
+
+    func triggerCapture(mode: String, skipCountdown: Bool = false) {
         if mode == "region" {
             openInteractiveRegionCapture()
             return
         }
+        if !skipCountdown && CountdownState.shouldDelayCapture(mode: mode, countdownSeconds: countdownSeconds) {
+            let label = mode == "window" ? "Window capture" : "Display capture"
+            runWithCountdown(seconds: countdownSeconds, label: label) { [weak self] in
+                self?.performCapture(mode: mode)
+            }
+            return
+        }
+        performCapture(mode: mode)
+    }
+
+    private func performCapture(mode: String) {
         guard let vault else { return }
         statusNotice = "Capturing \(mode)…"
-        let outURL = vault.rootDirectory.appendingPathComponent(
-            LocalVaultStore.formatFilename(template: filenameTemplate, app: mode, ext: defaultImageFormat.lowercased())
-        )
+        let template = filenameTemplate
+        let formatLabel = defaultImageFormat
+        let scaleLabel = defaultRetinaScale
+        let includeShadow = includeWindowShadow
+        let autoCopy = autoCopyToClipboard
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-capture-\(UUID().uuidString).png")
         Task { @MainActor [weak self] in
+            struct CaptureResult: Sendable {
+                let entry: VaultEntry
+                let refreshed: [VaultEntry]
+                let finalized: FinalizedCapture
+            }
             do {
-                let output = try await Task.detached(priority: .userInitiated) { () throws -> CaptureTaskOutput in
-                    try CaptureEngine.runScreenCapture(outputURL: outURL, mode: mode)
-                    let attrs = (try? FileManager.default.attributesOfItem(atPath: outURL.path)) ?? [:]
-                    let bytes = (attrs[.size] as? Int) ?? 0
-                    let ocr = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
+                let result = try await Task.detached(priority: .userInitiated) { () throws -> CaptureResult in
+                    try CaptureEngine.runScreenCapture(
+                        outputURL: tempURL,
+                        mode: mode,
+                        includeWindowShadow: includeShadow
+                    )
+                    let finalized = try CaptureDefaultsProcessor.finalizeCapture(
+                        tempPNGURL: tempURL,
+                        targetDirectory: vault.rootDirectory,
+                        filenameTemplate: template,
+                        appSlug: mode,
+                        formatLabel: formatLabel,
+                        retinaScaleLabel: scaleLabel,
+                        sourceBackingScale: backingScale
+                    )
+                    let ocr = (try? CaptureEngine.extractText(fromImageURL: finalized.finalURL)) ?? ""
                     let clean = PiiScanner.scan(text: ocr).redactedText
                     let entry = try vault.recordEntry(
-                        fileName: outURL.lastPathComponent,
-                        filePath: outURL.path,
+                        fileName: finalized.finalURL.lastPathComponent,
+                        filePath: finalized.finalURL.path,
                         mediaType: .image,
-                        width: 0,
-                        height: 0,
-                        byteCount: bytes,
+                        width: finalized.width,
+                        height: finalized.height,
+                        byteCount: finalized.data.count,
                         appName: "FerroCapture",
                         ocrText: clean,
                         providerId: .local
                     )
-                    return CaptureTaskOutput(
-                        entry: entry,
-                        refreshed: vault.allEntries(),
-                        bytes: bytes,
-                        ocrText: clean,
-                        qrCodes: []
-                    )
+                    let refreshed = vault.allEntries()
+                    return CaptureResult(entry: entry, refreshed: refreshed, finalized: finalized)
                 }.value
                 guard let self else { return }
-                self.vaultEntries = output.refreshed
-                self.activeStudioImagePath = output.entry.filePath
-                self.statusNotice = "Saved \(outURL.lastPathComponent) (\(CaptureEngine.formatByteCount(output.bytes)))"
-                self.presentQuickShelf(for: output.entry)
+                self.vaultEntries = result.refreshed
+                if self.openInEditorAfterCapture {
+                    self.openImageInStudio(url: result.finalized.finalURL)
+                } else {
+                    self.activeStudioImagePath = result.entry.filePath
+                }
+                if autoCopy {
+                    self.copyCaptureToClipboard(
+                        url: result.finalized.finalURL,
+                        data: result.finalized.data,
+                        fileExtension: result.finalized.fileExtension
+                    )
+                }
+                let fallbackNote = result.finalized.isFallback ? " (encoded as .\(result.finalized.fileExtension))" : ""
+                self.statusNotice = "Saved \(result.finalized.finalURL.lastPathComponent) (\(CaptureEngine.formatByteCount(result.finalized.data.count)))\(fallbackNote)"
+                self.presentQuickShelf(for: result.entry)
                 self.onTrayStateChanged?()
             } catch {
+                try? FileManager.default.removeItem(at: tempURL)
                 self?.statusNotice = error.localizedDescription
             }
         }
@@ -354,6 +864,25 @@ final class FerroCaptureAppModel {
                 guard let self else { return }
                 self.overlays.showRegionCaptureOverlay(theme: self.theme, screenSnapshot: snapshot) { [weak self] action in
                     self?.handleRegionOverlayAction(action)
+                }
+            }
+        }
+    }
+
+    func triggerDirectOcrCapture() {
+        Task { [weak self] in
+            let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
+            await MainActor.run {
+                guard let self else { return }
+                self.overlays.showRegionCaptureOverlay(theme: self.theme, screenSnapshot: snapshot) { [weak self] action in
+                    switch action {
+                    case .ocr(let rect), .capture(let rect):
+                        self?.captureRegionRect(rect, runOcr: true, pinResult: false)
+                    case .cancel:
+                        self?.statusNotice = "OCR capture cancelled"
+                    default:
+                        self?.handleRegionOverlayAction(action)
+                    }
                 }
             }
         }
@@ -378,72 +907,104 @@ final class FerroCaptureAppModel {
         case .record(let rect):
             startRecordingTarget(.region(rect, displayID: nil))
         case .gif(let rect):
-            statusNotice = "GIF capture armed for \(Int(rect.width))×\(Int(rect.height))"
-            exportSmartGifDemo()
+            captureRegionGif(rect: rect)
         case .scrolling(let rect):
-            statusNotice = "Scrolling 2D stitch armed for \(Int(rect.width))×\(Int(rect.height)) — FNV-1a dedup active"
+            startScrollingCapture(rect: rect)
         }
     }
 
     private func captureRegionRect(_ rect: CGRect, runOcr: Bool, pinResult: Bool) {
         guard let vault else { return }
-        let outURL = vault.rootDirectory.appendingPathComponent(
-            LocalVaultStore.formatFilename(template: filenameTemplate, app: "region", ext: "png")
-        )
+        let template = filenameTemplate
+        let formatLabel = defaultImageFormat
+        let scaleLabel = defaultRetinaScale
+        let includeShadow = includeWindowShadow
+        let autoCopy = autoCopyToClipboard
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-region-\(UUID().uuidString).png")
         Task { @MainActor [weak self] in
+            struct RegionCaptureResult: Sendable {
+                let entry: VaultEntry
+                let refreshed: [VaultEntry]
+                let finalized: FinalizedCapture
+                let qr: [String]
+                let clean: String
+            }
             do {
-                let output = try await Task.detached(priority: .userInitiated) { () throws -> CaptureTaskOutput in
-                    try CaptureEngine.captureRegionToFile(rect: rect, outputURL: outURL)
-                    let attrs = (try? FileManager.default.attributesOfItem(atPath: outURL.path)) ?? [:]
-                    let bytes = (attrs[.size] as? Int) ?? 0
-                    let ocr = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
-                    let qr = (try? CaptureEngine.decodeQrCodes(fromImageURL: outURL)) ?? []
+                let result = try await Task.detached(priority: .userInitiated) { () throws -> RegionCaptureResult in
+                    try CaptureEngine.captureRegionToFile(
+                        rect: rect,
+                        outputURL: tempURL,
+                        includeWindowShadow: includeShadow
+                    )
+                    let finalized = try CaptureDefaultsProcessor.finalizeCapture(
+                        tempPNGURL: tempURL,
+                        targetDirectory: vault.rootDirectory,
+                        filenameTemplate: template,
+                        appSlug: "region",
+                        formatLabel: formatLabel,
+                        retinaScaleLabel: scaleLabel,
+                        sourceBackingScale: backingScale
+                    )
+                    let ocr = (try? CaptureEngine.extractText(fromImageURL: finalized.finalURL)) ?? ""
+                    let qr = (try? CaptureEngine.decodeQrCodes(fromImageURL: finalized.finalURL)) ?? []
                     let combinedText = qr.isEmpty ? ocr : (ocr + "\nQR: " + qr.joined(separator: " | "))
                     let clean = PiiScanner.scan(text: combinedText).redactedText
                     let entry = try vault.recordEntry(
-                        fileName: outURL.lastPathComponent,
-                        filePath: outURL.path,
+                        fileName: finalized.finalURL.lastPathComponent,
+                        filePath: finalized.finalURL.path,
                         mediaType: runOcr && !pinResult ? .ocr : .image,
-                        width: Int(rect.width),
-                        height: Int(rect.height),
-                        byteCount: bytes,
+                        width: finalized.width,
+                        height: finalized.height,
+                        byteCount: finalized.data.count,
                         appName: "FerroCapture",
                         ocrText: clean,
                         providerId: .local
                     )
-                    return CaptureTaskOutput(
-                        entry: entry,
-                        refreshed: vault.allEntries(),
-                        bytes: bytes,
-                        ocrText: clean,
-                        qrCodes: qr
-                    )
+                    let refreshed = vault.allEntries()
+                    return RegionCaptureResult(entry: entry, refreshed: refreshed, finalized: finalized, qr: qr, clean: clean)
                 }.value
                 guard let self else { return }
-                self.vaultEntries = output.refreshed
-                self.activeStudioImagePath = output.entry.filePath
-                if runOcr && !output.ocrText.isEmpty {
+                self.vaultEntries = result.refreshed
+                let outURL = result.finalized.finalURL
+                if self.openInEditorAfterCapture && !pinResult {
+                    self.openImageInStudio(url: outURL)
+                } else {
+                    self.activeStudioImagePath = result.entry.filePath
+                }
+                if runOcr && !result.clean.isEmpty {
                     let pb = NSPasteboard.general
                     pb.clearContents()
-                    pb.setString(output.ocrText, forType: .string)
-                    self.statusNotice = output.qrCodes.isEmpty
+                    pb.setString(result.clean, forType: .string)
+                    self.statusNotice = result.qr.isEmpty
                         ? "Copied OCR text from \(outURL.lastPathComponent)"
                         : "Decoded QR & copied text from \(outURL.lastPathComponent)"
+                } else if runOcr && !pinResult {
+                    self.statusNotice = "No text or QR code detected in \(outURL.lastPathComponent)"
                 } else {
-                    self.statusNotice = "Saved \(outURL.lastPathComponent) (\(CaptureEngine.formatByteCount(output.bytes)))"
+                    if autoCopy {
+                        self.copyCaptureToClipboard(
+                            url: outURL,
+                            data: result.finalized.data,
+                            fileExtension: result.finalized.fileExtension
+                        )
+                    }
+                    let fallbackNote = result.finalized.isFallback ? " (encoded as .\(result.finalized.fileExtension))" : ""
+                    self.statusNotice = "Saved \(outURL.lastPathComponent) (\(CaptureEngine.formatByteCount(result.finalized.data.count)))\(fallbackNote)"
                 }
                 if pinResult {
                     self.overlays.showPinWindow(
-                        title: output.entry.fileName,
-                        ocrText: output.ocrText.isEmpty ? "Pinned capture \(output.entry.fileName)" : output.ocrText,
+                        title: result.entry.fileName,
+                        ocrText: result.clean.isEmpty ? "Pinned capture \(result.entry.fileName)" : result.clean,
                         theme: self.theme,
                         image: NSImage(contentsOf: outURL)
                     )
                 } else {
-                    self.presentQuickShelf(for: output.entry)
+                    self.presentQuickShelf(for: result.entry)
                 }
                 self.onTrayStateChanged?()
             } catch {
+                try? FileManager.default.removeItem(at: tempURL)
                 self?.statusNotice = error.localizedDescription
             }
         }
@@ -468,7 +1029,301 @@ final class FerroCaptureAppModel {
     }
 
     func triggerScrollStitch() {
-        statusNotice = "Scrolling 2D stitch armed — FNV-1a sticky-header deduplication active"
+        Task { [weak self] in
+            let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
+            await MainActor.run {
+                guard let self else { return }
+                self.overlays.showRegionCaptureOverlay(theme: self.theme, screenSnapshot: snapshot) { [weak self] action in
+                    switch action {
+                    case .scrolling(let rect), .capture(let rect):
+                        self?.startScrollingCapture(rect: rect)
+                    case .cancel:
+                        self?.statusNotice = "Scrolling capture cancelled"
+                    default:
+                        self?.handleRegionOverlayAction(action)
+                    }
+                }
+            }
+        }
+    }
+
+    func startScrollingCapture(rect: CGRect) {
+        scrollAutoTask?.cancel()
+        scrollAutoTask = nil
+        isScrollAutoRunning = false
+        let session = ScrollStitchSession(options: StitchOptions(direction: .vertical))
+        scrollSession = session
+        scrollTargetRect = rect
+        overlays.showScrollingCaptureHud(rect: rect, theme: theme) { [weak self] action in
+            self?.handleScrollingHudAction(action)
+        }
+        overlays.updateScrollingCaptureHud(
+            frameCount: 0,
+            statusText: "Scroll & click Capture Frame (or toggle Auto-Scroll)",
+            isAutoScrolling: false
+        )
+        captureNextScrollFrame()
+    }
+
+    private func handleScrollingHudAction(_ action: ScrollingHudAction) {
+        switch action {
+        case .captureFrame:
+            captureNextScrollFrame()
+        case .toggleAutoScroll(let enabled):
+            isScrollAutoRunning = enabled
+            scrollAutoTask?.cancel()
+            scrollAutoTask = nil
+            if enabled {
+                overlays.updateScrollingCaptureHud(
+                    frameCount: scrollSession?.frameCount ?? 0,
+                    statusText: "Auto-capturing scroll frames every 0.7s…",
+                    isAutoScrolling: true
+                )
+                scrollAutoTask = Task { [weak self] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(700))
+                        guard let self, self.isScrollAutoRunning else { break }
+                        self.captureNextScrollFrame()
+                    }
+                }
+            } else {
+                overlays.updateScrollingCaptureHud(
+                    frameCount: scrollSession?.frameCount ?? 0,
+                    statusText: "Auto-scroll paused — click Finish & Stitch when ready",
+                    isAutoScrolling: false
+                )
+            }
+        case .finishAndStitch:
+            finishScrollingCapture()
+        case .cancel:
+            scrollAutoTask?.cancel()
+            scrollAutoTask = nil
+            isScrollAutoRunning = false
+            scrollSession = nil
+            scrollTargetRect = nil
+            overlays.dismissScrollingCaptureHud()
+            statusNotice = "Scrolling capture cancelled"
+        }
+    }
+
+    private func captureNextScrollFrame() {
+        guard let rect = scrollTargetRect, let session = scrollSession else { return }
+        Task { [weak self] in
+            do {
+                let frame = try await CaptureEngine.captureRegionImage(rect: rect)
+                let added = session.appendFrame(frame)
+                await MainActor.run {
+                    guard let self else { return }
+                    let count = session.frameCount
+                    self.overlays.updateScrollingCaptureHud(
+                        frameCount: count,
+                        statusText: added ? "Captured frame #\(count) — scroll down for more" : "Skipped duplicate frame",
+                        isAutoScrolling: self.isScrollAutoRunning
+                    )
+                }
+            } catch {
+                await MainActor.run {
+                    self?.overlays.updateScrollingCaptureHud(
+                        frameCount: session.frameCount,
+                        statusText: "Frame capture failed: \(error.localizedDescription)",
+                        isAutoScrolling: false
+                    )
+                    self?.isScrollAutoRunning = false
+                }
+            }
+        }
+    }
+
+    private func finishScrollingCapture() {
+        scrollAutoTask?.cancel()
+        scrollAutoTask = nil
+        isScrollAutoRunning = false
+        guard let session = scrollSession, let vault else {
+            overlays.dismissScrollingCaptureHud()
+            return
+        }
+        overlays.updateScrollingCaptureHud(
+            frameCount: session.frameCount,
+            statusText: "Stitching \(session.frameCount) frame(s) with FNV-1a dedup…",
+            isAutoScrolling: false,
+            isBusy: true
+        )
+        scrollSession = nil
+        scrollTargetRect = nil
+        Task { @MainActor [weak self] in
+            struct StitchResult: Sendable {
+                let entry: VaultEntry
+                let refreshed: [VaultEntry]
+                let fileURL: URL
+                let data: Data
+                let width: Int
+                let height: Int
+                let removedRows: Int
+            }
+            do {
+                let result = try await Task.detached(priority: .userInitiated) { () throws -> StitchResult? in
+                    guard let stitched = session.finish(),
+                          let encoded = ImageStudioRenderer.encodeWithMetadata(stitched.image, format: .png) else {
+                        return nil
+                    }
+                    let name = LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "scroll-stitch", ext: "png")
+                    let url = vault.rootDirectory.appendingPathComponent(name)
+                    try encoded.data.write(to: url, options: .atomic)
+                    let ocr = (try? CaptureEngine.extractText(fromImageURL: url)) ?? ""
+                    let clean = PiiScanner.scan(text: ocr).redactedText
+                    let entry = try vault.recordEntry(
+                        fileName: name,
+                        filePath: url.path,
+                        mediaType: .image,
+                        width: stitched.image.width,
+                        height: stitched.image.height,
+                        byteCount: encoded.data.count,
+                        appName: "FerroCapture Scroll",
+                        ocrText: clean,
+                        providerId: .local
+                    )
+                    let refreshed = vault.allEntries()
+                    return StitchResult(
+                        entry: entry,
+                        refreshed: refreshed,
+                        fileURL: url,
+                        data: encoded.data,
+                        width: stitched.image.width,
+                        height: stitched.image.height,
+                        removedRows: stitched.stickyHeaderRowsRemoved
+                    )
+                }.value
+                guard let self else { return }
+                self.overlays.dismissScrollingCaptureHud()
+                guard let result else {
+                    self.statusNotice = "No frames captured to stitch"
+                    return
+                }
+                self.vaultEntries = result.refreshed
+                if self.autoCopyToClipboard {
+                    self.copyCaptureToClipboard(url: result.fileURL, data: result.data, fileExtension: "png")
+                }
+                if self.openInEditorAfterCapture {
+                    self.openImageInStudio(url: result.fileURL)
+                } else {
+                    self.activeStudioImagePath = result.entry.filePath
+                }
+                self.statusNotice = "Stitched \(result.width)×\(result.height) PNG (stripped \(result.removedRows) sticky rows)"
+                self.presentQuickShelf(for: result.entry)
+                self.onTrayStateChanged?()
+            } catch {
+                self?.overlays.dismissScrollingCaptureHud()
+                self?.statusNotice = error.localizedDescription
+            }
+        }
+    }
+
+    func setReplaySeconds(_ seconds: Int) {
+        replaySeconds = seconds
+        if seconds <= 0 {
+            let rec = recorder
+            Task { [weak self] in
+                await rec.stopReplayMonitoring()
+                await MainActor.run {
+                    self?.statusNotice = "Rolling replay buffer disabled"
+                    self?.onTrayStateChanged?()
+                }
+            }
+            return
+        }
+        let window: RollingReplayWindow = seconds <= 30 ? .sec30 : (seconds >= 120 ? .sec120 : .sec60)
+        recorder.setReplayWindow(window)
+        guard CaptureEngine.hasScreenRecordingPermission() else {
+            statusNotice = "Replay window set to \(window.displayName) (grant Screen Recording to buffer live)"
+            onTrayStateChanged?()
+            return
+        }
+        let rec = recorder
+        Task { [weak self] in
+            do {
+                try await rec.startReplayMonitoring(
+                    config: RecorderConfig(fps: 10, captureSystemAudio: false, captureMic: false, replayWindow: window)
+                )
+                await MainActor.run {
+                    self?.statusNotice = "Rolling replay monitoring active (\(window.displayName))"
+                    self?.onTrayStateChanged?()
+                }
+            } catch {
+                await MainActor.run {
+                    self?.statusNotice = error.localizedDescription
+                    self?.onTrayStateChanged?()
+                }
+            }
+        }
+    }
+
+    func captureRegionGifOrExport() {
+        if activeVideoURL != nil {
+            exportVideoStudio(forcedFormat: .smartGif)
+            return
+        }
+        Task { [weak self] in
+            let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
+            await MainActor.run {
+                guard let self else { return }
+                self.overlays.showRegionCaptureOverlay(theme: self.theme, screenSnapshot: snapshot) { [weak self] action in
+                    switch action {
+                    case .gif(let rect), .capture(let rect):
+                        self?.captureRegionGif(rect: rect)
+                    case .cancel:
+                        self?.statusNotice = "GIF capture cancelled"
+                    default:
+                        self?.handleRegionOverlayAction(action)
+                    }
+                }
+            }
+        }
+    }
+
+    func captureRegionGif(rect: CGRect) {
+        guard let vault else { return }
+        let preset: GifPreset = {
+            if videoSizeTarget.contains("Slack") { return .slack }
+            if videoSizeTarget.contains("Discord") { return .discord }
+            return .github
+        }()
+        let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "region-gif", ext: "gif")
+        let outURL = vault.rootDirectory.appendingPathComponent(name)
+        let rec = recorder
+        statusNotice = "Recording 3s GIF (\(Int(rect.width))×\(Int(rect.height)) · \(preset.label))…"
+        Task { [weak self] in
+            do {
+                let gif = try await rec.captureRegionGif(rect: rect, durationSec: 3.0, fps: 10, preset: preset, to: outURL)
+                let entry = try vault.recordEntry(
+                    fileName: name,
+                    filePath: outURL.path,
+                    mediaType: .gif,
+                    width: gif.width,
+                    height: gif.height,
+                    byteCount: gif.byteCount,
+                    appName: "FerroCapture GIF",
+                    ocrText: "Captured \(gif.frameCount)-frame GIF (\(preset.label))"
+                )
+                let refreshed = vault.allEntries()
+                await MainActor.run {
+                    guard let self else { return }
+                    self.vaultEntries = refreshed
+                    if self.autoCopyToClipboard, let data = try? Data(contentsOf: outURL) {
+                        self.copyCaptureToClipboard(url: outURL, data: data, fileExtension: "gif")
+                    }
+                    if self.openInEditorAfterCapture {
+                        self.openImageInStudio(url: outURL)
+                    }
+                    self.statusNotice = "Saved \(name) (\(CaptureEngine.formatByteCount(gif.byteCount)) · \(preset.label))"
+                    self.presentQuickShelf(for: entry)
+                    self.onTrayStateChanged?()
+                }
+            } catch {
+                await MainActor.run {
+                    self?.statusNotice = error.localizedDescription
+                }
+            }
+        }
     }
 
     func saveRollingReplay() {
@@ -480,10 +1335,10 @@ final class FerroCaptureAppModel {
             return
         }
         guard let vault else { return }
-        let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "replay", ext: "mp4")
+        let codec = VideoCodec.from(raw: videoCodec)
+        let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "replay", ext: codec.fileExtension)
         let outURL = vault.rootDirectory.appendingPathComponent(name)
         let rec = recorder
-        let codec: VideoCodec = videoCodec.lowercased().contains("hevc") ? .hevc : .h264
         Task { [weak self] in
             do {
                 let result = try await rec.saveRetroactiveReplay(lastSeconds: window.seconds, to: outURL, codec: codec)
@@ -499,10 +1354,18 @@ final class FerroCaptureAppModel {
                 )
                 let refreshed = vault.allEntries()
                 await MainActor.run {
-                    self?.vaultEntries = refreshed
-                    self?.activeVideoURL = entry.filePath.map { URL(fileURLWithPath: $0) }
-                    self?.statusNotice = "Saved \(result.fileURL.lastPathComponent) (\(CaptureEngine.formatByteCount(Int(result.byteCount))))"
-                    self?.onTrayStateChanged?()
+                    guard let self else { return }
+                    self.vaultEntries = refreshed
+                    if self.autoCopyVideoToClipboard {
+                        CaptureClipboard.writeVideoFile(url: result.fileURL)
+                    }
+                    if self.openInEditorAfterCapture {
+                        self.openVideoInStudio(url: result.fileURL)
+                    } else if let path = entry.filePath {
+                        self.activeVideoURL = URL(fileURLWithPath: path)
+                    }
+                    self.statusNotice = "Saved \(result.fileURL.lastPathComponent) (\(CaptureEngine.formatByteCount(Int(result.byteCount))))"
+                    self.onTrayStateChanged?()
                 }
             } catch {
                 await MainActor.run {
@@ -531,7 +1394,9 @@ final class FerroCaptureAppModel {
         defaultImageFormat = "PNG"
         defaultRetinaScale = "2×"
         includeWindowShadow = true
+        openInEditorAfterCapture = true
         autoCopyToClipboard = true
+        autoCopyVideoToClipboard = true
         filenameTemplate = "{date}_{time}_{app}.{ext}"
         videoCodec = "H.264 Hardware"
         videoFps = "60 fps"
@@ -539,6 +1404,7 @@ final class FerroCaptureAppModel {
         replaySeconds = 60
         countdownSeconds = 3
         hideDesktopIcons = true
+        persistSettingsIfReady()
         statusNotice = "Reset Capture & Audio defaults"
     }
 
@@ -547,6 +1413,8 @@ final class FerroCaptureAppModel {
             isRecording = false
             recordingTimerTask?.cancel()
             recordingTimerTask = nil
+            recorder.setCursorEventHandler(nil)
+            overlays.dismissRecordingHuds()
             sendCoreCommand(#"{"op":"toggle","id":"recording_active"}"#)
             let vaultRef = vault
             Task { [weak self] in
@@ -564,10 +1432,20 @@ final class FerroCaptureAppModel {
                         ocrText: "Recorded \(Int(result.durationSec))s clip"
                     )
                     let refreshed = vaultRef?.allEntries() ?? self.vaultEntries
+                    let kfs = self.recorder.cursorTelemetry.generateAutoZoomKeyframes()
                     await MainActor.run {
                         self.vaultEntries = refreshed
-                        self.activeVideoURL = result.fileURL
-                        self.clipTimeline = ClipTimeline(sourceDurationSec: max(1, result.durationSec), initialLabel: result.fileURL.lastPathComponent)
+                        if self.autoCopyVideoToClipboard {
+                            CaptureClipboard.writeVideoFile(url: result.fileURL)
+                        }
+                        if self.openInEditorAfterCapture {
+                            self.openVideoInStudio(url: result.fileURL)
+                        } else {
+                            self.activeVideoURL = result.fileURL
+                            self.clipTimeline = ClipTimeline(sourceDurationSec: max(1, result.durationSec), initialLabel: result.fileURL.lastPathComponent)
+                            self.loadWaveformPeaks(for: result.fileURL)
+                        }
+                        self.videoZoomKeyframes = kfs.map { String(format: "%.1f× Click", $0.zoomFactor) }
                         self.statusNotice = "Saved \(entry?.fileName ?? result.fileURL.lastPathComponent) (\(CaptureEngine.formatByteCount(Int(result.byteCount))))"
                         self.onTrayStateChanged?()
                     }
@@ -575,7 +1453,9 @@ final class FerroCaptureAppModel {
                     let st = await self.recorder.stop()
                     await MainActor.run {
                         if let path = st.outputPath {
-                            self.activeVideoURL = URL(fileURLWithPath: path)
+                            let url = URL(fileURLWithPath: path)
+                            self.activeVideoURL = url
+                            self.loadWaveformPeaks(for: url)
                         }
                         self.statusNotice = "Recording stopped"
                         self.onTrayStateChanged?()
@@ -587,21 +1467,58 @@ final class FerroCaptureAppModel {
         }
     }
 
-    private func startRecordingTarget(_ target: CaptureTarget?) {
+    private func startRecordingTarget(_ target: CaptureTarget?, skipCountdown: Bool = false) {
+        if !skipCountdown && CountdownState.shouldDelayCapture(mode: "recording", countdownSeconds: countdownSeconds) {
+            runWithCountdown(seconds: countdownSeconds, label: "Recording") { [weak self] in
+                self?.beginRecordingTarget(target)
+            }
+            return
+        }
+        beginRecordingTarget(target)
+    }
+
+    private func beginRecordingTarget(_ target: CaptureTarget?) {
         isRecording = true
         recordingElapsedSec = 0
+        if videoClickRipples {
+            recorder.setCursorEventHandler { [weak self] event in
+                Task { @MainActor in
+                    guard let self, self.isRecording, self.videoClickRipples else { return }
+                    switch event.kind {
+                    case .click:
+                        if let pt = event.cocoaScreenPoint {
+                            self.overlays.showClickRipple(at: pt, theme: self.theme)
+                        }
+                    case .keystroke:
+                        if let key = event.keyLabel, !key.isEmpty {
+                            let combo = (event.modifiers + [key]).joined(separator: "")
+                            self.overlays.showKeystrokeHud(keys: combo, theme: self.theme)
+                        }
+                    case .move:
+                        break
+                    }
+                }
+            }
+        } else {
+            recorder.setCursorEventHandler(nil)
+        }
         sendCoreCommand(#"{"op":"toggle","id":"recording_active"}"#)
         if let vault {
-            let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "recording", ext: "mp4")
+            let resolvedCodec = VideoCodec.from(raw: videoCodec)
+            let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "recording", ext: resolvedCodec.fileExtension)
             let outURL = vault.rootDirectory.appendingPathComponent(name)
             let window: RollingReplayWindow = replaySeconds <= 30 ? .sec30 : (replaySeconds >= 120 ? .sec120 : .sec60)
+            let singleAudioNote = (systemAudioOn && micOn && !separateAudioTracks)
+                ? " (single audio track — separate mic track off)"
+                : ""
             let cfg = RecorderConfig(
                 width: 1920,
                 height: 1080,
                 fps: videoFps.contains("30") ? 30 : (videoFps.contains("24") ? 24 : 60),
-                codec: videoCodec.lowercased().contains("hevc") ? "hevc" : "h264",
+                codec: resolvedCodec.rawValue,
                 captureSystemAudio: systemAudioOn,
                 captureMic: micOn,
+                separateAudioTracks: separateAudioTracks,
                 target: target ?? .display(displayID: nil),
                 replayWindow: window
             )
@@ -609,13 +1526,15 @@ final class FerroCaptureAppModel {
                 do {
                     _ = try await self?.recorder.startRecording(config: cfg, outputURL: outURL)
                     await MainActor.run {
-                        self?.statusNotice = "Recording \(name)"
+                        self?.statusNotice = "Recording \(name)\(singleAudioNote)"
                     }
                 } catch {
                     await MainActor.run {
                         self?.isRecording = false
                         self?.recordingTimerTask?.cancel()
                         self?.recordingTimerTask = nil
+                        self?.recorder.setCursorEventHandler(nil)
+                        self?.overlays.dismissRecordingHuds()
                         self?.statusNotice = error.localizedDescription
                         self?.onTrayStateChanged?()
                     }
@@ -720,36 +1639,87 @@ final class FerroCaptureAppModel {
     // MARK: - AI Studio (`FerroCaptureAcp` + Ollama Streaming + Proposals)
 
     func runOfflineAiHelper(mode: String) {
-        let sample = vaultEntries.first?.ocrText ?? "fatal error: token=sk-live-1234567890abcdef at main.swift:42"
+        let sample = vaultEntries.first?.ocrText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch mode {
         case "bug":
             lastAiUserPrompt = "Generate a structured bug report with secrets redacted from the latest capture."
+            guard !sample.isEmpty else {
+                let msg = "No OCR text found in the Local Vault yet. Capture or open an image first to generate a bug report."
+                aiDraft.visibleText = msg
+                aiDraft.traceLabel = "Waiting for capture OCR text"
+                aiSummaryText = msg
+                return
+            }
             aiDraft.visibleText = AiAssistService.buildBugReport(title: "Captured Issue", observedText: sample, appName: "FerroCapture")
             aiDraft.traceLabel = "Offline Bug Report · Secrets redacted"
             aiSummaryText = aiDraft.visibleText
         case "xray":
             lastAiUserPrompt = "Run Design & Accessibility X-Ray on the active capture."
-            aiDraft.visibleText = AiAssistService.buildDesignXRay(width: 1280, height: 760, hexSample: "#dc2626")
+            let activeEntry = activeStudioImagePath.flatMap { path in
+                vaultEntries.first(where: { $0.filePath == path })
+            } ?? vaultEntries.first
+            let dims = activeStudioImagePath.flatMap { CaptureEngine.imageDimensions(at: URL(fileURLWithPath: $0)) }
+            let w = dims?.width ?? activeEntry?.width ?? 0
+            let h = dims?.height ?? activeEntry?.height ?? 0
+            let hex = sampledColorSummary.split(separator: " ").first.map(String.init) ?? ""
+            aiDraft.visibleText = AiAssistService.buildDesignXRay(width: w, height: h, hexSample: hex)
             aiDraft.traceLabel = "Design & Accessibility X-Ray"
             aiSummaryText = aiDraft.visibleText
         case "sop":
             lastAiUserPrompt = "Turn the latest walkthrough capture into a step-by-step SOP guide."
-            aiDraft.visibleText = AiAssistService.buildSopMarkdown(
-                title: "OneDrive OAuth Setup SOP",
-                steps: [
-                    "Open Settings -> Storage Providers.",
-                    "Click Sign In on Microsoft OneDrive.",
-                    "Confirm PKCE callback on localhost.",
-                    "Verify uploads land in /Apps/FerroCapture.",
+            let kfs = recorder.cursorTelemetry.generateAutoZoomKeyframes()
+            let title = activeVideoURL?.deletingPathExtension().lastPathComponent ?? "Workflow SOP Guide"
+            if !kfs.isEmpty {
+                let md = SopGuideGenerator.buildMarkdown(title: title, keyframes: kfs, appName: "FerroCapture")
+                aiDraft.visibleText = md
+                aiDraft.traceLabel = "Generated \(kfs.count)-step SOP from click telemetry"
+                aiSummaryText = md
+            } else {
+                let steps = [
+                    "Capture or open a recording with click telemetry.",
+                    "Record interactive actions to generate focus keyframes.",
+                    "Review PII redaction overlays before exporting.",
+                    "Copy or save Markdown SOP guide.",
                 ]
-            )
-            aiDraft.traceLabel = "Generated 4-step SOP Guide"
-            aiSummaryText = aiDraft.visibleText
+                aiDraft.visibleText = AiAssistService.buildSopMarkdown(title: title, steps: steps)
+                aiDraft.traceLabel = "Generated SOP Guide template"
+                aiSummaryText = aiDraft.visibleText
+            }
         case "before_after":
             lastAiUserPrompt = "Compare the active capture against the previous vault snapshot."
-            aiDraft.visibleText = "OCR Diff Summary\n- Added: PKCE S256 callback verified\n- Redacted: sk-live-•••• (masked locally)\n- Layout shift: 0.0 pt across all tabs"
-            aiDraft.traceLabel = "Before / After OCR Diff"
-            aiSummaryText = aiDraft.visibleText
+            if vaultEntries.count >= 2 {
+                let right = vaultEntries[0]
+                let left = vaultEntries[1]
+                let diff = VaultAnalyticsEngine.diff(left: left, right: right)
+                let sizeSign = diff.sizeDeltaBytes >= 0 ? "+" : ""
+                var lines: [String] = [
+                    "# Before / After Vault Diff",
+                    "- Left (previous): `\(left.fileName)`",
+                    "- Right (latest): `\(right.fileName)`",
+                    "- Size delta: \(sizeSign)\(diff.sizeDeltaBytes) bytes",
+                ]
+                if diff.addedLines.isEmpty && diff.removedLines.isEmpty {
+                    lines.append("- OCR text: identical")
+                } else {
+                    if !diff.addedLines.isEmpty {
+                        lines.append("- Added (\(diff.addedLines.count)):")
+                        for line in diff.addedLines.prefix(8) { lines.append("  + \(line)") }
+                    }
+                    if !diff.removedLines.isEmpty {
+                        lines.append("- Removed (\(diff.removedLines.count)):")
+                        for line in diff.removedLines.prefix(8) { lines.append("  - \(line)") }
+                    }
+                }
+                let report = lines.joined(separator: "\n")
+                aiDraft.visibleText = report
+                aiDraft.traceLabel = "VaultAnalyticsEngine diff (\(left.fileName) vs \(right.fileName))"
+                aiSummaryText = report
+            } else {
+                let msg = "Capture at least 2 Local Vault items to compute a real before/after OCR & metadata diff."
+                aiDraft.visibleText = msg
+                aiDraft.traceLabel = "Waiting for 2 vault captures"
+                aiSummaryText = msg
+            }
         default:
             lastAiUserPrompt = "Extract a redacted stacktrace context pack for agent debugging."
             aiDraft.visibleText = AiAssistService.buildStacktracePack(rawText: sample, appName: "Xcode")
@@ -759,29 +1729,159 @@ final class FerroCaptureAppModel {
     }
 
     func approveDemoSanitizer() {
-        let proposal = FerroCaptureProposal(
-            id: "demo-sanitize-active",
-            kind: .demoSanitize,
-            title: "Demo Data Sanitizer",
-            summary: "Swap customer identifiers and blur live secret tokens",
-            changes: ["Acme Corp -> Northwind", "sk-live-•••• -> [blur]", "customer@acme.io -> demo@northwind.test"]
-        )
-        approveProposal(proposal)
+        runDemoSanitizeStudio()
+    }
+
+    func dismissProposal(_ id: String) {
+        let removed = aiDraft.proposals.first(where: { $0.id == id })
+        aiDraft.proposals = AiProposalState.dismiss(id: id, from: aiDraft.proposals)
+        if removed?.kind == .pipeline {
+            pendingPipelineProposal = nil
+        }
+        statusNotice = "Dismissed proposal"
+    }
+
+    func stopAiStream() {
+        activeAiRunId = nil
+        activeAiTask?.cancel()
+        activeAiTask = nil
+        aiDraft.isActive = false
+        aiDraft.traceLabel = "Generation stopped"
+        if aiDraft.visibleText.isEmpty {
+            aiDraft.visibleText = aiSummaryText
+        }
+    }
+
+    func clearAiThread() {
+        activeAiRunId = nil
+        activeAiTask?.cancel()
+        activeAiTask = nil
+        aiDraft.isActive = false
+        aiDraft.visibleText = ""
+        aiDraft.proposals = []
+        aiDraft.traceLabel = aiOfflineOnly ? "Offline deterministic engine ready" : "Live Local / CLI ready"
+        aiSummaryText = "Select a starter action below or ask a question about the active capture. Review approval-gated proposals before applying."
+        aiPrompt = ""
+        lastAiUserPrompt = ""
+        pendingPipelineProposal = nil
+        demoSanitizerApplied = false
+    }
+
+    func triggerProposalStarter(kind: FerroProposalKind) {
+        switch kind {
+        case .demoSanitize:
+            guard let sourcePath = activeStudioImagePath,
+                  let sourceCG = ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+                let msg = "Open or capture an image first to scan for emails, secrets, and IP addresses."
+                aiDraft.visibleText = msg
+                aiSummaryText = msg
+                aiDraft.traceLabel = "No image loaded"
+                statusNotice = msg
+                return
+            }
+            let ocrFallback = vaultEntries.first(where: { $0.filePath == sourcePath })?.ocrText ?? ""
+            lastAiUserPrompt = "Scan the active capture for emails, secrets, and IP addresses to sanitize for docs."
+            aiDraft.isActive = true
+            aiDraft.traceLabel = "Scanning capture locally with Vision + PiiScanner…"
+            activeAiTask?.cancel()
+            activeAiTask = Task { @MainActor [weak self] in
+                let regions: [DetectedPiiRegion] = await Task.detached(priority: .userInitiated) {
+                    (try? CaptureEngine.detectPiiRegions(inCGImage: sourceCG)) ?? []
+                }.value
+                guard !Task.isCancelled, let self else { return }
+                self.aiDraft.isActive = false
+                if let proposal = DemoSanitizer.buildProposal(from: ocrFallback, regions: regions) {
+                    self.aiDraft.proposals.removeAll { $0.kind == .demoSanitize }
+                    self.aiDraft.proposals.append(proposal)
+                    let msg = "Found \(proposal.changes.count) secret/PII hit(s). Review the proposal below before applying."
+                    self.aiDraft.visibleText = msg
+                    self.aiSummaryText = msg
+                    self.aiDraft.traceLabel = "Demo Data Sanitizer proposal ready · Approval required"
+                } else {
+                    let msg = "No secrets or PII detected to sanitize in the active capture."
+                    self.aiDraft.visibleText = msg
+                    self.aiSummaryText = msg
+                    self.aiDraft.traceLabel = "Vision + PiiScanner · 0 findings"
+                    self.statusNotice = msg
+                }
+            }
+
+        case .sopGuide:
+            let kfs = recorder.cursorTelemetry.generateAutoZoomKeyframes() + cursorTelemetry.generateAutoZoomKeyframes()
+            let steps: [String]
+            if !kfs.isEmpty {
+                steps = SopGuideGenerator.steps(from: kfs, appName: "FerroCapture").map(\.instruction)
+            } else {
+                steps = [
+                    "Capture the starting screen or window.",
+                    "Record each interactive action keyframe.",
+                    "Review PII redaction overlays before sharing.",
+                    "Export Markdown SOP guide or upload to your target provider.",
+                ]
+            }
+            let title = activeVideoURL?.deletingPathExtension().lastPathComponent ?? "Workflow SOP Guide"
+            let proposal = FerroCaptureProposal(
+                id: "prop-sop-guide",
+                kind: .sopGuide,
+                title: "\(steps.count)-Step SOP Guide",
+                summary: kfs.isEmpty
+                    ? "Structured walkthrough template ready to copy as Markdown"
+                    : "Generated from \(kfs.count) recorded click telemetry keyframe(s)",
+                changes: steps
+            )
+            lastAiUserPrompt = "Turn the latest walkthrough capture into a step-by-step SOP guide."
+            aiDraft.proposals.removeAll { $0.kind == .sopGuide }
+            aiDraft.proposals.append(proposal)
+            let msg = "Prepared \(proposal.title) for '\(title)'. Review and approve below to copy Markdown."
+            aiDraft.visibleText = msg
+            aiSummaryText = msg
+            aiDraft.traceLabel = "SOP Guide proposal ready · Approval required"
+
+        case .pipeline:
+            buildSamplePipelineProposal()
+
+        case .annotate:
+            runAiAnnotateStudio()
+        }
     }
 
     func approveProposal(_ proposal: FerroCaptureProposal) {
+        if proposal.kind == .demoSanitize {
+            aiDraft.proposals = AiProposalState.dismiss(id: proposal.id, from: aiDraft.proposals)
+            runDemoSanitizeStudio()
+            return
+        }
         let ocr = vaultEntries.first?.ocrText ?? ""
-        let result = ProposalExecutor.execute(
-            proposal,
+        let outcome = AiProposalState.approve(
+            id: proposal.id,
+            in: aiDraft.proposals,
             sourceText: ocr,
             existingShortcuts: Set(hotkeys.bindings.map(\.displayString))
         )
+        aiDraft.proposals = outcome.remaining
+        guard let result = outcome.result else {
+            let direct = ProposalExecutor.execute(
+                proposal,
+                sourceText: ocr,
+                existingShortcuts: Set(hotkeys.bindings.map(\.displayString))
+            )
+            applyProposalResult(direct)
+            return
+        }
+        applyProposalResult(result)
+    }
+
+    private func applyProposalResult(_ result: ProposalExecutionResult) {
         switch result.kind {
         case .demoSanitize:
-            pushUndoSnapshot()
-            studioAnnotations.append(contentsOf: result.suggestedAnnotations)
-            demoSanitizerApplied = true
-            statusNotice = result.statusMessage
+            if result.suggestedAnnotations.isEmpty {
+                statusNotice = "No secrets or PII detected to sanitize"
+            } else {
+                pushUndoSnapshot()
+                studioAnnotations.append(contentsOf: result.suggestedAnnotations)
+                demoSanitizerApplied = true
+                statusNotice = result.statusMessage
+            }
         case .annotate:
             pushUndoSnapshot()
             studioAnnotations.append(contentsOf: result.suggestedAnnotations)
@@ -796,84 +1896,100 @@ final class FerroCaptureAppModel {
         case .pipeline:
             if let pipe = result.generatedPipeline {
                 pipelines.insert(pipe, at: 0)
+                persistPipelines()
                 pendingPipelineProposal = nil
                 statusNotice = result.statusMessage
                 navigate("pipelines")
             }
         }
-        aiDraft.proposals.removeAll { $0.id == proposal.id }
     }
 
     func exportSopMarkdown() {
-        let proposal = FerroCaptureProposal(
-            id: "sop-5step-export",
-            kind: .sopGuide,
-            title: "OneDrive OAuth Setup SOP",
-            summary: "5-step walkthrough guide",
-            changes: [
-                "Open Storage Providers (00:08)",
-                "Click Sign In on OneDrive (00:22)",
-                "Confirm PKCE browser prompt (00:44)",
-                "Verify /Apps/FerroCapture destination",
-                "Copy share link or save to Local Vault",
-            ]
-        )
-        let res = ProposalExecutor.execute(proposal, sourceText: "")
-        if let md = res.generatedMarkdown {
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(md, forType: .string)
+        let kfs = recorder.cursorTelemetry.generateAutoZoomKeyframes()
+        let title = activeVideoURL?.deletingPathExtension().lastPathComponent ?? "Workflow SOP Guide"
+        let md: String
+        if !kfs.isEmpty {
+            md = SopGuideGenerator.buildMarkdown(title: title, keyframes: kfs, appName: "FerroCapture")
+        } else {
+            let steps = SopGuideGenerator.steps(from: cursorTelemetry.generateAutoZoomKeyframes(), appName: "FerroCapture")
+                .map(\.instruction)
+            md = AiAssistService.buildSopMarkdown(
+                title: title,
+                steps: steps.isEmpty ? ["Record or open a walkthrough clip to generate timestamped SOP steps."] : steps
+            )
         }
-        statusNotice = "Copied 5-step SOP Markdown to clipboard"
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(md, forType: .string)
+        statusNotice = "Copied SOP Markdown to clipboard"
     }
 
     func submitAiPrompt() {
         let q = aiPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        aiPrompt = ""
         lastAiUserPrompt = q
         aiDraft.isActive = true
         aiDraft.visibleText = ""
         aiDraft.proposals = []
-        aiDraft.traceLabel = aiOfflineOnly ? "Offline deterministic engine…" : "Streaming from Ollama (with offline fallback)…"
+
+        let selectedProvider = selectedAiProvider
+        let providerLabel = selectedProvider?.effectiveDisplayName ?? "Offline Vision & Regex"
+        let isAllowed = selectedProvider.map { AiComposerPolicy.isProviderAllowed(provider: $0, offlineOnly: aiOfflineOnly) } ?? false
+        aiDraft.traceLabel = (!isAllowed || aiOfflineOnly && selectedProvider?.descriptor.transport != .ollamaHttp)
+            ? "Offline deterministic engine…"
+            : "Running via \(providerLabel)…"
 
         let ocrContext = vaultEntries.first?.ocrText ?? ""
         let imageURL = activeStudioImagePath.map { URL(fileURLWithPath: $0) }
+        let dims = imageURL.flatMap { CaptureEngine.imageDimensions(at: $0) }
+        let sampledHex = sampledColorSummary.split(separator: " ").first.map(String.init) ?? ""
+        let sopSteps = recorder.cursorTelemetry.generateAutoZoomKeyframes().enumerated().map { idx, kf in
+            "Step \(idx + 1) at \(Int(kf.startSec))s — click (\(Int((kf.focusX * 100).rounded()))%, \(Int((kf.focusY * 100).rounded()))%)"
+        }
         let allowProposals = aiProposeMode
         let offlineOnly = aiOfflineOnly
 
+        let runId = UUID()
+        activeAiRunId = runId
         activeAiTask?.cancel()
-        activeAiTask = Task { [weak self] in
-            let response = await AiAssistService.runVisionOrTextWithFallback(
+        let onPartial: @Sendable (String) -> Void = { [weak self] partial in
+            Task { @MainActor in
+                guard let self, self.activeAiRunId == runId else { return }
+                self.aiDraft.visibleText = partial
+            }
+        }
+        activeAiTask = Task { @MainActor [weak self] in
+            let response = await AiAssistService.runWithProvider(
+                provider: selectedProvider,
                 prompt: q,
-                model: "qwen2.5vl",
                 imageURL: imageURL,
                 ocrContext: ocrContext,
                 appName: "FerroCapture",
+                imageWidth: dims?.width ?? 0,
+                imageHeight: dims?.height ?? 0,
+                sampledHex: sampledHex,
+                sopSteps: sopSteps,
                 allowProposals: allowProposals,
-                offlineOnly: offlineOnly
-            ) { partial in
-                Task { @MainActor in
-                    self?.aiDraft.visibleText = partial
-                }
-            }
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard let self else { return }
-                self.aiDraft.isActive = false
-                self.aiDraft.visibleText = response.visibleText
-                self.aiDraft.proposals = response.proposals
-                self.aiSummaryText = response.visibleText
-                self.aiDraft.traceLabel = response.usedOfflineFallback
-                    ? "Offline fallback · 0 bytes sent to cloud"
-                    : "Streamed via \(response.modelLabel)"
-                if let pipeProposal = response.proposals.first(where: { $0.kind == .pipeline }) {
-                    let executed = ProposalExecutor.execute(
-                        pipeProposal,
-                        sourceText: q,
-                        existingShortcuts: Set(self.hotkeys.bindings.map(\.displayString))
-                    )
-                    self.pendingPipelineProposal = executed.generatedPipeline
-                }
+                offlineOnly: offlineOnly,
+                onPartialVisibleText: onPartial
+            )
+            guard !Task.isCancelled, let self, self.activeAiRunId == runId else { return }
+            self.activeAiRunId = nil
+            self.aiDraft.isActive = false
+            self.aiDraft.visibleText = response.visibleText
+            self.aiDraft.proposals = response.proposals
+            self.aiSummaryText = response.visibleText
+            self.aiDraft.traceLabel = response.usedOfflineFallback
+                ? "Offline fallback · 0 bytes sent to cloud"
+                : "Streamed via \(response.modelLabel) (\(response.transportUsed.displayTag))"
+            if let pipeProposal = response.proposals.first(where: { $0.kind == .pipeline }) {
+                let executed = ProposalExecutor.execute(
+                    pipeProposal,
+                    sourceText: q,
+                    existingShortcuts: Set(self.hotkeys.bindings.map(\.displayString))
+                )
+                self.pendingPipelineProposal = executed.generatedPipeline
             }
         }
     }
@@ -884,14 +2000,26 @@ final class FerroCaptureAppModel {
             existingShortcuts: Set(hotkeys.bindings.map(\.displayString))
         )
         pendingPipelineProposal = built
-        aiDraft.visibleText = "Proposed pipeline '\(built.name)' bound to \(built.shortcut):\n" + built.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-        aiSummaryText = "Generated conflict-free pipeline proposal '\(built.name)' bound to \(built.shortcut). Review and click Approve & Apply below."
-        aiDraft.traceLabel = "FERRO_PROPOSAL ready · Approval required"
+        let proposal = FerroCaptureProposal(
+            id: "prop-\(built.id)",
+            kind: .pipeline,
+            title: "Build Pipeline: \(built.name)",
+            summary: "Create \(built.steps.count)-step pipeline bound to \(built.shortcut)",
+            changes: built.steps
+        )
+        aiDraft.proposals.removeAll { $0.kind == .pipeline }
+        aiDraft.proposals.append(proposal)
+        lastAiUserPrompt = "Build a pipeline that captures a window, redacts secrets, applies a dark frame, and uploads to OneDrive."
+        let msg = "Generated conflict-free pipeline proposal '\(built.name)' bound to \(built.shortcut). Review and approve below."
+        aiDraft.visibleText = msg
+        aiSummaryText = msg
+        aiDraft.traceLabel = "Pipeline proposal ready · Approval required"
     }
 
     func approvePendingPipeline() {
         guard let pipe = pendingPipelineProposal else { return }
         pipelines.insert(pipe, at: 0)
+        persistPipelines()
         pendingPipelineProposal = nil
         statusNotice = "Activated pipeline: \(pipe.name) (\(pipe.shortcut))"
         navigate("pipelines")
@@ -921,9 +2049,13 @@ final class FerroCaptureAppModel {
         switch entry.mediaType {
         case .video:
             if let path = entry.filePath {
-                activeVideoURL = URL(fileURLWithPath: path)
+                openVideoFile(url: URL(fileURLWithPath: path))
             } else {
                 activeVideoURL = nil
+                activeVideoMetadataSummary = ""
+                videoWaveformPeaks = []
+                videoSystemWaveformPeaks = []
+                videoMicWaveformPeaks = []
             }
             navigate("studio_video")
         case .image, .gif, .ocr:
@@ -994,54 +2126,417 @@ final class FerroCaptureAppModel {
         }
     }
 
+    func revealVaultEntry(_ entry: VaultEntry) {
+        guard let path = entry.filePath, FileManager.default.fileExists(atPath: path) else {
+            statusNotice = "File not found on disk for \(entry.fileName)"
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        statusNotice = "Revealed \(entry.fileName) in Finder"
+    }
+
+    func deleteVaultEntry(_ entry: VaultEntry, deleteFile: Bool = true) {
+        guard let vault else { return }
+        do {
+            let removed = try vault.removeEntry(withId: entry.id, deleteFile: deleteFile)
+            guard removed else {
+                statusNotice = "Capture \(entry.fileName) was already removed"
+                return
+            }
+            if let path = entry.filePath {
+                VaultThumbnailCache.shared.remove(forPath: path)
+                if activeStudioImagePath == path {
+                    activeStudioImagePath = nil
+                }
+                if activeVideoURL?.path == path {
+                    activeVideoURL = nil
+                }
+            }
+            vaultEntries = vault.allEntries()
+            statusNotice = deleteFile
+                ? "Deleted \(entry.fileName) from Vault and moved file to Trash"
+                : "Removed \(entry.fileName) from Vault index (kept file on disk)"
+            onTrayStateChanged?()
+        } catch {
+            statusNotice = "Failed to delete \(entry.fileName): \(error.localizedDescription)"
+        }
+    }
+
     // MARK: - Pipelines
 
+    private func loadPersistedPipelines(from stateDir: URL) {
+        pipelines = PipelineStore.load(from: stateDir)
+    }
+
+    private func persistPipelines() {
+        let dir = vault?.rootDirectory ?? StorageProviderCatalog.defaultStateDirectory()
+        try? PipelineStore.save(pipelines, to: dir)
+    }
+
     func togglePipelineEnabled(_ id: String) {
-        guard let idx = pipelines.firstIndex(where: { $0.id == id }) else { return }
-        let old = pipelines[idx]
-        pipelines[idx] = PipelineDefinition(
-            id: old.id,
-            name: old.name,
-            enabled: !old.enabled,
-            steps: old.steps,
-            shortcut: old.shortcut
-        )
+        pipelines = PipelineStore.toggleEnabled(pipelines, id: id)
+        persistPipelines()
+    }
+
+    func renamePipeline(id: String, name: String) {
+        let updated = PipelineStore.rename(pipelines, id: id, name: name)
+        guard updated != pipelines else { return }
+        pipelines = updated
+        persistPipelines()
+        statusNotice = "Renamed pipeline to \(name.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    func setPipelineDestination(id: String, providerId: StorageProviderId) {
+        let label = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+        pipelines = PipelineStore.setDestination(pipelines, id: id, providerId: providerId, providerDisplayName: label)
+        persistPipelines()
+        statusNotice = "Set pipeline destination to \(label)"
+    }
+
+    func deletePipeline(id: String) {
+        let removedName = pipelines.first { $0.id == id }?.name ?? "pipeline"
+        pipelines = PipelineStore.delete(pipelines, id: id)
+        persistPipelines()
+        statusNotice = "Deleted pipeline '\(removedName)'"
+    }
+
+    func addPipelineStep(pipelineId: String, step: String) {
+        let updated = PipelineStore.addStep(pipelines, pipelineId: pipelineId, step: step)
+        guard updated != pipelines else { return }
+        pipelines = updated
+        persistPipelines()
+        statusNotice = "Added step '\(step)'"
+    }
+
+    func removePipelineStep(pipelineId: String, index: Int) {
+        let updated = PipelineStore.removeStep(pipelines, pipelineId: pipelineId, index: index)
+        guard updated != pipelines else { return }
+        pipelines = updated
+        persistPipelines()
+        statusNotice = "Removed step \(index + 1)"
+    }
+
+    func movePipelineStep(pipelineId: String, from: Int, to: Int) {
+        let updated = PipelineStore.moveStep(pipelines, pipelineId: pipelineId, from: from, to: to)
+        guard updated != pipelines else { return }
+        pipelines = updated
+        persistPipelines()
+        statusNotice = "Moved step \(from + 1) → \(to + 1)"
+    }
+
+    private func awaitInteractiveRegionRect() async -> CGRect? {
+        let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
+        let activeTheme = theme
+        return await withCheckedContinuation { continuation in
+            var didResume = false
+            self.overlays.showRegionCaptureOverlay(theme: activeTheme, screenSnapshot: snapshot) { action in
+                guard !didResume else { return }
+                didResume = true
+                switch action {
+                case .capture(let rect), .ocr(let rect), .pin(let rect), .gif(let rect), .scrolling(let rect):
+                    continuation.resume(returning: rect)
+                default:
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
     }
 
     func runPipeline(_ pipe: PipelineDefinition) {
-        let lowerSteps = pipe.steps.map { $0.lowercased() }
-        var notes: [String] = []
-        if lowerSteps.contains(where: { $0.contains("capture") }) {
-            let mode = lowerSteps.contains(where: { $0.contains("window") }) ? "window" : "region"
-            triggerCapture(mode: mode)
-            notes.append("capture(\(mode))")
+        guard !pipe.steps.isEmpty else {
+            statusNotice = "Pipeline '\(pipe.name)' has no steps to run"
+            return
         }
-        if lowerSteps.contains(where: { $0.contains("redact") }) {
-            autoRedactStudioSecrets()
-            notes.append("redact")
+        let template = filenameTemplate
+        let formatLabel = defaultImageFormat
+        let scaleLabel = defaultRetinaScale
+        let includeShadow = includeWindowShadow
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let targetProvider = PipelineStepCatalog.resolveDestinationProvider(for: pipe, defaultProvider: defaultProvider)
+        let service = uploadService
+        let vaultRef = vault
+        let frameConfig = beautifier
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let total = pipe.steps.count
+            var artifactURL: URL? = self.vaultEntries.first?.filePath.map { URL(fileURLWithPath: $0) }
+            var artifactWidth = self.vaultEntries.first?.width ?? 0
+            var artifactHeight = self.vaultEntries.first?.height ?? 0
+            var artifactBytes = self.vaultEntries.first?.byteCount ?? 0
+            var extractedText = self.vaultEntries.first?.ocrText ?? ""
+            var savedEntry: VaultEntry?
+            var shareLink: String?
+            var capturedNewArtifact = false
+            var hasExplicitSave = pipe.steps.contains { $0.lowercased().contains("save") || $0.lowercased().contains("vault") }
+            var completedSteps: [String] = []
+
+            for (idx, step) in pipe.steps.enumerated() {
+                let lower = step.lowercased()
+                self.statusNotice = "[\(idx + 1)/\(total)] \(pipe.name): \(step)…"
+
+                if lower.contains("capture") {
+                    guard let vault = vaultRef else {
+                        self.statusNotice = "Pipeline '\(pipe.name)' failed: Local Vault unavailable"
+                        return
+                    }
+                    let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-pipe-\(UUID().uuidString).png")
+                    if lower.contains("window") || lower.contains("display") {
+                        let mode = lower.contains("window") ? "window" : "display"
+                        do {
+                            let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
+                                try CaptureEngine.runScreenCapture(outputURL: tempURL, mode: mode, includeWindowShadow: includeShadow)
+                                return try CaptureDefaultsProcessor.finalizeCapture(
+                                    tempPNGURL: tempURL,
+                                    targetDirectory: vault.rootDirectory,
+                                    filenameTemplate: template,
+                                    appSlug: mode,
+                                    formatLabel: formatLabel,
+                                    retinaScaleLabel: scaleLabel,
+                                    sourceBackingScale: backingScale
+                                )
+                            }.value
+                            artifactURL = finalized.finalURL
+                            artifactWidth = finalized.width
+                            artifactHeight = finalized.height
+                            artifactBytes = finalized.data.count
+                            extractedText = ""
+                            capturedNewArtifact = true
+                            completedSteps.append("capture(\(mode))")
+                        } catch {
+                            try? FileManager.default.removeItem(at: tempURL)
+                            self.statusNotice = "Pipeline '\(pipe.name)' stopped at '\(step)': \(error.localizedDescription)"
+                            return
+                        }
+                    } else {
+                        guard let rect = await self.awaitInteractiveRegionRect() else {
+                            self.statusNotice = "Pipeline '\(pipe.name)' cancelled at step \(idx + 1)"
+                            return
+                        }
+                        do {
+                            let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
+                                try CaptureEngine.captureRegionToFile(rect: rect, outputURL: tempURL, includeWindowShadow: includeShadow)
+                                return try CaptureDefaultsProcessor.finalizeCapture(
+                                    tempPNGURL: tempURL,
+                                    targetDirectory: vault.rootDirectory,
+                                    filenameTemplate: template,
+                                    appSlug: "region",
+                                    formatLabel: formatLabel,
+                                    retinaScaleLabel: scaleLabel,
+                                    sourceBackingScale: backingScale
+                                )
+                            }.value
+                            artifactURL = finalized.finalURL
+                            artifactWidth = finalized.width
+                            artifactHeight = finalized.height
+                            artifactBytes = finalized.data.count
+                            extractedText = ""
+                            capturedNewArtifact = true
+                            completedSteps.append("capture(region)")
+                        } catch {
+                            try? FileManager.default.removeItem(at: tempURL)
+                            self.statusNotice = "Pipeline '\(pipe.name)' stopped at '\(step)': \(error.localizedDescription)"
+                            return
+                        }
+                    }
+                } else if lower.contains("ocr") {
+                    if let url = artifactURL {
+                        let ocr = await Task.detached(priority: .userInitiated) {
+                            (try? CaptureEngine.extractText(fromImageURL: url)) ?? ""
+                        }.value
+                        extractedText = PiiScanner.scan(text: ocr).redactedText
+                        completedSteps.append("ocr(\(extractedText.count)ch)")
+                    } else {
+                        completedSteps.append("ocr(skipped)")
+                    }
+                } else if lower.contains("redact") {
+                    if let url = artifactURL {
+                        let redactionCount = await Task.detached(priority: .userInitiated) { () -> Int in
+                            guard let cg = ImageStudioRenderer.loadCGImage(fromPath: url.path),
+                                  let regions = try? CaptureEngine.detectPiiRegions(inCGImage: cg),
+                                  !regions.isEmpty else {
+                                return 0
+                            }
+                            let anns = regions.map { r in
+                                VectorAnnotation(
+                                    kind: .blurRedact,
+                                    x: max(0, r.x - 0.01),
+                                    y: max(0, r.y - 0.01),
+                                    width: min(1, r.width + 0.02),
+                                    height: min(1, r.height + 0.02),
+                                    text: r.maskedPreview
+                                )
+                            }
+                            let plainCfg = BeautifierConfig(padding: 0, cornerRadius: 0, windowChrome: false, dropShadow: 0, aspectRatio: nil)
+                            if let rendered = ImageStudioRenderer.render(source: cg, annotations: anns, config: plainCfg),
+                               let encoded = ImageStudioRenderer.encode(rendered, format: .png) {
+                                try? encoded.write(to: url, options: .atomic)
+                            }
+                            return regions.count
+                        }.value
+                        if !extractedText.isEmpty {
+                            extractedText = PiiScanner.scan(text: extractedText).redactedText
+                        }
+                        if redactionCount > 0 {
+                            artifactBytes = (try? Data(contentsOf: url).count) ?? artifactBytes
+                        }
+                        completedSteps.append("redact(\(redactionCount))")
+                    } else {
+                        self.autoRedactStudioSecrets()
+                        completedSteps.append("redact(studio)")
+                    }
+                } else if lower.contains("frame") || lower.contains("beautify") {
+                    if let url = artifactURL {
+                        let updatedSize = await Task.detached(priority: .userInitiated) { () -> (Int, Int, Int)? in
+                            guard let cg = ImageStudioRenderer.loadCGImage(fromPath: url.path),
+                                  let rendered = ImageStudioRenderer.render(source: cg, annotations: [], config: frameConfig),
+                                  let encoded = ImageStudioRenderer.encode(rendered, format: .png) else {
+                                return nil
+                            }
+                            try? encoded.write(to: url, options: .atomic)
+                            return (rendered.width, rendered.height, encoded.count)
+                        }.value
+                        if let (w, h, bytes) = updatedSize {
+                            artifactWidth = w
+                            artifactHeight = h
+                            artifactBytes = bytes
+                        }
+                        completedSteps.append("frame")
+                    } else {
+                        completedSteps.append("frame(skipped)")
+                    }
+                } else if lower.contains("save") || lower.contains("vault") {
+                    if let url = artifactURL, let vault = vaultRef {
+                        do {
+                            let finalOCR = extractedText
+                            let w = max(1, artifactWidth)
+                            let h = max(1, artifactHeight)
+                            let bytes = artifactBytes
+                            let entry = try await Task.detached(priority: .userInitiated) { () throws -> VaultEntry in
+                                let size = (try? Data(contentsOf: url).count) ?? 0
+                                return try vault.recordEntry(
+                                    fileName: url.lastPathComponent,
+                                    filePath: url.path,
+                                    mediaType: .image,
+                                    width: w,
+                                    height: h,
+                                    byteCount: max(size, bytes),
+                                    appName: "FerroCapture",
+                                    ocrText: finalOCR,
+                                    providerId: .local
+                                )
+                            }.value
+                            savedEntry = entry
+                            hasExplicitSave = true
+                            self.vaultEntries = vault.allEntries()
+                            self.activeStudioImagePath = entry.filePath
+                            self.onTrayStateChanged?()
+                            completedSteps.append("vault")
+                        } catch {
+                            self.statusNotice = "Pipeline '\(pipe.name)' failed saving to vault: \(error.localizedDescription)"
+                            return
+                        }
+                    } else {
+                        completedSteps.append("vault(skipped)")
+                    }
+                } else if lower.contains("copy text") {
+                    let textToCopy = extractedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !textToCopy.isEmpty {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(textToCopy, forType: .string)
+                        completedSteps.append("copyText")
+                    } else {
+                        completedSteps.append("copyText(empty)")
+                    }
+                } else if lower.contains("upload") {
+                    if capturedNewArtifact && !hasExplicitSave, let url = artifactURL, let vault = vaultRef {
+                        if let entry = try? vault.recordEntry(
+                            fileName: url.lastPathComponent,
+                            filePath: url.path,
+                            mediaType: .image,
+                            width: max(1, artifactWidth),
+                            height: max(1, artifactHeight),
+                            byteCount: artifactBytes,
+                            appName: "FerroCapture",
+                            ocrText: extractedText,
+                            providerId: .local
+                        ) {
+                            savedEntry = entry
+                            hasExplicitSave = true
+                            self.vaultEntries = vault.allEntries()
+                            self.activeStudioImagePath = entry.filePath
+                        }
+                    }
+                    if let uploadEntry = savedEntry ?? self.vaultEntries.first,
+                       let url = artifactURL ?? uploadEntry.filePath.map({ URL(fileURLWithPath: $0) }) {
+                        let data = try? Data(contentsOf: url)
+                        let sha = CaptureEngine.sha256Hex(of: data ?? Data("\(targetProvider.rawValue):\(uploadEntry.fileName)".utf8))
+                        let env = UploadEnvelope(
+                            correlationId: UUID().uuidString,
+                            vaultEntryId: uploadEntry.id,
+                            providerId: targetProvider,
+                            fileName: uploadEntry.fileName,
+                            sha256: sha,
+                            byteCount: data?.count ?? uploadEntry.byteCount
+                        )
+                        let outcome = await service.upload(envelope: env, fileURL: url, isOnline: true)
+                        self.pendingUploadsCount = service.queuedCount()
+                        shareLink = outcome.shareLink
+                        completedSteps.append("upload(\(targetProvider.rawValue))")
+                    } else {
+                        completedSteps.append("upload(noArtifact)")
+                    }
+                } else if lower.contains("copy share") || lower.contains("copy link") {
+                    if let link = shareLink ?? savedEntry?.filePath ?? artifactURL?.path {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(link, forType: .string)
+                        completedSteps.append("copyLink")
+                    } else {
+                        completedSteps.append("copyLink(none)")
+                    }
+                } else {
+                    completedSteps.append(step)
+                }
+            }
+
+            if capturedNewArtifact && !hasExplicitSave, let url = artifactURL, let vault = vaultRef {
+                if let entry = try? vault.recordEntry(
+                    fileName: url.lastPathComponent,
+                    filePath: url.path,
+                    mediaType: .image,
+                    width: max(1, artifactWidth),
+                    height: max(1, artifactHeight),
+                    byteCount: artifactBytes,
+                    appName: "FerroCapture",
+                    ocrText: extractedText,
+                    providerId: .local
+                ) {
+                    self.vaultEntries = vault.allEntries()
+                    self.activeStudioImagePath = entry.filePath
+                    self.onTrayStateChanged?()
+                }
+            }
+            self.statusNotice = "Completed '\(pipe.name)' [\(completedSteps.joined(separator: " → "))]"
         }
-        if lowerSteps.contains(where: { $0.contains("ocr") }) {
-            notes.append("ocr")
-        }
-        if lowerSteps.contains(where: { $0.contains("upload") }), let latest = vaultEntries.first {
-            let target: StorageProviderId = lowerSteps.contains(where: { $0.contains("onedrive") }) ? .oneDrive
-                : (lowerSteps.contains(where: { $0.contains("drive") }) ? .googleDrive : defaultProvider)
-            uploadVaultEntry(latest, to: target)
-            notes.append("upload(\(target.rawValue))")
-        }
-        statusNotice = "Ran pipeline '\(pipe.name)' [\(notes.joined(separator: " → "))]"
     }
 
     func addCustomPipeline() {
-        let num = pipelines.count + 1
+        var nextNum = pipelines.count + 1
+        while pipelines.contains(where: { $0.id == "custom-\(nextNum)" }) {
+            nextNum += 1
+        }
         let pipe = PipelineDefinition(
-            id: "custom-\(num)",
-            name: "Docs Safe Capture \(num)",
+            id: "custom-\(nextNum)",
+            name: "Custom Chain \(nextNum)",
             enabled: true,
             steps: ["Capture Window", "Auto-Redact Secrets", "Dark Frame 40px", "Save Local Vault"],
-            shortcut: "⇧⌘\(min(9, num))"
+            shortcut: "⇧⌘\(min(9, nextNum))",
+            destinationProviderId: defaultProvider == .local ? nil : defaultProvider.rawValue
         )
         pipelines.append(pipe)
+        persistPipelines()
         statusNotice = "Added pipeline \(pipe.name)"
     }
 
@@ -1089,6 +2584,9 @@ final class FerroCaptureAppModel {
 
     func placeStudioAnnotation(kind: AnnotationKind, x: Double, y: Double, width: Double, height: Double, text: String = "") {
         pushUndoSnapshot()
+        if kind == .crop {
+            studioAnnotations.removeAll { $0.kind == .crop }
+        }
         let ann = VectorAnnotation(
             kind: kind,
             x: max(0, min(1, x)),
@@ -1111,11 +2609,97 @@ final class FerroCaptureAppModel {
             addStudioAnnotation(.stepBadge)
         case .redact:
             addStudioAnnotation(.blurRedact)
+        case .crop:
+            statusNotice = "Drag on canvas to define crop region"
         case .pin:
             showPinPreview()
         default:
             statusNotice = "\(tool.label) tool active"
         }
+    }
+
+    func updateAnnotationText(id: String, text: String) {
+        guard let idx = studioAnnotations.firstIndex(where: { $0.id == id }) else { return }
+        let current = studioAnnotations[idx]
+        guard current.text != text else { return }
+        pushUndoSnapshot()
+        studioAnnotations[idx] = VectorAnnotation(
+            id: current.id,
+            kind: current.kind,
+            x: current.x,
+            y: current.y,
+            width: current.width,
+            height: current.height,
+            text: text,
+            hexColor: current.hexColor
+        )
+        statusNotice = "Updated \(current.kind.rawValue) text"
+    }
+
+    func applyStudioCrop(from rect: CGRect) {
+        let nx = max(0.0, min(0.95, Double(rect.origin.x)))
+        let ny = max(0.0, min(0.95, Double(rect.origin.y)))
+        let nw = max(0.05, min(1.0 - nx, Double(rect.size.width)))
+        let nh = max(0.05, min(1.0 - ny, Double(rect.size.height)))
+        studioCropNormalized = CGRect(x: nx, y: ny, width: nw, height: nh)
+        if studioAnnotations.contains(where: { $0.kind == .crop }) {
+            pushUndoSnapshot()
+            studioAnnotations.removeAll { $0.kind == .crop }
+            if let sel = selectedAnnotationId, !studioAnnotations.contains(where: { $0.id == sel }) {
+                selectedAnnotationId = nil
+            }
+        }
+        statusNotice = "Applied non-destructive crop (\(Int((nw * 100).rounded()))% × \(Int((nh * 100).rounded()))%)"
+    }
+
+    func applyActiveCropAnnotation() {
+        guard let cropAnn = studioAnnotations.last(where: { $0.kind == .crop }) else { return }
+        let rect = CGRect(
+            x: min(cropAnn.x, cropAnn.x + cropAnn.width),
+            y: min(cropAnn.y, cropAnn.y + cropAnn.height),
+            width: abs(cropAnn.width),
+            height: abs(cropAnn.height)
+        )
+        applyStudioCrop(from: rect)
+    }
+
+    func resetStudioCrop() {
+        studioCropNormalized = nil
+        if studioAnnotations.contains(where: { $0.kind == .crop }) {
+            pushUndoSnapshot()
+            studioAnnotations.removeAll { $0.kind == .crop }
+            if let sel = selectedAnnotationId, !studioAnnotations.contains(where: { $0.id == sel }) {
+                selectedAnnotationId = nil
+            }
+        }
+        statusNotice = "Reset crop to full frame"
+    }
+
+    func chooseStudioImage() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.png, .jpeg, .webP, .heic, .tiff]
+        panel.prompt = "Open Image"
+        if panel.runModal() == .OK, let url = panel.url {
+            activeStudioImagePath = url.path
+            selectedAnnotationId = nil
+            studioCropNormalized = nil
+            if let dims = CaptureEngine.imageDimensions(at: url) {
+                statusNotice = "Opened \(url.lastPathComponent) (\(dims.width)×\(dims.height))"
+            } else {
+                statusNotice = "Opened \(url.lastPathComponent)"
+            }
+        }
+    }
+
+    func setStudioZoom(_ percent: Int) {
+        studioZoomPercent = max(25, min(200, percent))
+    }
+
+    func adjustStudioZoom(by delta: Int) {
+        setStudioZoom(studioZoomPercent + delta)
     }
 
     func addStudioAnnotation(_ kind: AnnotationKind) {
@@ -1136,21 +2720,97 @@ final class FerroCaptureAppModel {
         statusNotice = "Added \(kind.rawValue) layer (\(studioAnnotations.count) total)"
     }
 
+    func runDemoSanitizeStudio() {
+        guard let sourcePath = activeStudioImagePath,
+              let cg = ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+            statusNotice = "Open or capture an image first to sanitize"
+            return
+        }
+        statusNotice = "Scanning capture locally for demo sanitization…"
+        Task { @MainActor [weak self] in
+            let regions = await Task.detached(priority: .userInitiated) {
+                (try? CaptureEngine.detectPiiRegions(inCGImage: cg)) ?? []
+            }.value
+            guard let self else { return }
+            if regions.isEmpty {
+                self.statusNotice = "No secrets or PII detected to sanitize"
+                return
+            }
+            let replacements = DemoSanitizer.buildAnnotations(from: regions)
+            self.pushUndoSnapshot()
+            self.studioAnnotations.append(contentsOf: replacements)
+            if let lastId = replacements.last?.id {
+                self.selectedAnnotationId = lastId
+            }
+            self.demoSanitizerApplied = true
+            self.statusNotice = "Sanitized \(replacements.count) detected PII/secret region(s) locally"
+        }
+    }
+
     func autoRedactStudioSecrets() {
-        pushUndoSnapshot()
-        let ann = VectorAnnotation(kind: .blurRedact, x: 0.50, y: 0.39, width: 0.34, height: 0.09)
-        studioAnnotations.append(ann)
-        selectedAnnotationId = ann.id
-        statusNotice = "Auto-redacted 1 secret token locally"
+        guard let sourcePath = activeStudioImagePath,
+              let cg = ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+            statusNotice = "Open or capture an image first to scan for secrets"
+            return
+        }
+        statusNotice = "Scanning capture locally with Vision + PiiScanner…"
+        Task { @MainActor [weak self] in
+            let regions = await Task.detached(priority: .userInitiated) {
+                (try? CaptureEngine.detectPiiRegions(inCGImage: cg)) ?? []
+            }.value
+            guard let self else { return }
+            if regions.isEmpty {
+                self.statusNotice = "No secrets or PII detected in active capture"
+                return
+            }
+            self.pushUndoSnapshot()
+            for r in regions {
+                let ann = VectorAnnotation(
+                    kind: .blurRedact,
+                    x: max(0, r.x - 0.01),
+                    y: max(0, r.y - 0.01),
+                    width: min(1, r.width + 0.02),
+                    height: min(1, r.height + 0.02),
+                    text: r.maskedPreview
+                )
+                self.studioAnnotations.append(ann)
+                self.selectedAnnotationId = ann.id
+            }
+            self.statusNotice = "Auto-redacted \(regions.count) detected secret/PII region(s) locally"
+        }
     }
 
     func runAiAnnotateStudio() {
-        pushUndoSnapshot()
-        let nextStep = studioAnnotations.filter { $0.kind == .stepBadge }.count + 1
-        let ann = VectorAnnotation(kind: .stepBadge, x: 0.89, y: 0.72, width: 0.05, height: 0.08, text: "\(nextStep)")
-        studioAnnotations.append(ann)
-        selectedAnnotationId = ann.id
-        statusNotice = "AI placed callout step \(nextStep)"
+        guard let sourcePath = activeStudioImagePath,
+              let cg = ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+            statusNotice = "Open or capture an image first to analyze for callouts"
+            return
+        }
+        let existing = studioAnnotations
+        statusNotice = "Detecting UI layout regions locally with Vision…"
+        Task { @MainActor [weak self] in
+            let anchors = await Task.detached(priority: .userInitiated) {
+                (try? CaptureEngine.detectCalloutAnchorPoints(inCGImage: cg, existing: existing, maxCount: 2)) ?? []
+            }.value
+            guard let self else { return }
+            guard let first = anchors.first else {
+                self.statusNotice = "No new non-overlapping UI regions found for callouts"
+                return
+            }
+            self.pushUndoSnapshot()
+            let nextStep = self.studioAnnotations.filter { $0.kind == .stepBadge }.count + 1
+            let ann = VectorAnnotation(
+                kind: .stepBadge,
+                x: first.x,
+                y: first.y,
+                width: 0.05,
+                height: 0.08,
+                text: "\(nextStep)"
+            )
+            self.studioAnnotations.append(ann)
+            self.selectedAnnotationId = ann.id
+            self.statusNotice = "Placed step callout \(nextStep) on detected region (\(first.label))"
+        }
     }
 
     func uploadStudioToProvider(_ provider: StorageProviderId) {
@@ -1163,22 +2823,191 @@ final class FerroCaptureAppModel {
 
     // MARK: - Video Studio Actions
 
+    func chooseStudioVideo() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, .movie]
+        panel.prompt = "Open Video"
+        if panel.runModal() == .OK, let url = panel.url {
+            openVideoFile(url: url)
+        }
+    }
+
+    private struct VideoTrackMetadata: Sendable {
+        let durationSec: Double
+        let width: Int?
+        let height: Int?
+        let nominalFps: Int?
+    }
+
+    private nonisolated static func loadVideoMetadata(url: URL) async -> VideoTrackMetadata {
+        let asset = AVURLAsset(url: url)
+        let cmDuration = try? await asset.load(.duration)
+        let seconds = (cmDuration.map { CMTimeGetSeconds($0) }) ?? 0
+        let safeDur = seconds.isFinite && seconds > 0 ? seconds : 1.0
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let natural = try? await track.load(.naturalSize),
+              let transform = try? await track.load(.preferredTransform) else {
+            return VideoTrackMetadata(durationSec: safeDur, width: nil, height: nil, nominalFps: nil)
+        }
+        let fpsRaw = (try? await track.load(.nominalFrameRate)) ?? 0
+        let fps = fpsRaw > 0 ? Int(fpsRaw.rounded()) : nil
+        let oriented = CGRect(origin: .zero, size: natural).applying(transform)
+        return VideoTrackMetadata(
+            durationSec: safeDur,
+            width: max(2, Int(abs(oriented.width).rounded())),
+            height: max(2, Int(abs(oriented.height).rounded())),
+            nominalFps: fps
+        )
+    }
+
+    func openVideoFile(url: URL) {
+        videoIsPlaying = false
+        videoPlayheadFraction = 0
+        videoReframeSummary = ""
+        videoReframeCropNormalized = nil
+        activeVideoURL = url
+        activeVideoMetadataSummary = ""
+        videoWaveformPeaks = []
+        videoSystemWaveformPeaks = []
+        videoMicWaveformPeaks = []
+        loadWaveformPeaks(for: url)
+        statusNotice = "Opened \(url.lastPathComponent)"
+        Task { @MainActor [weak self] in
+            let meta = await FerroCaptureAppModel.loadVideoMetadata(url: url)
+            guard let self, self.activeVideoURL == url else { return }
+            var parts: [String] = []
+            if let w = meta.width, let h = meta.height {
+                parts.append("\(w) × \(h)")
+            }
+            if let fps = meta.nominalFps {
+                parts.append("\(fps) fps")
+            }
+            let ext = url.pathExtension.uppercased()
+            if !ext.isEmpty {
+                parts.append(ext)
+            }
+            self.activeVideoMetadataSummary = parts.joined(separator: " · ")
+            let dimsLabel = (meta.width != nil && meta.height != nil)
+                ? " (\(meta.width!)×\(meta.height!))"
+                : ""
+            self.clipTimeline = ClipTimeline(sourceDurationSec: meta.durationSec, initialLabel: url.lastPathComponent)
+            self.statusNotice = "Opened \(url.lastPathComponent)\(dimsLabel)"
+        }
+    }
+
+    func toggleTimelineSegmentMute(id: String) {
+        let updated = clipTimeline.toggleMute(segmentId: id)
+        clipTimeline = updated
+        if let seg = updated.segments.first(where: { $0.id == id }) {
+            statusNotice = seg.isMuted ? "Muted \(seg.label)" : "Unmuted \(seg.label)"
+        }
+    }
+
+    func removeTimelineSegment(id: String) {
+        let before = clipTimeline.segments.count
+        let updated = clipTimeline.removeSegment(id: id)
+        clipTimeline = updated
+        statusNotice = updated.segments.count < before
+            ? "Removed segment (\(updated.segments.count) remaining)"
+            : "Cannot remove the last remaining segment"
+    }
+
     func reframeVideoVertical() {
-        let crop = DynamicReframer.vertical9x16(sourceWidth: 3840, sourceHeight: 2160, focusX: 0.68, focusY: 0.48)
-        videoReframeSummary = "9:16 crop: \(crop.width)×\(crop.height) @ (\(crop.x), \(crop.y))"
-        statusNotice = videoReframeSummary
+        guard let url = activeVideoURL else {
+            videoReframeCropNormalized = nil
+            videoReframeSummary = ""
+            statusNotice = "Record or open a video clip first to reframe 9:16"
+            return
+        }
+        let kfs = recorder.cursorTelemetry.generateAutoZoomKeyframes() + cursorTelemetry.generateAutoZoomKeyframes()
+        let focusX = kfs.last?.focusX ?? 0.5
+        let focusY = kfs.last?.focusY ?? 0.5
+        Task { @MainActor [weak self] in
+            let meta = await FerroCaptureAppModel.loadVideoMetadata(url: url)
+            guard let self, self.activeVideoURL == url else { return }
+            guard let srcW = meta.width, let srcH = meta.height else {
+                self.statusNotice = "Could not read video track dimensions for 9:16 reframe"
+                return
+            }
+            let crop = DynamicReframer.vertical9x16(
+                sourceWidth: srcW,
+                sourceHeight: srcH,
+                focusX: focusX,
+                focusY: focusY
+            )
+            let normalized = DynamicReframer.normalizedCrop(
+                sourceWidth: srcW,
+                sourceHeight: srcH,
+                targetAspect: 9.0 / 16.0,
+                focusX: focusX,
+                focusY: focusY
+            )
+            self.videoReframeCropNormalized = normalized
+            self.videoReframeSummary = "9:16 crop: \(crop.width)×\(crop.height) @ (\(crop.x), \(crop.y)) from \(srcW)×\(srcH)"
+            self.statusNotice = self.videoReframeSummary
+        }
     }
 
-    func generateCaptionsDemo() {
-        let kfs = cursorTelemetry.generateAutoZoomKeyframes()
-        let cues = kfs.isEmpty
-            ? [CaptionCue(index: 1, startSec: 1.0, endSec: 5.0, text: "Connect Google Drive using OAuth 2.0 PKCE.")]
-            : SrtCaptionGenerator.buildCues(from: kfs, appName: "FerroCapture")
-        statusNotice = "Generated \(cues.count) timed caption cue(s) offline (.srt ready)"
+    func generateCaptions() {
+        guard let url = activeVideoURL else {
+            let events = recorder.recordedCursorEvents()
+            let cues = OnDeviceCaptionRecognizer.buildFallbackCues(from: events)
+            statusNotice = cues.isEmpty
+                ? "Record or open a video clip first to generate captions"
+                : "Generated \(cues.count) caption cue(s) from click telemetry"
+            return
+        }
+        let events = recorder.recordedCursorEvents()
+        statusNotice = "Transcribing captions on-device…"
+        Task { [weak self] in
+            let cues = await OnDeviceCaptionRecognizer.transcribe(sourceURL: url, telemetryFallback: events)
+            await MainActor.run {
+                guard let self else { return }
+                if cues.isEmpty {
+                    self.statusNotice = "No speech or click telemetry cues detected"
+                } else {
+                    let srt = SrtCaptionGenerator.formatSrt(cues: cues)
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(srt, forType: .string)
+                    self.statusNotice = "Generated \(cues.count) on-device caption cue(s) (copied .srt)"
+                }
+            }
+        }
     }
 
-    func removeSilenceDemo() {
-        statusNotice = "Trimmed 2 silent pauses (6.4s removed non-destructively)"
+    func removeSilence() {
+        guard let url = activeVideoURL else {
+            statusNotice = "Record or open a video clip first to detect silence"
+            return
+        }
+        let currentTimeline = clipTimeline
+        statusNotice = "Analyzing audio track for silent pauses…"
+        Task { [weak self] in
+            do {
+                let result = try await SilenceDetector.detectAndTrim(
+                    sourceURL: url,
+                    initialTimeline: currentTimeline
+                )
+                await MainActor.run {
+                    guard let self else { return }
+                    self.clipTimeline = result.timeline
+                    if result.intervalCount == 0 {
+                        self.statusNotice = "No silent pauses detected above threshold"
+                    } else {
+                        let secs = String(format: "%.1f", result.removedSeconds)
+                        self.statusNotice = "Trimmed \(result.intervalCount) silent pause(s) (\(secs)s removed non-destructively)"
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self?.statusNotice = error.localizedDescription
+                }
+            }
+        }
     }
 
     func addVideoZoomKeyframe() {
@@ -1199,50 +3028,107 @@ final class FerroCaptureAppModel {
     }
 
     func exportCaptionsSrt() {
-        let kfs = cursorTelemetry.generateAutoZoomKeyframes()
-        let cues = kfs.isEmpty
-            ? [CaptionCue(index: 1, startSec: 1.0, endSec: 5.0, text: "Connect Google Drive using OAuth 2.0 PKCE.")]
-            : SrtCaptionGenerator.buildCues(from: kfs, appName: "FerroCapture")
-        let srt = SrtCaptionGenerator.formatSrt(cues: cues)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(srt, forType: .string)
-        statusNotice = "Copied \(cues.count) .srt caption cue(s) to clipboard"
+        guard let url = activeVideoURL else {
+            let events = recorder.recordedCursorEvents()
+            let cues = OnDeviceCaptionRecognizer.buildFallbackCues(from: events)
+            guard !cues.isEmpty else {
+                statusNotice = "Record or open a video clip first to export .srt captions"
+                return
+            }
+            let srt = SrtCaptionGenerator.formatSrt(cues: cues)
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(srt, forType: .string)
+            statusNotice = "Copied \(cues.count) .srt caption cue(s) to clipboard"
+            return
+        }
+        let events = recorder.recordedCursorEvents()
+        Task { [weak self] in
+            let cues = await OnDeviceCaptionRecognizer.transcribe(sourceURL: url, telemetryFallback: events)
+            await MainActor.run {
+                guard let self else { return }
+                guard !cues.isEmpty else {
+                    self.statusNotice = "No captions available to export"
+                    return
+                }
+                let srt = SrtCaptionGenerator.formatSrt(cues: cues)
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(srt, forType: .string)
+                self.statusNotice = "Copied \(cues.count) .srt caption cue(s) to clipboard"
+            }
+        }
     }
 
-    func exportVideoStudio() {
-        exportSmartGifDemo()
-    }
-
-    func exportSmartGifDemo() {
-        let vaultRef = vault
-        let preset: GifPreset = {
+    func exportVideoStudio(forcedFormat: VideoExportFormat? = nil) {
+        guard let sourceURL = activeVideoURL else {
+            statusNotice = "Record or open a video clip first"
+            return
+        }
+        guard let vault else { return }
+        let format: VideoExportFormat = forcedFormat ?? {
+            let lower = videoExportFormat.lowercased()
+            if lower.contains("gif") { return .smartGif }
+            if lower.contains("hevc") || lower.contains("mov") { return .movHevc }
+            return .mp4H264
+        }()
+        let gifPreset: GifPreset? = {
             if videoSizeTarget.contains("Slack") { return .slack }
             if videoSizeTarget.contains("Discord") { return .discord }
-            return .github
+            if videoSizeTarget.contains("GitHub") { return .github }
+            return format == .smartGif ? .github : nil
         }()
-        Task { @MainActor [weak self] in
-            let output = await Task.detached(priority: .userInitiated) { () -> SmartGifTaskOutput? in
-                guard let f1 = ImageStudioRenderer.makeSolidTestImage(width: 480, height: 270, hex: "#131720"),
-                      let f2 = ImageStudioRenderer.makeSolidTestImage(width: 480, height: 270, hex: "#1c212e"),
-                      let gif = SmartGifEncoder.encode(frames: [f1, f2], preset: preset, fps: 12) else { return nil }
-                let name = LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "smart-gif", ext: "gif")
-                if let v = vaultRef {
-                    let url = v.rootDirectory.appendingPathComponent(name)
-                    try? gif.data.write(to: url, options: .atomic)
-                    _ = try? v.recordEntry(fileName: name, filePath: url.path, mediaType: .gif, width: gif.width, height: gif.height, byteCount: gif.byteCount, appName: "FerroCapture Studio", ocrText: "Text-readable smart GIF export")
-                }
-                return SmartGifTaskOutput(
-                    name: name,
-                    byteCount: gif.byteCount,
-                    presetLabel: preset.label,
-                    refreshed: vaultRef?.allEntries() ?? []
+        let targetMaxBytes = VideoExporter.maxBytes(forSizeTargetLabel: videoSizeTarget)
+        let ext = format.fileExtension
+        let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "video-export", ext: ext)
+        let outURL = vault.rootDirectory.appendingPathComponent(name)
+        let timeline = clipTimeline
+        let crop: CGRect? = videoReframeCropNormalized
+        let zoomKfs: [AutoZoomKeyframe] = videoAutoZoom
+            ? (recorder.cursorTelemetry.generateAutoZoomKeyframes() + cursorTelemetry.generateAutoZoomKeyframes())
+            : []
+        let smoothing = videoCursorSmoothing
+        let motionBlur = videoMotionBlur
+        let speedMultiplier = VideoExporter.parseSpeedMultiplier(videoPlaybackSpeed)
+        statusNotice = "Exporting \(name)…"
+        Task { [weak self] in
+            do {
+                let res = try await VideoExporter.export(
+                    sourceURL: sourceURL,
+                    to: outURL,
+                    timeline: timeline,
+                    format: format,
+                    sizeTarget: gifPreset,
+                    reframeCrop: crop,
+                    autoZoomKeyframes: zoomKfs,
+                    cursorSmoothing: smoothing,
+                    motionBlur: motionBlur,
+                    targetMaxBytes: targetMaxBytes,
+                    playbackSpeedMultiplier: speedMultiplier
                 )
-            }.value
-            guard let output, let self else { return }
-            self.vaultEntries = output.refreshed
-            self.statusNotice = "Exported Smart GIF \(output.name) (\(output.byteCount / 1024) KB · \(output.presetLabel))"
-            self.onTrayStateChanged?()
+                let entry = try vault.recordEntry(
+                    fileName: name,
+                    filePath: outURL.path,
+                    mediaType: format == .smartGif ? .gif : .video,
+                    width: res.width,
+                    height: res.height,
+                    byteCount: Int(res.byteCount),
+                    appName: "FerroCapture Studio",
+                    ocrText: "Exported \(format.rawValue.uppercased()) (\(String(format: "%.1f", res.durationSec))s)"
+                )
+                let refreshed = vault.allEntries()
+                await MainActor.run {
+                    guard let self else { return }
+                    self.vaultEntries = refreshed
+                    self.statusNotice = "Exported \(name) (\(CaptureEngine.formatByteCount(Int(res.byteCount))))"
+                    self.presentQuickShelf(for: entry)
+                    self.onTrayStateChanged?()
+                }
+            } catch {
+                await MainActor.run {
+                    self?.statusNotice = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -1351,30 +3237,110 @@ final class FerroCaptureAppModel {
             : "Retried \(retried.count) queued upload(s)."
     }
 
+    func isProviderComingSoon(_ providerId: StorageProviderId) -> Bool {
+        _ = oauthConfigRevision
+        return oauthOrchestrator.availability(for: providerId) == .comingSoon
+    }
+
+    func setDefaultProvider(_ providerId: StorageProviderId) {
+        if isProviderComingSoon(providerId) {
+            let name = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+            oauthStatusMessage = "\(name) is coming soon and unlocks once configured."
+            return
+        }
+        defaultProvider = providerId
+        let name = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+        oauthStatusMessage = "Default storage provider set to \(name)."
+        onTrayStateChanged?()
+    }
+
+    func loadCustomOAuthOverrideInputs(for providerId: StorageProviderId) {
+        customClientIdOverride = oauthOrchestrator.readCustomOAuthClientId(for: providerId) ?? ""
+        customClientSecretOverride = ""
+        hasStoredCustomClientSecret = oauthOrchestrator.readCustomOAuthClientSecret(for: providerId) != nil
+    }
+
+    func saveCustomOAuthOverride() {
+        let providerId = storageOverrideProvider
+        let name = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+        let trimmedId = customClientIdOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSecret = customClientSecretOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secretToSave: String? = trimmedSecret.isEmpty
+            ? oauthOrchestrator.readCustomOAuthClientSecret(for: providerId)
+            : trimmedSecret
+        do {
+            try oauthOrchestrator.saveCustomOAuthOverride(
+                for: providerId,
+                clientId: trimmedId,
+                clientSecret: secretToSave
+            )
+            customClientSecretOverride = ""
+            hasStoredCustomClientSecret = oauthOrchestrator.readCustomOAuthClientSecret(for: providerId) != nil
+            oauthConfigRevision += 1
+            oauthStatusMessage = trimmedId.isEmpty
+                ? "Cleared custom Client ID override for \(name)."
+                : "Saved custom OAuth override for \(name) (secret stored in macOS Keychain)."
+        } catch {
+            oauthStatusMessage = error.localizedDescription
+        }
+    }
+
+    func clearCustomOAuthOverride() {
+        let providerId = storageOverrideProvider
+        let name = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+        oauthOrchestrator.clearCustomOAuthOverride(for: providerId)
+        customClientIdOverride = ""
+        customClientSecretOverride = ""
+        hasStoredCustomClientSecret = false
+        oauthConfigRevision += 1
+        oauthStatusMessage = "Cleared custom OAuth override for \(name)."
+    }
+
+    func oauthConfigStatus(for providerId: StorageProviderId) -> (label: String, isConfigured: Bool) {
+        if let creds = oauthOrchestrator.resolvedCredentials(for: providerId) {
+            return ("\(creds.source.rawValue) configured", true)
+        }
+        return ("Not configured", false)
+    }
+
     func beginOAuthSignIn(for provider: StorageProviderDescriptor) {
         guard provider.authKind == .oauthPkce else {
             oauthStatusMessage = "\(provider.displayName): use Configure to enter server credentials."
             return
         }
-        let custom = customClientIdOverride.trimmingCharacters(in: .whitespacesAndNewlines)
         let orch = oauthOrchestrator
+        let typedId = (storageOverrideProvider == provider.id)
+            ? customClientIdOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        let typedSecret = (storageOverrideProvider == provider.id)
+            ? customClientSecretOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        let effectiveId: String? = typedId.isEmpty ? nil : typedId
+        let effectiveSecret: String? = typedSecret.isEmpty ? nil : typedSecret
         isSigningInProvider = provider.id
         oauthStatusMessage = "Starting OAuth 2.0 PKCE (S256) sign-in for \(provider.displayName)…"
+        let onSession: @Sendable (OAuthSignInSessionInfo) -> Void = { [weak self] session in
+            Task { @MainActor [weak self] in
+                self?.oauthStatusMessage = "Opened browser for \(provider.displayName) (loopback 127.0.0.1:\(session.redirectPort))"
+            }
+        }
         Task { [weak self] in
             do {
-                _ = try await orch.signIn(
+                let conn = try await orch.signIn(
                     provider: provider,
-                    customClientId: custom.isEmpty ? nil : custom
-                ) { session in
-                    Task { @MainActor in
-                        self?.oauthStatusMessage = "Opened browser for \(provider.displayName) (loopback 127.0.0.1:\(session.redirectPort))"
-                    }
-                }
+                    customClientId: effectiveId,
+                    customClientSecret: effectiveSecret,
+                    onSessionReady: onSession
+                )
                 await MainActor.run {
                     guard let self else { return }
                     self.isSigningInProvider = nil
+                    if self.storageOverrideProvider == provider.id {
+                        self.customClientSecretOverride = ""
+                        self.hasStoredCustomClientSecret = orch.readCustomOAuthClientSecret(for: provider.id) != nil
+                    }
                     self.connectedProviders = orch.connectedProviderIds()
-                    self.oauthStatusMessage = "Connected \(provider.displayName) — token stored securely in macOS Keychain."
+                    self.oauthStatusMessage = "Connected \(provider.displayName) as \(conn.accountLabel) — token stored securely in macOS Keychain."
                 }
             } catch {
                 await MainActor.run {
@@ -1434,22 +3400,7 @@ final class FerroCaptureAppModel {
 
     func reloadAuditLog() {
         let dir = vault?.rootDirectory ?? StorageProviderCatalog.defaultStateDirectory()
-        let url = dir.appendingPathComponent("audit.jsonl")
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-            auditLog = Self.seedAuditEntries
-            return
-        }
-        let decoder = JSONDecoder()
-        let lines = data.split(separator: 0x0A)
-        var parsed: [AuditLogEntry] = []
-        parsed.reserveCapacity(min(50, lines.count))
-        for rawLine in lines.reversed() {
-            if parsed.count >= 50 { break }
-            if let entry = try? decoder.decode(AuditLogEntry.self, from: Data(rawLine)) {
-                parsed.append(entry)
-            }
-        }
-        auditLog = parsed.isEmpty ? Self.seedAuditEntries : parsed
+        auditLog = AuditLogReader.load(from: dir, limit: 50)
     }
 
     func copyMcpConfig() {
@@ -1472,17 +3423,34 @@ final class FerroCaptureAppModel {
     // MARK: - Studio Export & Pin
 
     func exportImageStudio() {
+        guard let sourcePath = activeStudioImagePath, !sourcePath.isEmpty,
+              FileManager.default.fileExists(atPath: sourcePath) else {
+            statusNotice = "Load or capture an image first to export"
+            return
+        }
         let anns = studioAnnotations
-        let cfg = beautifier
+        var mutableCfg = beautifier
+        mutableCfg.dropShadow = min(1.0, max(0.0, studioDropShadow / 100.0))
+        mutableCfg.aspectRatio = StudioAspectRatio.from(displayLabel: studioAspectRatio)
+        let cfg = mutableCfg
         let vaultRef = vault
-        let sourcePath = activeStudioImagePath
         let cropNorm = studioCropNormalized
         let scale = studioExportScale.contains("1") ? 1.0 : 2.0
         let fmt = ImageStudioRenderer.ExportFormat.from(displayLabel: studioExportFormat)
+        let shouldAutoCopy = autoCopyToClipboard
         Task { @MainActor [weak self] in
-            let output = await Task.detached(priority: .userInitiated) { () -> ImageStudioExportOutput? in
-                let loadedSource = sourcePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
-                guard let src = loadedSource ?? ImageStudioRenderer.makePreviewCardImage(width: 960, height: 540),
+            struct StudioExportOutput: Sendable {
+                let data: Data
+                let ext: String
+                let width: Int
+                let height: Int
+                let isFallback: Bool
+                let fileName: String
+                let savedPath: String?
+                let entries: [VaultEntry]
+            }
+            let output = await Task.detached(priority: .userInitiated) { () -> StudioExportOutput? in
+                guard let src = ImageStudioRenderer.loadCGImage(fromPath: sourcePath),
                       let rendered = ImageStudioRenderer.render(
                           source: src,
                           annotations: anns,
@@ -1511,43 +3479,85 @@ final class FerroCaptureAppModel {
                         ocrText: "Exported with \(anns.count) vector layers"
                     )
                 }
-                return ImageStudioExportOutput(
-                    encoded: encoded,
+                let entries = vaultRef?.allEntries() ?? []
+                return StudioExportOutput(
+                    data: encoded.data,
+                    ext: ext,
                     width: rendered.width,
                     height: rendered.height,
+                    isFallback: encoded.isFallback,
                     fileName: fileName,
                     savedPath: savedPath,
-                    entries: vaultRef?.allEntries() ?? []
+                    entries: entries
                 )
             }.value
             guard let output else { return }
-            if fmt == .png {
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setData(output.encoded.data, forType: .png)
+            if shouldAutoCopy {
+                if let savedPath = output.savedPath {
+                    CaptureClipboard.writeImageCapture(
+                        url: URL(fileURLWithPath: savedPath),
+                        data: output.data,
+                        fileExtension: output.ext
+                    )
+                } else if fmt == .png {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setData(output.data, forType: .png)
+                }
             }
-            guard let self else { return }
-            let ext = output.encoded.fileExtension
-            self.vaultEntries = output.entries
-            let fallbackNote = output.encoded.isFallback ? " (fallback \(ext.uppercased()))" : ""
-            self.lastExportSummary = "Exported \(output.width)×\(output.height) \(ext.uppercased())\(fallbackNote) (\(output.encoded.data.count / 1024) KB)"
-            self.statusNotice = output.savedPath != nil ? "Saved \(output.fileName)" : self.lastExportSummary
-            self.onTrayStateChanged?()
+            self?.vaultEntries = output.entries
+            let fallbackNote = output.isFallback ? " (fallback \(output.ext.uppercased()))" : ""
+            self?.lastExportSummary = "Exported \(output.width)×\(output.height) \(output.ext.uppercased())\(fallbackNote) (\(output.data.count / 1024) KB)"
+            self?.statusNotice = output.savedPath != nil ? "Saved \(output.fileName)" : (self?.lastExportSummary ?? "")
+            self?.onTrayStateChanged?()
         }
     }
 
     func showPinPreview() {
-        overlays.showPinWindow(
-            title: "ferro-capture-core",
-            ocrText: "$ ferro build --plugger plugger.lock --target macos-arm64 src/main.ferro -o .build/ferro-capture-core\n✓ compiled .build/ferro-capture-core (83 KB)\nLocal-first OCR selectable directly on pin.",
-            theme: theme
-        )
-        statusNotice = "Pinned window active (\(overlays.activePinCount))"
+        let pb = NSPasteboard.general
+        if let activePath = activeStudioImagePath, let img = NSImage(contentsOfFile: activePath) {
+            let name = (activePath as NSString).lastPathComponent
+            let ocr = vaultEntries.first(where: { $0.filePath == activePath })?.ocrText ?? ""
+            overlays.showPinWindow(title: name, ocrText: ocr, theme: theme, image: img)
+            statusNotice = "Pinned \(name) (\(overlays.activePinCount) active)"
+            return
+        }
+        if let latest = vaultEntries.first(where: { $0.mediaType == .image && $0.filePath != nil }),
+           let path = latest.filePath,
+           let img = NSImage(contentsOfFile: path) {
+            overlays.showPinWindow(title: latest.fileName, ocrText: latest.ocrText, theme: theme, image: img)
+            statusNotice = "Pinned \(latest.fileName) (\(overlays.activePinCount) active)"
+            return
+        }
+        if let clipImg = NSImage(pasteboard: pb) {
+            let clipText = pb.string(forType: .string) ?? ""
+            overlays.showPinWindow(title: "Clipboard", ocrText: clipText, theme: theme, image: clipImg)
+            statusNotice = "Pinned clipboard image (\(overlays.activePinCount) active)"
+            return
+        }
+        let clipText = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !clipText.isEmpty {
+            overlays.showPinWindow(title: "Clipboard Text", ocrText: clipText, theme: theme)
+            statusNotice = "Pinned clipboard text (\(overlays.activePinCount) active)"
+            return
+        }
+        statusNotice = "No active image, vault capture, or clipboard content to pin"
     }
 
     func shutdown() {
         activeAiTask?.cancel()
         recordingTimerTask?.cancel()
+        scrollAutoTask?.cancel()
+        recorder.setCursorEventHandler(nil)
+        overlays.dismissRecordingHuds()
+        overlays.dismissCountdownOverlay()
+        overlays.dismissWebcamBubble()
+        overlays.dismissPresenterOverlay()
+        overlays.dismissPixelRulerOverlay()
+        let rec = recorder
+        Task.detached {
+            await rec.stopReplayMonitoring()
+        }
         sendCoreCommand(#"{"op":"quit"}"#)
         coreProcess?.terminate()
     }

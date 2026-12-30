@@ -46,11 +46,28 @@ public struct AcpProbedProvider: Sendable, Identifiable, Equatable {
     public let descriptor: AcpProviderDescriptor
     public let isAvailable: Bool
     public let resolvedPath: String?
+    public let availableModels: [String]
+    public let selectedModel: String?
 
-    public init(descriptor: AcpProviderDescriptor, isAvailable: Bool, resolvedPath: String? = nil) {
+    public init(
+        descriptor: AcpProviderDescriptor,
+        isAvailable: Bool,
+        resolvedPath: String? = nil,
+        availableModels: [String] = [],
+        selectedModel: String? = nil
+    ) {
         self.descriptor = descriptor
         self.isAvailable = isAvailable
         self.resolvedPath = resolvedPath
+        self.availableModels = availableModels
+        self.selectedModel = selectedModel
+    }
+
+    public var effectiveDisplayName: String {
+        if descriptor.transport == .ollamaHttp, let model = selectedModel, !model.isEmpty {
+            return "Ollama · \(model) (Local)"
+        }
+        return descriptor.displayName
     }
 }
 
@@ -60,9 +77,9 @@ public enum AcpCatalog {
         return [
             AcpProviderDescriptor(
                 id: "ollama-vision",
-                displayName: "Ollama · qwen2.5vl (Local)",
+                displayName: "Ollama (Local)",
                 transport: .ollamaHttp,
-                modelHint: "qwen2.5vl",
+                modelHint: nil,
                 isOffline: true
             ),
             AcpProviderDescriptor(
@@ -108,8 +125,16 @@ public enum AcpCatalog {
                         return (idx, AcpProbedProvider(descriptor: desc, isAvailable: true, resolvedPath: "builtin"))
                     }
                     if desc.transport == .ollamaHttp {
-                        let ok = await probeOllamaHealth()
-                        return (idx, AcpProbedProvider(descriptor: desc, isAvailable: ok, resolvedPath: ok ? "http://127.0.0.1:11434" : nil))
+                        let models = await probeOllamaModels()
+                        let preferred = selectPreferredOllamaModel(from: models)
+                        let ok = !models.isEmpty
+                        return (idx, AcpProbedProvider(
+                            descriptor: desc,
+                            isAvailable: ok,
+                            resolvedPath: ok ? "http://127.0.0.1:11434" : nil,
+                            availableModels: models,
+                            selectedModel: preferred
+                        ))
                     }
                     if let bin = desc.binary, let resolved = resolveExecutable(named: bin, in: paths) {
                         return (idx, AcpProbedProvider(descriptor: desc, isAvailable: true, resolvedPath: resolved))
@@ -123,6 +148,18 @@ public enum AcpCatalog {
             }
             return out.compactMap { $0 }
         }
+    }
+
+    /// Picks the best vision-capable local Ollama model if present, else the first installed model.
+    public static func selectPreferredOllamaModel(from models: [String]) -> String? {
+        guard !models.isEmpty else { return nil }
+        let visionHints = ["vl", "vision", "llava", "minicpm", "gemma3"]
+        for hint in visionHints {
+            if let match = models.first(where: { $0.lowercased().contains(hint) }) {
+                return match
+            }
+        }
+        return models.first
     }
 
     private static func defaultSearchPaths() -> [String] {
@@ -139,10 +176,6 @@ public enum AcpCatalog {
             if fm.isExecutableFile(atPath: full) { return full }
         }
         return nil
-    }
-
-    private static func probeOllamaHealth() async -> Bool {
-        !(await probeOllamaModels()).isEmpty
     }
 
     /// Queries local Ollama `/api/tags` and returns installed model names (empty if unreachable).

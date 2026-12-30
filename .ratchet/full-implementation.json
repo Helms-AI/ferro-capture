@@ -1,0 +1,264 @@
+{
+  "schemaVersion": "ratchet.campaign@1",
+  "slug": "full-implementation",
+  "title": "FerroCapture 100% Live Implementation \u0026 Zero-Config OAuth",
+  "goal": "Complete every remaining screen action, settings tab persistence, zero-config public desktop OAuth for all 9 storage providers, live streaming AI Studio, interactive Pipeline Builder, Vault management, and cross-platform CI until ratchet completeness count reaches 0.",
+  "targetArchitecture": "100% live macOS SwiftUI 6 host + pure-Ferro MVU core + build-time injected public desktop OAuth (RFC 8252 PKCE + loopback, zero end-user config) across all 9 storage providers + persisted AppSettingsStore + real streaming multi-transport AI + interactive Pipeline Builder + GitFlow develop branch + macOS/Linux/Windows CI.",
+  "status": "completed",
+  "decisions": [
+    {
+      "topic": "OAuth app credentials for public desktop users",
+      "choice": "Zero-Config Build-Time Injected Public Desktop OAuth (RFC 8252 PKCE + loopback) with Helms-AI registered desktop apps injected via GitHub Actions Secrets / .env.oauth.local (zero secrets committed to git), plus optional BYO client ID override drawer; Local, iCloud, Nextcloud/WebDAV, and S3 require zero app registration"
+    },
+    {
+      "topic": "Campaign scope",
+      "choice": "Full 10-slice Ratchet campaign covering all 11 screens, all 9 storage providers (chunked upload, folders, share links, real account identity), full AppSettingsStore persistence + SMAppService, live streaming AI Studio, interactive Pipeline Builder, Vault management, and macOS/Linux/Windows CI parity"
+    },
+    {
+      "topic": "Monotonic ratchet metric",
+      "choice": "Deterministic command ratchet scripts/ratchet-completeness.sh counting 30 remaining functionality/OAuth/persistence/CI gaps monotonically from 30 down to 0, gated in GitHub Actions CI"
+    },
+    {
+      "topic": "Git \u0026 PR cadence",
+      "choice": "Sync with origin/main first (PR 0), adopt Ferro GitFlow develop branch, and execute serially 1 PR per slice in ~/.worktrees/ferro-capture/\u003cslice\u003e via ratchet-run until ceiling == 0"
+    }
+  ],
+  "ratchet": {
+    "name": "incomplete-functionality-checks",
+    "kind": "command",
+    "command": "bash scripts/ratchet-completeness.sh",
+    "baseline": 30,
+    "currentCeiling": 0,
+    "target": 0
+  },
+  "adapter": {
+    "repoName": "ferro-capture",
+    "baseBranch": "develop",
+    "worktreeRoot": "/Users/ryan/.worktrees/ferro-capture",
+    "worktreeProvider": "git",
+    "verifyCommands": [
+      "bash scripts/ratchet-completeness.sh",
+      "swift test --package-path hosts/macos-swiftui",
+      "python3 -m unittest discover -s hosts/linux-gtk4-wayland -p 'test_*.py'"
+    ],
+    "hasWorkshopDev": false,
+    "hasNorthstar": false,
+    "hasRulebook": true,
+    "ruleFilesToUpdate": [
+      ".rules/"
+    ]
+  },
+  "slices": [
+    {
+      "id": "slice-01-gitflow-ci-ratchet",
+      "phase": "Phase 1 — Foundation \u0026 CI Ratchet",
+      "title": "GitFlow develop sync \u0026 CI ratchet gate",
+      "goal": "Reconcile current working tree with origin/main (3c7a1ff), establish GitFlow develop branch, and wire scripts/ratchet-completeness.sh into GitHub Actions CI at baseline 28.",
+      "scope": [
+        "Merge/rebase local changes with origin/main (preserving v1.0.3 workflow, Swift 6.0 CI fixes, and FerroCaptureCliMain.swift)",
+        "Create develop integration branch from synced main",
+        "Add scripts/ratchet-completeness.sh step to .github/workflows/ferro.yml"
+      ],
+      "expectedCeiling": 28,
+      "status": "merged",
+      "prNumber": 2,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/2",
+      "actualAfter": 28,
+      "mergedAt": "2026-12-30T01:11:50.355465Z"
+    },
+    {
+      "id": "slice-02-settings-persistence-and-defaults",
+      "phase": "Phase 2 — Settings \u0026 Core Defaults",
+      "title": "Full settings persistence, SMAppService \u0026 capture/video defaults",
+      "goal": "Persist every Settings control across restarts, register Launch at Login via SMAppService, honor still/region/shadow/clipboard defaults, and implement ProRes 422 + separate audio track honoring.",
+      "scope": [
+        "Add Codable AppSettingsStore in FerroCaptureKit and load/save atomically in FerroCoreBridge.swift",
+        "Wire Launch at Login toggle to SMAppService.mainApp with honest status/error handling",
+        "Honor defaultImageFormat, defaultRetinaScale, includeWindowShadow, and autoCopyToClipboard in both triggerCapture and captureRegionRect",
+        "Add AVVideoCodecType.proRes422 support in VideoRecorderEngine.swift and honor separateAudioTracks in FerroCoreBridge.swift"
+      ],
+      "expectedCeiling": 24,
+      "status": "merged",
+      "prNumber": 3,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/3",
+      "actualAfter": 24,
+      "mergedAt": "2026-12-30T01:19:03.877576Z"
+    },
+    {
+      "id": "slice-03-zero-config-oauth-foundation",
+      "phase": "Phase 3 — Zero-Config OAuth \u0026 Storage Parity",
+      "title": "Zero-config build-time OAuth foundation \u0026 provider identity",
+      "goal": "Remove fake placeholder OAuth client IDs, add build-time OAuth config injection (GitHub Secrets + .env.oauth.local + Info.plist), configurable loopback port + optional clientSecret, real account profile lookup, Set Default provider UI, and docs/OAUTH_APP_REGISTRATION.md.",
+      "scope": [
+        "Remove placeholder client IDs from StorageProviders.swift and read build-injected Info.plist / FERRO_OAUTH_* env values with optional per-provider BYO override drawer",
+        "Add preferredPort to OAuthLoopbackServer and optional clientSecret support to OAuthPkceOrchestrator token exchange/refresh",
+        "Fetch real account identity (displayName/email) after PKCE sign-in instead of hardcoded 'Connected via PKCE'",
+        "Add Set Default button per connected provider in ScreensSettings.swift and author docs/OAUTH_APP_REGISTRATION.md with exact console registration steps for Google, Microsoft, Dropbox, and Box"
+      ],
+      "expectedCeiling": 20,
+      "status": "merged",
+      "branch": "feat/slice-03-zero-config-oauth-foundation",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-03-zero-config-oauth-foundation",
+      "workerName": "r-slice-03",
+      "prNumber": 4,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/4",
+      "actualAfter": 20,
+      "startedAt": "2026-12-30T01:19:22.138845Z",
+      "mergedAt": "2026-12-30T01:26:16.384162Z"
+    },
+    {
+      "id": "slice-04-storage-providers-full-parity",
+      "phase": "Phase 3 — Zero-Config OAuth \u0026 Storage Parity",
+      "title": "Full storage provider upload, folder \u0026 share-link parity",
+      "goal": "Complete full production upload semantics across all 9 storage providers: OneDrive resumable chunked uploads, Dropbox \u0026 Box share links, and Nextcloud MKCOL folder creation + OCS share links (keeping Google Photos shareLink=nil).",
+      "scope": [
+        "Implement OneDrive createUploadSession chunked upload for large video/GIF captures",
+        "Implement Dropbox create_shared_link_with_settings and Box shared_link creation after upload",
+        "Implement Nextcloud WebDAV MKCOL remote folder creation and OCS files_sharing/api/v1/shares share link creation",
+        "Add mocked HTTPTransport unit tests covering chunked upload, folder creation, share links, and Google Photos shareLink=nil invariant"
+      ],
+      "expectedCeiling": 17,
+      "status": "merged",
+      "branch": "feat/slice-04-storage-providers-full-parity",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-04-storage-providers-full-parity",
+      "workerName": "r-slice-04",
+      "prNumber": 5,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/5",
+      "actualAfter": 17,
+      "startedAt": "2026-12-30T01:26:28.565309Z",
+      "mergedAt": "2026-12-30T01:31:42.369906Z"
+    },
+    {
+      "id": "slice-05-capture-hub-live-actions",
+      "phase": "Phase 4 — Capture, Image \u0026 Video Studios",
+      "title": "Capture Hub direct OCR, Ruler, GIF, Countdown \u0026 Replay wiring",
+      "goal": "Wire every Capture Hub card and bottom-bar control directly to its real live overlay/tool: Direct OCR \u0026 QR capture, interactive Pixel Distance Ruler, live GIF capture, Countdown HUD overlay, and live Replay Ring arming.",
+      "scope": [
+        "Route CaptureMode.ocrDirect to live region OCR \u0026 QR decode overlay copying extracted text to clipboard",
+        "Route CaptureMode.rulerEyedropper to openPixelRulerOverlay() with live HEX/RGB/HSL/OKLCH copy",
+        "Split CaptureMode.gifWebp from video4k to launch live captureRegionGif() flow",
+        "Add floating Countdown HUD overlay in OverlayWindows.swift and bind Replay Ring dropdown directly to setReplaySeconds"
+      ],
+      "expectedCeiling": 13,
+      "status": "merged",
+      "branch": "feat/slice-05-capture-hub-live-actions",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-05-capture-hub-live-actions",
+      "workerName": "r-slice-05",
+      "prNumber": 6,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/6",
+      "actualAfter": 13,
+      "startedAt": "2026-12-30T01:31:49.769396Z",
+      "mergedAt": "2026-12-30T01:37:12.524947Z"
+    },
+    {
+      "id": "slice-06-image-studio-complete",
+      "phase": "Phase 4 — Capture, Image \u0026 Video Studios",
+      "title": "Image Studio shadow, aspect, crop, text editing, zoom \u0026 open picker",
+      "goal": "Make every Image Studio control live and rendered identically to preview: dropShadow \u0026 aspectRatio rendering, inline .text annotation editing, interactive .crop to studioCropNormalized, Open Image picker, and live zoom controls.",
+      "scope": [
+        "Add dropShadow and aspectRatio support to BeautifierConfig and ImageStudioRenderer.render",
+        "Add inline text editor for .text annotations and wire .crop annotations to studioCropNormalized + apply/reset",
+        "Add Open Image NSOpenPanel picker and interactive zoom controls (- / + / Fit) driving studioZoomPercent",
+        "Add unit tests verifying dropShadow, aspectRatio, cropNormalized, and text annotation rendering"
+      ],
+      "expectedCeiling": 10,
+      "status": "merged",
+      "branch": "feat/slice-06-image-studio-complete",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-06-image-studio-complete",
+      "workerName": "r-slice-06",
+      "prNumber": 7,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/7",
+      "actualAfter": 10,
+      "startedAt": "2026-12-30T01:37:21.349624Z",
+      "mergedAt": "2026-12-30T01:42:35.864886Z"
+    },
+    {
+      "id": "slice-07-video-studio-complete",
+      "phase": "Phase 4 — Capture, Image \u0026 Video Studios",
+      "title": "Video Studio live playhead, open picker, real reframe \u0026 bitrate targeting",
+      "goal": "Finish every Video Studio control: live AVPlayer periodic playhead sync, Open Video picker, real source-dimension 9:16 reframe, bitrate targeting from sizeTarget, motionBlur flag, and webcam layout sync.",
+      "scope": [
+        "Install addPeriodicTimeObserver on LiveVideoPlayerSurface for live scrubber/timecode sync and add Open Video NSOpenPanel picker",
+        "Read real source video dimensions in reframeVideoVertical() and compute dynamic normalized crop rect in exportVideoStudio",
+        "Compute AVVideoAverageBitRateKey from sizeTarget presets (GitHub \u003c=10 MB, Discord \u003c=25 MB) and support motionBlur + webcamLayout sync in VideoStudioEngine.swift",
+        "Add VideoLiveTests verifying dynamic reframe crop, bitrate sizing, and real source dimension handling"
+      ],
+      "expectedCeiling": 7,
+      "status": "merged",
+      "branch": "feat/slice-07-video-studio-complete",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-07-video-studio-complete",
+      "workerName": "r-slice-07",
+      "prNumber": 8,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/8",
+      "actualAfter": 7,
+      "startedAt": "2026-12-30T01:42:44.251549Z",
+      "mergedAt": "2026-12-30T01:52:11.703792Z"
+    },
+    {
+      "id": "slice-08-ai-studio-streaming-and-proposals",
+      "phase": "Phase 5 — AI, Vault \u0026 Pipelines",
+      "title": "AI Studio live offline toggle, streaming proposals \u0026 real sanitizer",
+      "goal": "Make AI Studio 100% live and honest: interactive offline/online toggle, live streaming token view \u0026 dynamic aiDraft.proposals approval/dismiss cards, remove hardcoded 'Acme BioLabs Inc' card, and make Demo Sanitize run real PII/entity scanning.",
+      "scope": [
+        "Bind a live interactive toggle/segmented control to model.aiOfflineOnly in ScreensStudioAndAi.swift (replacing static offline badge)",
+        "Render live streaming response text and dynamic model.aiDraft.proposals cards with Approve \u0026 Apply / Dismiss; remove hardcoded 'Acme BioLabs Inc' mock card",
+        "Wire Demo Sanitize button in Image Studio to real Vision/PiiScanner entity replacement instead of adding a blank annotation",
+        "Add FerroCaptureAcpTests covering live proposal rendering state transitions and offline-only guard"
+      ],
+      "expectedCeiling": 4,
+      "status": "merged",
+      "branch": "feat/slice-08-ai-studio-streaming-and-proposals",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-08-ai-studio-streaming-and-proposals",
+      "workerName": "r-slice-08",
+      "prNumber": 9,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/9",
+      "actualAfter": 4,
+      "startedAt": "2026-12-30T01:52:21.351889Z",
+      "mergedAt": "2026-12-30T01:57:35.03327Z"
+    },
+    {
+      "id": "slice-09-vault-and-pipeline-builder",
+      "phase": "Phase 5 — AI, Vault \u0026 Pipelines",
+      "title": "Vault management, async thumbnails, Pipeline Builder \u0026 honest audit state",
+      "goal": "Complete Vault card lifecycle (Reveal in Finder, Delete with disk confirmation, async cached thumbnails) and turn Pipelines into a real editable step builder while removing seedAuditEntries and legacy wording.",
+      "scope": [
+        "Add Reveal in Finder and Delete (with confirmation + optional disk removal) on Vault cards and replace synchronous vaultThumbnail NSImage(contentsOfFile:) with an async thumbnail cache",
+        "Replace static Pipelines display with step add/remove/reorder/delete editor persisted to pipelines.json and sequential async pipeline execution",
+        "Remove 'EIP Pipes \u0026 Filters' label from ScreensMain.swift and remove seedAuditEntries fallback from FerroCoreBridge.swift (render honest empty state when audit.jsonl is empty)"
+      ],
+      "expectedCeiling": 2,
+      "status": "merged",
+      "branch": "feat/slice-09-vault-and-pipeline-builder",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-09-vault-and-pipeline-builder",
+      "workerName": "r-slice-09",
+      "prNumber": 10,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/10",
+      "actualAfter": 2,
+      "startedAt": "2026-12-30T01:57:44.242684Z",
+      "mergedAt": "2026-12-30T02:05:26.207597Z"
+    },
+    {
+      "id": "slice-10-crossplatform-ci-zero-lock",
+      "phase": "Phase 6 — Cross-Platform CI \u0026 Lock at 0",
+      "title": "Cross-platform CI jobs, rule invariants \u0026 lock ratchet at 0",
+      "goal": "Add Linux Python unittest and Windows dotnet build CI workflows, codify completeness/OAuth/persistence invariants in .rules/completeness-invariants.md, sync rules, verify 0/30 ratchet ceiling, and run final macOS ferro-desktop E2E.",
+      "scope": [
+        "Add Linux Python unittest and Windows dotnet build jobs to .github/workflows/ferro.yml",
+        "Create .rules/completeness-invariants.md locking zero-stub, zero-placeholder-OAuth, and persistence invariants and run node .rules/sync.mjs",
+        "Verify scripts/ratchet-completeness.sh outputs 0, run swift test + Linux unittest + 3-target ferro build + live ferro-desktop 12-screen E2E, and lock ratchet ceiling at 0"
+      ],
+      "expectedCeiling": 0,
+      "status": "merged",
+      "branch": "feat/slice-10-crossplatform-ci-zero-lock",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-10-crossplatform-ci-zero-lock",
+      "workerName": "r-slice-10",
+      "prNumber": 11,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/11",
+      "actualAfter": 0,
+      "startedAt": "2026-12-30T02:05:34.887841Z",
+      "mergedAt": "2026-12-30T02:15:41.927291Z"
+    }
+  ],
+  "createdAt": "2026-12-30T00:28:42.040258Z",
+  "updatedAt": "2026-12-30T02:15:41.927291Z"
+}

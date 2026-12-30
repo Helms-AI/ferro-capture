@@ -1,0 +1,31 @@
+<UserControl
+    x:Class="FerroCapture.Windows.Views.AiStudioView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer Padding="24">
+        <StackPanel Spacing="16" MaxWidth="1120">
+            <Border Background="{ThemeResource FerroBgSurface}"
+                    BorderBrush="{ThemeResource FerroBorderSubtle}"
+                    BorderThickness="1" CornerRadius="8" Padding="20">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Offline PII Redactor" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{ThemeResource FerroTextPrimary}"/>
+                    <TextBlock Text="Input Text" FontSize="12" Foreground="{ThemeResource FerroTextSecondary}"/>
+                    <TextBox x:Name="InputTextBox" AcceptsReturn="True" MinHeight="100"
+                             PlaceholderText="Paste logs or OCR text to redact…"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Redact Locally" Click="OnRedactClick"
+                                Background="{ThemeResource FerroBgElevated}"
+                                Foreground="{ThemeResource FerroTextPrimary}"
+                                BorderBrush="{ThemeResource FerroBorderSubtle}" CornerRadius="4"/>
+                    </StackPanel>
+                    <TextBlock Text="Redacted Output" FontSize="12" Foreground="{ThemeResource FerroTextSecondary}"/>
+                    <TextBox x:Name="OutputTextBox" AcceptsReturn="True" IsReadOnly="True" MinHeight="100"
+                             PlaceholderText="Redacted output appears here…"/>
+                    <TextBlock x:Name="AiStatus" Text="Runs offline with zero external requests."
+                               FontSize="12" Foreground="{ThemeResource FerroTextMuted}"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
