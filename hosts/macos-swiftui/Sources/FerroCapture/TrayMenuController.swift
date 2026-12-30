@@ -119,10 +119,8 @@ final class TrayMenuController: NSObject {
             }
         case "self_timer_capture":
             let delay = max(1, model.countdownSeconds)
-            model.statusNotice = "Self-timer capture in \(delay)s…"
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
-                self?.model?.triggerCapture(mode: "display")
+            model.runWithCountdown(seconds: delay, label: "Display capture") { [weak model] in
+                model?.triggerCapture(mode: "display", skipCountdown: true)
             }
         case "record_video":
             model.toggleRecordingState()

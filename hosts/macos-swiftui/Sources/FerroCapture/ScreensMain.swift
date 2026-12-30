@@ -102,7 +102,10 @@ struct CaptureHubScreen: View {
                 HStack(spacing: 8) {
                     Text("Replay Ring").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
                     FerroDropdown(
-                        selection: $model.replaySeconds,
+                        selection: Binding(
+                            get: { model.replaySeconds },
+                            set: { model.setReplaySeconds($0) }
+                        ),
                         options: [30, 60, 120, 0],
                         label: { $0 == 0 ? "Off" : "\($0) s" },
                         minWidth: 74,
@@ -138,15 +141,16 @@ struct CaptureHubScreen: View {
     }
 
     private func handleModeTap(_ mode: CaptureMode) {
-        switch mode {
-        case .region: model.triggerCapture(mode: "region")
-        case .window: model.triggerCapture(mode: "window")
-        case .display: model.triggerCapture(mode: "display")
-        case .scroll2d: model.triggerScrollStitch()
-        case .video4k, .gifWebp: model.navigate("studio_video")
-        case .replaySave: model.saveRollingReplay()
-        case .ocrDirect: model.navigate("ai_studio")
-        case .rulerEyedropper: model.sampleEyedropperColor()
+        switch mode.hubRoute {
+        case .captureRegion: model.triggerCapture(mode: "region")
+        case .captureWindow: model.triggerCapture(mode: "window")
+        case .captureDisplay: model.triggerCapture(mode: "display")
+        case .scrollStitch: model.triggerScrollStitch()
+        case .openVideoStudio: model.navigate("studio_video")
+        case .captureGif: model.captureRegionGifOrExport()
+        case .saveReplay: model.saveRollingReplay()
+        case .directOcrQr: model.triggerDirectOcrCapture()
+        case .pixelRuler: model.openPixelRulerOverlay()
         }
     }
 

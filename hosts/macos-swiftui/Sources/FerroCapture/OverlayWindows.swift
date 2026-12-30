@@ -145,6 +145,9 @@ final class OverlayWindowManager {
     private var rippleDismissTask: Task<Void, Never>?
     private var keystrokePanel: NSPanel?
     private var keystrokeDismissTask: Task<Void, Never>?
+    private var countdownPanel: NSPanel?
+    private var countdownKeyMonitor: Any?
+    private var countdownTask: Task<Void, Never>?
 
     private final class CaptureSessionBox: @unchecked Sendable {
         let session: AVCaptureSession
@@ -764,6 +767,103 @@ final class OverlayWindowManager {
         keystrokeDismissTask?.cancel()
         keystrokeDismissTask = nil
         keystrokePanel?.orderOut(nil)
+    }
+
+    // MARK: - Floating Countdown HUD (3 → 2 → 1 with Esc Cancel)
+
+    func showCountdownOverlay(
+        seconds: Int,
+        theme: UiThemeStyle,
+        onComplete: @escaping @MainActor () -> Void,
+        onCancel: @escaping @MainActor () -> Void = {}
+    ) {
+        dismissCountdownOverlay()
+        let initial = CountdownState(seconds: seconds)
+        guard initial.shouldShowOverlay else {
+            onComplete()
+            return
+        }
+
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size: CGFloat = 176
+        let rect = NSRect(
+            x: visible.midX - size * 0.5,
+            y: visible.midY - size * 0.5,
+            width: size,
+            height: size
+        )
+
+        let state = CountdownOverlayState(initial: initial)
+        let panel = KeyableOverlayPanel(
+            contentRect: rect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .screenSaver
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.isReleasedWhenClosed = false
+
+        let cancelAction: @MainActor () -> Void = { [weak self] in
+            self?.dismissCountdownOverlay()
+            onCancel()
+        }
+
+        panel.contentView = NSHostingView(
+            rootView: CountdownOverlayView(state: state, onCancel: cancelAction)
+                .environment(\.uiTheme, theme)
+        )
+        countdownPanel = panel
+
+        countdownKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+            if Int(event.keyCode) == kVK_Escape {
+                cancelAction()
+                return nil
+            }
+            return event
+        }
+
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        countdownTask = Task { @MainActor [weak self, weak state] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, let state else { return }
+                switch state.tick() {
+                case .remaining:
+                    continue
+                case .complete:
+                    self.dismissCountdownOverlay()
+                    onComplete()
+                    return
+                case .cancelled:
+                    self.dismissCountdownOverlay()
+                    onCancel()
+                    return
+                }
+            }
+        }
+    }
+
+    func dismissCountdownOverlay() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        if let monitor = countdownKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            countdownKeyMonitor = nil
+        }
+        if let panel = countdownPanel {
+            panel.orderOut(nil)
+            panel.close()
+            countdownPanel = nil
+        }
     }
 
     // MARK: - Interactive Pixel Distance Ruler Overlay
@@ -2005,6 +2105,63 @@ private struct KeystrokeHudView: View {
         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.94)))
         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
         .shadow(color: .black.opacity(0.42), radius: 12, y: 4)
+    }
+}
+
+// MARK: - Floating Countdown HUD State & View
+
+@Observable
+@MainActor
+private final class CountdownOverlayState {
+    var model: CountdownState
+
+    init(initial: CountdownState) {
+        self.model = initial
+    }
+
+    func tick() -> CountdownTickOutcome {
+        model.tick()
+    }
+}
+
+private struct CountdownOverlayView: View {
+    @Environment(\.uiTheme) private var theme
+    let state: CountdownOverlayState
+    let onCancel: @MainActor () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .stroke(theme.borderSubtle, lineWidth: 3.5)
+                    .frame(width: 104, height: 104)
+
+                Circle()
+                    .trim(from: 0, to: state.model.progress)
+                    .stroke(theme.accent, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 104, height: 104)
+                    .animation(.easeInOut(duration: 0.25), value: state.model.remainingSeconds)
+
+                Text(state.model.displayLabel)
+                    .font(.system(size: 56, weight: .bold).monospacedDigit())
+                    .foregroundStyle(theme.textPrimary)
+                    .contentTransition(.numericText(countsDown: true))
+                    .animation(.easeOut(duration: 0.18), value: state.model.remainingSeconds)
+            }
+
+            Button(action: onCancel) {
+                Text("Esc to cancel")
+                    .font(theme.monoFont(10.5))
+                    .foregroundStyle(theme.textMuted)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel countdown")
+        }
+        .frame(width: 176, height: 176)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
     }
 }
 
