@@ -159,12 +159,24 @@ final class FerroCaptureAppModel {
     var aiPrompt: String = ""
     var aiProviderLabel: String = "Offline Vision & Regex"
     var probedAiProviders: [AcpProbedProvider] = []
-    var lastAiUserPrompt: String = "Sanitize real customer names and secrets in the screenshot for our docs, then turn the walkthrough video into a clean step-by-step SOP guide."
+    var lastAiUserPrompt: String = ""
     var aiReasoningSummary: String = "Reasoning (local)   ✓ redact_scan_pii   ✓ studio_sanitize_demo   ✓ video_generate_sop"
-    var aiSummaryText: String = "Select an offline helper or ask a question about the active capture. Review approval-gated proposals before applying."
+    var aiSummaryText: String = "Select a starter action below or ask a question about the active capture. Review approval-gated proposals before applying."
     var demoSanitizerApplied: Bool = false
     let aiDraft = AiStreamingDraft()
     private var activeAiTask: Task<Void, Never>?
+    private var activeAiRunId: UUID?
+
+    var selectedAiProvider: AcpProbedProvider? {
+        if let exact = probedAiProviders.first(where: { $0.effectiveDisplayName == aiProviderLabel }) {
+            return exact
+        }
+        return probedAiProviders.first(where: { $0.isAvailable && $0.descriptor.transport == .localDeterministic })
+    }
+
+    var aiComposerFooterNote: String {
+        AiComposerPolicy.footerNote(offlineOnly: aiOfflineOnly, provider: selectedAiProvider)
+    }
 
     var availableAiProviderLabels: [String] {
         if probedAiProviders.isEmpty {
@@ -1493,29 +1505,154 @@ final class FerroCaptureAppModel {
     }
 
     func approveDemoSanitizer() {
-        let proposal = FerroCaptureProposal(
-            id: "demo-sanitize-active",
-            kind: .demoSanitize,
-            title: "Demo Data Sanitizer",
-            summary: "Swap customer identifiers and blur live secret tokens",
-            changes: ["Acme Corp -> Northwind", "sk-live-•••• -> [blur]", "customer@acme.io -> demo@northwind.test"]
-        )
-        approveProposal(proposal)
+        runDemoSanitizeStudio()
+    }
+
+    func dismissProposal(_ id: String) {
+        let removed = aiDraft.proposals.first(where: { $0.id == id })
+        aiDraft.proposals = AiProposalState.dismiss(id: id, from: aiDraft.proposals)
+        if removed?.kind == .pipeline {
+            pendingPipelineProposal = nil
+        }
+        statusNotice = "Dismissed proposal"
+    }
+
+    func stopAiStream() {
+        activeAiRunId = nil
+        activeAiTask?.cancel()
+        activeAiTask = nil
+        aiDraft.isActive = false
+        aiDraft.traceLabel = "Generation stopped"
+        if aiDraft.visibleText.isEmpty {
+            aiDraft.visibleText = aiSummaryText
+        }
+    }
+
+    func clearAiThread() {
+        activeAiRunId = nil
+        activeAiTask?.cancel()
+        activeAiTask = nil
+        aiDraft.isActive = false
+        aiDraft.visibleText = ""
+        aiDraft.proposals = []
+        aiDraft.traceLabel = aiOfflineOnly ? "Offline deterministic engine ready" : "Live Local / CLI ready"
+        aiSummaryText = "Select a starter action below or ask a question about the active capture. Review approval-gated proposals before applying."
+        aiPrompt = ""
+        lastAiUserPrompt = ""
+        pendingPipelineProposal = nil
+        demoSanitizerApplied = false
+    }
+
+    func triggerProposalStarter(kind: FerroProposalKind) {
+        switch kind {
+        case .demoSanitize:
+            let sourcePath = activeStudioImagePath
+            let fallbackCG = sourcePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
+                ?? ImageStudioRenderer.makePreviewCardImage(width: 960, height: 540)
+            let ocrFallback = vaultEntries.first?.ocrText ?? ""
+            lastAiUserPrompt = "Scan the active capture for emails, secrets, and IP addresses to sanitize for docs."
+            aiDraft.isActive = true
+            aiDraft.traceLabel = "Scanning capture locally with Vision + PiiScanner…"
+            activeAiTask?.cancel()
+            activeAiTask = Task { @MainActor [weak self] in
+                let regions: [DetectedPiiRegion] = await Task.detached(priority: .userInitiated) {
+                    guard let cg = fallbackCG else { return [] }
+                    return (try? CaptureEngine.detectPiiRegions(inCGImage: cg)) ?? []
+                }.value
+                guard !Task.isCancelled, let self else { return }
+                self.aiDraft.isActive = false
+                if let proposal = DemoSanitizer.buildProposal(from: ocrFallback, regions: regions) {
+                    self.aiDraft.proposals.removeAll { $0.kind == .demoSanitize }
+                    self.aiDraft.proposals.append(proposal)
+                    let msg = "Found \(proposal.changes.count) secret/PII hit(s). Review the proposal below before applying."
+                    self.aiDraft.visibleText = msg
+                    self.aiSummaryText = msg
+                    self.aiDraft.traceLabel = "Demo Data Sanitizer proposal ready · Approval required"
+                } else {
+                    let msg = "No secrets or PII detected to sanitize in the active capture."
+                    self.aiDraft.visibleText = msg
+                    self.aiSummaryText = msg
+                    self.aiDraft.traceLabel = "Vision + PiiScanner · 0 findings"
+                    self.statusNotice = msg
+                }
+            }
+
+        case .sopGuide:
+            let kfs = recorder.cursorTelemetry.generateAutoZoomKeyframes() + cursorTelemetry.generateAutoZoomKeyframes()
+            let steps: [String]
+            if !kfs.isEmpty {
+                steps = SopGuideGenerator.steps(from: kfs, appName: "FerroCapture").map(\.instruction)
+            } else {
+                steps = [
+                    "Capture the starting screen or window.",
+                    "Record each interactive action keyframe.",
+                    "Review PII redaction overlays before sharing.",
+                    "Export Markdown SOP guide or upload to your target provider.",
+                ]
+            }
+            let title = activeVideoURL?.deletingPathExtension().lastPathComponent ?? "Workflow SOP Guide"
+            let proposal = FerroCaptureProposal(
+                id: "prop-sop-guide",
+                kind: .sopGuide,
+                title: "\(steps.count)-Step SOP Guide",
+                summary: kfs.isEmpty
+                    ? "Structured walkthrough template ready to copy as Markdown"
+                    : "Generated from \(kfs.count) recorded click telemetry keyframe(s)",
+                changes: steps
+            )
+            lastAiUserPrompt = "Turn the latest walkthrough capture into a step-by-step SOP guide."
+            aiDraft.proposals.removeAll { $0.kind == .sopGuide }
+            aiDraft.proposals.append(proposal)
+            let msg = "Prepared \(proposal.title) for '\(title)'. Review and approve below to copy Markdown."
+            aiDraft.visibleText = msg
+            aiSummaryText = msg
+            aiDraft.traceLabel = "SOP Guide proposal ready · Approval required"
+
+        case .pipeline:
+            buildSamplePipelineProposal()
+
+        case .annotate:
+            runAiAnnotateStudio()
+        }
     }
 
     func approveProposal(_ proposal: FerroCaptureProposal) {
+        if proposal.kind == .demoSanitize {
+            aiDraft.proposals = AiProposalState.dismiss(id: proposal.id, from: aiDraft.proposals)
+            runDemoSanitizeStudio()
+            return
+        }
         let ocr = vaultEntries.first?.ocrText ?? ""
-        let result = ProposalExecutor.execute(
-            proposal,
+        let outcome = AiProposalState.approve(
+            id: proposal.id,
+            in: aiDraft.proposals,
             sourceText: ocr,
             existingShortcuts: Set(hotkeys.bindings.map(\.displayString))
         )
+        aiDraft.proposals = outcome.remaining
+        guard let result = outcome.result else {
+            let direct = ProposalExecutor.execute(
+                proposal,
+                sourceText: ocr,
+                existingShortcuts: Set(hotkeys.bindings.map(\.displayString))
+            )
+            applyProposalResult(direct)
+            return
+        }
+        applyProposalResult(result)
+    }
+
+    private func applyProposalResult(_ result: ProposalExecutionResult) {
         switch result.kind {
         case .demoSanitize:
-            pushUndoSnapshot()
-            studioAnnotations.append(contentsOf: result.suggestedAnnotations)
-            demoSanitizerApplied = true
-            statusNotice = result.statusMessage
+            if result.suggestedAnnotations.isEmpty {
+                statusNotice = "No secrets or PII detected to sanitize"
+            } else {
+                pushUndoSnapshot()
+                studioAnnotations.append(contentsOf: result.suggestedAnnotations)
+                demoSanitizerApplied = true
+                statusNotice = result.statusMessage
+            }
         case .annotate:
             pushUndoSnapshot()
             studioAnnotations.append(contentsOf: result.suggestedAnnotations)
@@ -1536,7 +1673,6 @@ final class FerroCaptureAppModel {
                 navigate("pipelines")
             }
         }
-        aiDraft.proposals.removeAll { $0.id == proposal.id }
     }
 
     func exportSopMarkdown() {
@@ -1562,14 +1698,18 @@ final class FerroCaptureAppModel {
     func submitAiPrompt() {
         let q = aiPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        aiPrompt = ""
         lastAiUserPrompt = q
         aiDraft.isActive = true
         aiDraft.visibleText = ""
         aiDraft.proposals = []
 
-        let selectedProvider = probedAiProviders.first(where: { $0.effectiveDisplayName == aiProviderLabel })
-            ?? probedAiProviders.first(where: { $0.isAvailable && $0.descriptor.transport != .localDeterministic })
-        aiDraft.traceLabel = aiOfflineOnly ? "Offline deterministic engine…" : "Running via \(selectedProvider?.effectiveDisplayName ?? "Offline Vision & Regex")…"
+        let selectedProvider = selectedAiProvider
+        let providerLabel = selectedProvider?.effectiveDisplayName ?? "Offline Vision & Regex"
+        let isAllowed = selectedProvider.map { AiComposerPolicy.isProviderAllowed(provider: $0, offlineOnly: aiOfflineOnly) } ?? false
+        aiDraft.traceLabel = (!isAllowed || aiOfflineOnly && selectedProvider?.descriptor.transport != .ollamaHttp)
+            ? "Offline deterministic engine…"
+            : "Running via \(providerLabel)…"
 
         let ocrContext = vaultEntries.first?.ocrText ?? ""
         let imageURL = activeStudioImagePath.map { URL(fileURLWithPath: $0) }
@@ -1581,8 +1721,16 @@ final class FerroCaptureAppModel {
         let allowProposals = aiProposeMode
         let offlineOnly = aiOfflineOnly
 
+        let runId = UUID()
+        activeAiRunId = runId
         activeAiTask?.cancel()
-        activeAiTask = Task { [weak self] in
+        let onPartial: @Sendable (String) -> Void = { [weak self] partial in
+            Task { @MainActor in
+                guard let self, self.activeAiRunId == runId else { return }
+                self.aiDraft.visibleText = partial
+            }
+        }
+        activeAiTask = Task { @MainActor [weak self] in
             let response = await AiAssistService.runWithProvider(
                 provider: selectedProvider,
                 prompt: q,
@@ -1594,30 +1742,25 @@ final class FerroCaptureAppModel {
                 sampledHex: sampledHex,
                 sopSteps: sopSteps,
                 allowProposals: allowProposals,
-                offlineOnly: offlineOnly
-            ) { partial in
-                Task { @MainActor in
-                    self?.aiDraft.visibleText = partial
-                }
-            }
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard let self else { return }
-                self.aiDraft.isActive = false
-                self.aiDraft.visibleText = response.visibleText
-                self.aiDraft.proposals = response.proposals
-                self.aiSummaryText = response.visibleText
-                self.aiDraft.traceLabel = response.usedOfflineFallback
-                    ? "Offline fallback · 0 bytes sent to cloud"
-                    : "Streamed via \(response.modelLabel) (\(response.transportUsed.displayTag))"
-                if let pipeProposal = response.proposals.first(where: { $0.kind == .pipeline }) {
-                    let executed = ProposalExecutor.execute(
-                        pipeProposal,
-                        sourceText: q,
-                        existingShortcuts: Set(self.hotkeys.bindings.map(\.displayString))
-                    )
-                    self.pendingPipelineProposal = executed.generatedPipeline
-                }
+                offlineOnly: offlineOnly,
+                onPartialVisibleText: onPartial
+            )
+            guard !Task.isCancelled, let self, self.activeAiRunId == runId else { return }
+            self.activeAiRunId = nil
+            self.aiDraft.isActive = false
+            self.aiDraft.visibleText = response.visibleText
+            self.aiDraft.proposals = response.proposals
+            self.aiSummaryText = response.visibleText
+            self.aiDraft.traceLabel = response.usedOfflineFallback
+                ? "Offline fallback · 0 bytes sent to cloud"
+                : "Streamed via \(response.modelLabel) (\(response.transportUsed.displayTag))"
+            if let pipeProposal = response.proposals.first(where: { $0.kind == .pipeline }) {
+                let executed = ProposalExecutor.execute(
+                    pipeProposal,
+                    sourceText: q,
+                    existingShortcuts: Set(self.hotkeys.bindings.map(\.displayString))
+                )
+                self.pendingPipelineProposal = executed.generatedPipeline
             }
         }
     }
@@ -1628,9 +1771,20 @@ final class FerroCaptureAppModel {
             existingShortcuts: Set(hotkeys.bindings.map(\.displayString))
         )
         pendingPipelineProposal = built
-        aiDraft.visibleText = "Proposed pipeline '\(built.name)' bound to \(built.shortcut):\n" + built.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-        aiSummaryText = "Generated conflict-free pipeline proposal '\(built.name)' bound to \(built.shortcut). Review and click Approve & Apply below."
-        aiDraft.traceLabel = "FERRO_PROPOSAL ready · Approval required"
+        let proposal = FerroCaptureProposal(
+            id: "prop-\(built.id)",
+            kind: .pipeline,
+            title: "Build Pipeline: \(built.name)",
+            summary: "Create \(built.steps.count)-step pipeline bound to \(built.shortcut)",
+            changes: built.steps
+        )
+        aiDraft.proposals.removeAll { $0.kind == .pipeline }
+        aiDraft.proposals.append(proposal)
+        lastAiUserPrompt = "Build a pipeline that captures a window, redacts secrets, applies a dark frame, and uploads to OneDrive."
+        let msg = "Generated conflict-free pipeline proposal '\(built.name)' bound to \(built.shortcut). Review and approve below."
+        aiDraft.visibleText = msg
+        aiSummaryText = msg
+        aiDraft.traceLabel = "Pipeline proposal ready · Approval required"
     }
 
     func approvePendingPipeline() {
@@ -1995,6 +2149,35 @@ final class FerroCaptureAppModel {
         studioAnnotations.append(ann)
         selectedAnnotationId = ann.id
         statusNotice = "Added \(kind.rawValue) layer (\(studioAnnotations.count) total)"
+    }
+
+    func runDemoSanitizeStudio() {
+        let sourcePath = activeStudioImagePath
+        let fallbackCG = sourcePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
+            ?? ImageStudioRenderer.makePreviewCardImage(width: 960, height: 540)
+        guard let cg = fallbackCG else {
+            statusNotice = "No image available to sanitize"
+            return
+        }
+        statusNotice = "Scanning capture locally for demo sanitization…"
+        Task { @MainActor [weak self] in
+            let regions = await Task.detached(priority: .userInitiated) {
+                (try? CaptureEngine.detectPiiRegions(inCGImage: cg)) ?? []
+            }.value
+            guard let self else { return }
+            if regions.isEmpty {
+                self.statusNotice = "No secrets or PII detected to sanitize"
+                return
+            }
+            let replacements = DemoSanitizer.buildAnnotations(from: regions)
+            self.pushUndoSnapshot()
+            self.studioAnnotations.append(contentsOf: replacements)
+            if let lastId = replacements.last?.id {
+                self.selectedAnnotationId = lastId
+            }
+            self.demoSanitizerApplied = true
+            self.statusNotice = "Sanitized \(replacements.count) detected PII/secret region(s) locally"
+        }
     }
 
     func autoRedactStudioSecrets() {

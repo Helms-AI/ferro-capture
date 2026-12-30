@@ -28,7 +28,7 @@
     "kind": "command",
     "command": "bash scripts/ratchet-completeness.sh",
     "baseline": 30,
-    "currentCeiling": 10,
+    "currentCeiling": 7,
     "target": 0
   },
   "adapter": {
@@ -184,11 +184,15 @@
         "Add VideoLiveTests verifying dynamic reframe crop, bitrate sizing, and real source dimension handling"
       ],
       "expectedCeiling": 7,
-      "status": "in_progress",
+      "status": "merged",
       "branch": "feat/slice-07-video-studio-complete",
       "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-07-video-studio-complete",
       "workerName": "r-slice-07",
-      "startedAt": "2026-12-30T01:42:44.251549Z"
+      "prNumber": 8,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/8",
+      "actualAfter": 7,
+      "startedAt": "2026-12-30T01:42:44.251549Z",
+      "mergedAt": "2026-12-30T01:52:11.703792Z"
     },
     {
       "id": "slice-08-ai-studio-streaming-and-proposals",
@@ -202,7 +206,11 @@
         "Add FerroCaptureAcpTests covering live proposal rendering state transitions and offline-only guard"
       ],
       "expectedCeiling": 4,
-      "status": "pending"
+      "status": "in_progress",
+      "branch": "feat/slice-08-ai-studio-streaming-and-proposals",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-08-ai-studio-streaming-and-proposals",
+      "workerName": "r-slice-08",
+      "startedAt": "2026-12-30T01:52:21.351889Z"
     },
     {
       "id": "slice-09-vault-and-pipeline-builder",
@@ -232,5 +240,5 @@
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T01:42:44.251549Z"
+  "updatedAt": "2026-12-30T01:52:21.351889Z"
 }
