@@ -293,7 +293,7 @@ final class TrayMenuController: NSObject {
         startWindowLifecycleObserver()
     }
 
-    nonisolated deinit {
+    deinit {
         auditWatcher.stop()
         windowObserverBox.remove()
     }
