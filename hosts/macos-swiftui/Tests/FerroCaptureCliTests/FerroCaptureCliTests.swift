@@ -198,4 +198,215 @@ final class FerroCaptureCliTests: XCTestCase {
         let badTrim = dispatcher.dispatch(command: "video-silence-trim", args: ["path": tmpDir.appendingPathComponent("missing.mp4").path, "out": tmpDir.appendingPathComponent("out.mp4").path])
         XCTAssertFalse(badTrim.ok)
     }
+
+    func testLoadPolicyMissingCorruptAndInvalidTypeDefaultFailClosed() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-policy-missing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let expectedFailClosed = McpPolicyConfig(
+            autoRedactPii: true,
+            pulseTrayOnActivity: true,
+            allowUpload: false,
+            allowAv: false
+        )
+
+        // Missing file -> fail-closed
+        XCTAssertEqual(McpPolicyGuard.loadPolicy(from: tmpDir), expectedFailClosed)
+
+        // Corrupt JSON -> fail-closed
+        let policyFile = McpPolicyGuard.policyURL(in: tmpDir)
+        try Data("{not valid json".utf8).write(to: policyFile)
+        XCTAssertEqual(McpPolicyGuard.loadPolicy(from: tmpDir), expectedFailClosed)
+
+        // Wrong field type -> fail-closed
+        try Data(#"{"allowUpload":"true","allowAv":false}"#.utf8).write(to: policyFile)
+        XCTAssertEqual(McpPolicyGuard.loadPolicy(from: tmpDir), expectedFailClosed)
+    }
+
+    func testLoadPolicyHonorsPersistedValuesAndPartialDefaults() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-policy-persist-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let policyFile = McpPolicyGuard.policyURL(in: tmpDir)
+
+        // Full persisted policy
+        let persisted = McpPolicyConfig(
+            autoRedactPii: false,
+            pulseTrayOnActivity: false,
+            allowUpload: true,
+            allowAv: true
+        )
+        try JSONEncoder().encode(persisted).write(to: policyFile)
+        XCTAssertEqual(McpPolicyGuard.loadPolicy(from: tmpDir), persisted)
+
+        // Partial JSON: omitted fields fall back to fail-closed defaults
+        try Data(#"{"allowUpload":true}"#.utf8).write(to: policyFile)
+        XCTAssertEqual(
+            McpPolicyGuard.loadPolicy(from: tmpDir),
+            McpPolicyConfig(autoRedactPii: true, pulseTrayOnActivity: true, allowUpload: true, allowAv: false)
+        )
+
+        // Partial JSON disabling auto-redact only
+        try Data(#"{"autoRedactPii":false}"#.utf8).write(to: policyFile)
+        XCTAssertEqual(
+            McpPolicyGuard.loadPolicy(from: tmpDir),
+            McpPolicyConfig(autoRedactPii: false, pulseTrayOnActivity: true, allowUpload: false, allowAv: false)
+        )
+    }
+
+    func testResolveProcessPolicyCliFlagOverridePrecedence() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-policy-precedence-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let policyFile = McpPolicyGuard.policyURL(in: tmpDir)
+
+        // Baseline restrictive policy with pulseTrayOnActivity disabled
+        let restrictive = McpPolicyConfig(
+            autoRedactPii: true,
+            pulseTrayOnActivity: false,
+            allowUpload: false,
+            allowAv: false
+        )
+        try JSONEncoder().encode(restrictive).write(to: policyFile)
+
+        // No flags -> exact persisted policy
+        XCTAssertEqual(McpPolicyGuard.resolveProcessPolicy(stateDirectory: tmpDir), restrictive)
+
+        // Individual flag overrides leave unrelated fields intact
+        XCTAssertEqual(
+            McpPolicyGuard.resolveProcessPolicy(stateDirectory: tmpDir, allowUploadFlag: true),
+            McpPolicyConfig(autoRedactPii: true, pulseTrayOnActivity: false, allowUpload: true, allowAv: false)
+        )
+        XCTAssertEqual(
+            McpPolicyGuard.resolveProcessPolicy(stateDirectory: tmpDir, allowAvFlag: true),
+            McpPolicyConfig(autoRedactPii: true, pulseTrayOnActivity: false, allowUpload: false, allowAv: true)
+        )
+        XCTAssertEqual(
+            McpPolicyGuard.resolveProcessPolicy(stateDirectory: tmpDir, noAutoRedactPiiFlag: true),
+            McpPolicyConfig(autoRedactPii: false, pulseTrayOnActivity: false, allowUpload: false, allowAv: false)
+        )
+
+        // All override flags combined
+        XCTAssertEqual(
+            McpPolicyGuard.resolveProcessPolicy(
+                stateDirectory: tmpDir,
+                allowUploadFlag: true,
+                allowAvFlag: true,
+                noAutoRedactPiiFlag: true
+            ),
+            McpPolicyConfig(autoRedactPii: false, pulseTrayOnActivity: false, allowUpload: true, allowAv: true)
+        )
+
+        // Absent flags do NOT revoke persisted permissive settings
+        let permissive = McpPolicyConfig(
+            autoRedactPii: false,
+            pulseTrayOnActivity: true,
+            allowUpload: true,
+            allowAv: true
+        )
+        try JSONEncoder().encode(permissive).write(to: policyFile)
+        XCTAssertEqual(McpPolicyGuard.resolveProcessPolicy(stateDirectory: tmpDir), permissive)
+    }
+
+    func testCliArgsParsingAndPersistedPolicyResolution() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-cli-args-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let persisted = McpPolicyConfig(
+            autoRedactPii: true,
+            pulseTrayOnActivity: false,
+            allowUpload: false,
+            allowAv: true
+        )
+        try JSONEncoder().encode(persisted).write(to: McpPolicyGuard.policyURL(in: tmpDir))
+
+        let parsed = FerroCaptureCliArgs.parse([
+            "mcp",
+            "--vault-root", tmpDir.path,
+            "--allow-upload",
+            "--no-auto-redact-pii",
+        ])
+        XCTAssertEqual(parsed.positional, ["mcp"])
+        XCTAssertEqual(parsed.flags["vault-root"], tmpDir.path)
+        XCTAssertTrue(parsed.allowUploadFlag)
+        XCTAssertFalse(parsed.allowAvFlag)
+        XCTAssertTrue(parsed.noAutoRedactPiiFlag)
+
+        let resolved = McpPolicyGuard.resolveProcessPolicy(
+            stateDirectory: parsed.resolvedStateDirectory(),
+            allowUploadFlag: parsed.allowUploadFlag,
+            allowAvFlag: parsed.allowAvFlag,
+            noAutoRedactPiiFlag: parsed.noAutoRedactPiiFlag
+        )
+        XCTAssertEqual(
+            resolved,
+            McpPolicyConfig(autoRedactPii: false, pulseTrayOnActivity: false, allowUpload: true, allowAv: true)
+        )
+    }
+
+    func testMcpToolCallArgumentsCannotOverrideProcessPolicy() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-mcp-injection-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let strictPolicy = McpPolicyConfig(
+            autoRedactPii: true,
+            pulseTrayOnActivity: true,
+            allowUpload: false,
+            allowAv: false
+        )
+        try JSONEncoder().encode(strictPolicy).write(to: McpPolicyGuard.policyURL(in: tmpDir))
+
+        let resolved = McpPolicyGuard.resolveProcessPolicy(stateDirectory: tmpDir)
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: resolved)
+        let server = McpServer(dispatcher: dispatcher)
+
+        // Upload arg injection blocked
+        let uploadOut = try XCTUnwrap(server.handleLine(
+            #"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"storage_upload","arguments":{"provider":"google-drive","id":"v-1","allowUpload":true,"allow_upload":true,"--allow-upload":true,"autoRedactPii":false}}}"#
+        ))
+        let uploadObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(uploadOut.utf8)) as? [String: Any])
+        let uploadResult = try XCTUnwrap(uploadObj["result"] as? [String: Any])
+        XCTAssertEqual(uploadResult["isError"] as? Bool, true)
+        XCTAssertTrue(uploadOut.contains("POLICY_UPLOAD_DISABLED"))
+
+        // AV arg injection blocked
+        let avOut = try XCTUnwrap(server.handleLine(
+            #"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"record_start","arguments":{"mic":true,"camera":true,"allowAv":true,"allow_av":true,"--allow-av":true}}}"#
+        ))
+        let avObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(avOut.utf8)) as? [String: Any])
+        let avResult = try XCTUnwrap(avObj["result"] as? [String: Any])
+        XCTAssertEqual(avResult["isError"] as? Bool, true)
+        XCTAssertTrue(avOut.contains("POLICY_AV_DISABLED"))
+
+        // Status call with injected policy overrides still reports immutable host policy
+        let statusOut = try XCTUnwrap(server.handleLine(
+            #"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"capture_status","arguments":{"allowUpload":true,"allowAv":true,"autoRedactPii":false,"no-auto-redact-pii":true,"--no-auto-redact-pii":true}}}"#
+        ))
+        let statusObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(statusOut.utf8)) as? [String: Any])
+        let statusResult = try XCTUnwrap(statusObj["result"] as? [String: Any])
+        XCTAssertEqual(statusResult["isError"] as? Bool, false)
+        let contentArr = try XCTUnwrap(statusResult["content"] as? [[String: Any]])
+        let innerText = try XCTUnwrap(contentArr.first?["text"] as? String)
+        let innerObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(innerText.utf8)) as? [String: Any])
+        let innerData = try XCTUnwrap(innerObj["data"] as? [String: Any])
+        let reportedPolicy = try XCTUnwrap(innerData["policy"] as? [String: Any])
+        XCTAssertEqual(reportedPolicy["allowUpload"] as? Bool, false)
+        XCTAssertEqual(reportedPolicy["allowAv"] as? Bool, false)
+        XCTAssertEqual(reportedPolicy["autoRedactPii"] as? Bool, true)
+        XCTAssertEqual(reportedPolicy["pulseTrayOnActivity"] as? Bool, true)
+
+        // Verify persisted audit.jsonl contains valid JSONL with harness == "MCP"
+        let rawAudit = try String(contentsOf: tmpDir.appendingPathComponent("audit.jsonl"), encoding: .utf8)
+        XCTAssertTrue(rawAudit.contains("\"harness\":\"MCP\""))
+    }
 }
