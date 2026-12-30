@@ -20,6 +20,7 @@ mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 
 cp "$PKG/.build/release/FerroCapture" "$CONTENTS/MacOS/FerroCapture"
 cp "$ROOT/.build/ferro-capture-core" "$CONTENTS/Resources/ferro-capture-core"
+cp "$PKG/.build/release/ferro-capture" "$CONTENTS/Resources/ferro-capture"
 cp "$ROOT/branding/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 if [ -d "$PKG/.build/release/FerroCapture_FerroCapture.bundle" ]; then
   cp -R "$PKG/.build/release/FerroCapture_FerroCapture.bundle" "$CONTENTS/Resources/"
@@ -27,7 +28,7 @@ fi
 
 # Refresh universal plugin macOS runtime binary
 cp "$PKG/.build/release/ferro-capture" "$ROOT/plugin/runtime/ferro-capture-macos-arm64"
-chmod +x "$ROOT/plugin/runtime/ferro-capture-macos-arm64" "$CONTENTS/MacOS/FerroCapture" "$CONTENTS/Resources/ferro-capture-core"
+chmod +x "$ROOT/plugin/runtime/ferro-capture-macos-arm64" "$CONTENTS/MacOS/FerroCapture" "$CONTENTS/Resources/ferro-capture-core" "$CONTENTS/Resources/ferro-capture"
 
 cat > "$CONTENTS/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

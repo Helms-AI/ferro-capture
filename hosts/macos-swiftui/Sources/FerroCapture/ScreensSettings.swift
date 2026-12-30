@@ -372,12 +372,12 @@ struct SettingsShellScreen: View {
                                     Text("Default")
                                         .font(.system(size: 11.5, weight: .medium))
                                         .foregroundStyle(theme.textMuted)
-                                        .frame(width: 84, alignment: .center)
+                                        .frame(width: 100, alignment: .center)
                                 } else {
                                     FerroActionButton(title: "Set Default", height: 26, fullWidth: true) {
                                         model.setDefaultProvider(p.id)
                                     }
-                                    .frame(width: 84)
+                                    .frame(width: 100)
                                 }
                             }
 

@@ -4,7 +4,7 @@
   "title": "FerroCapture 100% Live Implementation \u0026 Zero-Config OAuth",
   "goal": "Complete every remaining screen action, settings tab persistence, zero-config public desktop OAuth for all 9 storage providers, live streaming AI Studio, interactive Pipeline Builder, Vault management, and cross-platform CI until ratchet completeness count reaches 0.",
   "targetArchitecture": "100% live macOS SwiftUI 6 host + pure-Ferro MVU core + build-time injected public desktop OAuth (RFC 8252 PKCE + loopback, zero end-user config) across all 9 storage providers + persisted AppSettingsStore + real streaming multi-transport AI + interactive Pipeline Builder + GitFlow develop branch + macOS/Linux/Windows CI.",
-  "status": "active",
+  "status": "completed",
   "decisions": [
     {
       "topic": "OAuth app credentials for public desktop users",
@@ -248,13 +248,17 @@
         "Verify scripts/ratchet-completeness.sh outputs 0, run swift test + Linux unittest + 3-target ferro build + live ferro-desktop 12-screen E2E, and lock ratchet ceiling at 0"
       ],
       "expectedCeiling": 0,
-      "status": "in_progress",
+      "status": "merged",
       "branch": "feat/slice-10-crossplatform-ci-zero-lock",
       "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-10-crossplatform-ci-zero-lock",
       "workerName": "r-slice-10",
-      "startedAt": "2026-12-30T02:05:34.887841Z"
+      "prNumber": 11,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/11",
+      "actualAfter": 0,
+      "startedAt": "2026-12-30T02:05:34.887841Z",
+      "mergedAt": "2026-12-30T02:15:41.927291Z"
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T02:05:34.887841Z"
+  "updatedAt": "2026-12-30T02:15:41.927291Z"
 }
