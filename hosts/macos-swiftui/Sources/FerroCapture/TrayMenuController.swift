@@ -417,7 +417,7 @@ final class TrayMenuController: NSObject {
 
     func rebuildMenu() {
         guard let model else { return }
-        hotkeyManager.register(registry: model.hotkeys)
+        hotkeyManager.register(registry: model.hotkeys, pipelines: model.pipelines)
 
         let menu = NSMenu()
         let providerName = model.providers.first { $0.id == model.defaultProvider }?.displayName ?? "OneDrive"

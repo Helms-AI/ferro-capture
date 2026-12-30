@@ -409,7 +409,7 @@ final class FerroCaptureAppModel {
         loadPersistedPolicy(from: stateDir)
         loadPersistedHotkeys(from: stateDir)
         loadPersistedPipelines(from: stateDir)
-        GlobalHotkeyManager.shared.register(registry: hotkeys)
+        reregisterGlobalHotkeys()
         reloadAuditLog()
         bootCoreBridge()
 
@@ -869,6 +869,10 @@ final class FerroCaptureAppModel {
     }
 
     func navigate(_ screen: String) {
+        if (recordingHotkeyAction != nil || recordingPipelineHotkeyId != nil),
+           screen != "settings_hotkeys" && screen != "pipelines" {
+            cancelHotkeyCapture()
+        }
         activeScreen = screen
         if screen == "settings_mcp" {
             reloadAuditLog()
