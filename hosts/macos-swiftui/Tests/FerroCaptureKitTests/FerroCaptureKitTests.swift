@@ -576,7 +576,9 @@ final class FerroCaptureKitTests: XCTestCase {
             secretStore: secrets,
             connectionStore: ProviderConnectionStore(stateDirectory: tmpDir),
             http: RefreshMockHTTP(),
-            browserOpener: { _ in true }
+            browserOpener: { _ in true },
+            plistApps: [:],
+            environment: ["FERRO_OAUTH_GOOGLE_CLIENT_ID": "test-google-client-id"]
         )
 
         let now = Date(timeIntervalSince1970: 1_798_560_000)
@@ -814,5 +816,273 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertTrue(["webp", "heic", "jpg"].contains(webpOut.fileExtension))
         XCTAssertTrue(webpOut.finalURL.lastPathComponent.hasSuffix(".\(webpOut.fileExtension)"))
         XCTAssertGreaterThan(webpOut.data.count, 100)
+    }
+
+    // MARK: - Slice 03: Zero-Config OAuth Foundation
+
+    func testNoFakeOAuthPlaceholderClientIdsRemain() {
+        let forbidden: Set<String> = [
+            "ferro-capture-google.apps.googleusercontent.com",
+            "ferro-capture-msgraph-app-id",
+            "ferro-capture-dropbox-app-key",
+            "ferro-capture-box-client-id",
+        ]
+        for provider in StorageProviderCatalog.defaultProviders(isAppleOS: true) {
+            if let cid = provider.defaultClientId {
+                XCTAssertFalse(forbidden.contains(cid), "Fake placeholder client ID remains on \(provider.id.rawValue)")
+                XCTAssertTrue(cid.isEmpty, "OAuth providers must not ship hardcoded client IDs")
+            }
+        }
+        // Unconfigured provider must not produce a broken authorization URL
+        let gdrive = StorageProviderCatalog.provider(for: .googleDrive)!
+        let resolved = OAuthAppConfig.resolve(
+            for: .googleDrive,
+            customClientId: nil,
+            customClientSecret: nil,
+            plistApps: [:],
+            environment: [:]
+        )
+        XCTAssertNil(resolved)
+        let missingErr = OAuthAppConfig.missingConfigError(for: gdrive)
+        XCTAssertTrue(missingErr.localizedDescription.contains("FERRO_OAUTH_GOOGLE_CLIENT_ID"))
+        XCTAssertTrue(missingErr.localizedDescription.contains("OAUTH_APP_REGISTRATION.md"))
+    }
+
+    func testOAuthAppConfigPriorityResolution() {
+        let plistApps: [String: OAuthAppEntry] = [
+            "google": OAuthAppEntry(clientId: "plist-google-id", clientSecret: "plist-google-sec"),
+            "onedrive": OAuthAppEntry(clientId: "plist-od-id", clientSecret: nil),
+        ]
+        let env: [String: String] = [
+            "FERRO_OAUTH_GOOGLE_CLIENT_ID": "env-google-id",
+            "FERRO_OAUTH_GOOGLE_CLIENT_SECRET": "env-google-sec",
+            "FERRO_OAUTH_DROPBOX_CLIENT_ID": "env-db-id",
+            "FERRO_OAUTH_DROPBOX_CLIENT_SECRET": "env-db-sec",
+            "FERRO_OAUTH_BOX_CLIENT_ID": "   ",
+        ]
+
+        // 1. User BYO override wins over plist & env
+        let overrideCreds = OAuthAppConfig.resolve(
+            for: .googleDrive,
+            customClientId: "  user-google-id  ",
+            customClientSecret: "  user-google-sec  ",
+            plistApps: plistApps,
+            environment: env
+        )
+        XCTAssertEqual(overrideCreds?.clientId, "user-google-id")
+        XCTAssertEqual(overrideCreds?.clientSecret, "user-google-sec")
+        XCTAssertEqual(overrideCreds?.source, .userOverride)
+
+        // 2. Bundle Info.plist wins over env (and Google Photos shares Google key)
+        let plistCreds = OAuthAppConfig.resolve(
+            for: .googlePhotos,
+            customClientId: "   ",
+            customClientSecret: nil,
+            plistApps: plistApps,
+            environment: env
+        )
+        XCTAssertEqual(plistCreds?.clientId, "plist-google-id")
+        XCTAssertEqual(plistCreds?.clientSecret, "plist-google-sec")
+        XCTAssertEqual(plistCreds?.source, .bundleInfoPlist)
+
+        // 3. Env fallback when neither override nor plist is present
+        let envCreds = OAuthAppConfig.resolve(
+            for: .dropbox,
+            customClientId: nil,
+            customClientSecret: nil,
+            plistApps: plistApps,
+            environment: env
+        )
+        XCTAssertEqual(envCreds?.clientId, "env-db-id")
+        XCTAssertEqual(envCreds?.clientSecret, "env-db-sec")
+        XCTAssertEqual(envCreds?.source, .environment)
+
+        // 4. Whitespace-only env value resolves to nil
+        let boxCreds = OAuthAppConfig.resolve(
+            for: .box,
+            customClientId: nil,
+            customClientSecret: nil,
+            plistApps: plistApps,
+            environment: env
+        )
+        XCTAssertNil(boxCreds)
+
+        // 5. extractPlistApps parses nested Info.plist dictionary safely
+        let extracted = OAuthAppConfig.extractPlistApps(from: [
+            OAuthAppConfig.infoPlistKey: [
+                "box": ["clientId": "plist-box-id", "clientSecret": "plist-box-sec"],
+                "onedrive": ["clientId": "plist-od-id", "clientSecret": "   "],
+            ]
+        ])
+        XCTAssertEqual(extracted["box"]?.clientId, "plist-box-id")
+        XCTAssertEqual(extracted["box"]?.clientSecret, "plist-box-sec")
+        XCTAssertEqual(extracted["onedrive"]?.clientId, "plist-od-id")
+        XCTAssertNil(extracted["onedrive"]?.clientSecret)
+    }
+
+    func testOAuthLoopbackServerPreferredPortAndFallback() throws {
+        // Bind an ephemeral port first to learn a free port, then test preferredPort binding + busy fallback
+        let probe = OAuthLoopbackServer()
+        let freePort = try probe.start(preferredPort: nil)
+        XCTAssertGreaterThan(freePort, 0)
+        probe.stop()
+
+        let primary = OAuthLoopbackServer()
+        let boundPreferred = try primary.start(preferredPort: UInt16(freePort))
+        defer { primary.stop() }
+        XCTAssertEqual(boundPreferred, freePort)
+
+        // Busy preferred port falls back cleanly to a different ephemeral port
+        let fallback = OAuthLoopbackServer()
+        let fallbackPort = try fallback.start(preferredPort: UInt16(freePort))
+        defer { fallback.stop() }
+        XCTAssertGreaterThan(fallbackPort, 0)
+        XCTAssertNotEqual(fallbackPort, freePort)
+    }
+
+    func testOAuthClientSecretInTokenExchangeAndRefresh() async throws {
+        final class RecordingHTTP: HTTPTransport, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _bodies: [String] = []
+            var bodies: [String] { lock.withLock { _bodies } }
+
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let body = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                lock.withLock { _bodies.append(body) }
+                let json = #"{"access_token":"tok-abc","refresh_token":"ref-abc","token_type":"Bearer","expires_in":3600}"#
+                let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data(json.utf8), resp)
+            }
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-secret-oauth-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let secrets = InMemorySecretStore()
+        let connections = ProviderConnectionStore(stateDirectory: tmpDir)
+        let http = RecordingHTTP()
+        let orch = OAuthPkceOrchestrator(
+            secretStore: secrets,
+            connectionStore: connections,
+            http: http,
+            browserOpener: { _ in true },
+            plistApps: [:],
+            environment: [
+                "FERRO_OAUTH_GOOGLE_CLIENT_ID": "env-gid",
+                "FERRO_OAUTH_GOOGLE_CLIENT_SECRET": "env-gsecret-42",
+            ]
+        )
+
+        let tokenURL = try XCTUnwrap(URL(string: "https://oauth2.googleapis.com/token"))
+        // Without clientSecret: body must NOT contain client_secret
+        _ = try await orch.exchangeCodeForToken(
+            tokenURL: tokenURL,
+            clientId: "cid-public",
+            code: "code-1",
+            redirectURI: "http://127.0.0.1:49001/callback",
+            codeVerifier: "verifier-1",
+            clientSecret: nil
+        )
+        XCTAssertFalse(http.bodies[0].contains("client_secret="))
+
+        // With clientSecret: body MUST contain client_secret
+        _ = try await orch.exchangeCodeForToken(
+            tokenURL: tokenURL,
+            clientId: "cid-conf",
+            code: "code-2",
+            redirectURI: "http://127.0.0.1:49001/callback",
+            codeVerifier: "verifier-2",
+            clientSecret: "sec-value-99"
+        )
+        XCTAssertTrue(http.bodies[1].contains("client_secret=sec-value-99"))
+
+        // Refresh picks up env client_secret
+        let now = Date(timeIntervalSince1970: 1_798_560_000)
+        try orch.saveTokenBundle(
+            OAuthTokenBundle(
+                accessToken: "old",
+                refreshToken: "ref-old",
+                expiresAtISO: FastTimestamp.iso8601UTC(now.addingTimeInterval(-10))
+            ),
+            for: .googleDrive
+        )
+        _ = try await orch.refreshTokenIfNeeded(for: .googleDrive, skewSeconds: 60, now: now)
+        XCTAssertTrue(http.bodies[2].contains("client_id=env-gid"))
+        XCTAssertTrue(http.bodies[2].contains("client_secret=env-gsecret-42"))
+
+        // Custom OAuth override keeps client secret strictly in SecretStore (never in provider-connections.json)
+        let byoSecret = "BYO_OAUTH_SECRET_NEVER_IN_JSON"
+        try orch.saveCustomOAuthOverride(for: .box, clientId: "byo-box-id", clientSecret: byoSecret)
+        XCTAssertEqual(orch.readCustomOAuthClientId(for: .box), "byo-box-id")
+        XCTAssertEqual(orch.readCustomOAuthClientSecret(for: .box), byoSecret)
+        let connFile = tmpDir.appendingPathComponent("provider-connections.json")
+        if let json = try? String(contentsOf: connFile, encoding: .utf8) {
+            XCTAssertFalse(json.contains(byoSecret))
+        }
+        orch.clearCustomOAuthOverride(for: .box)
+        XCTAssertNil(orch.readCustomOAuthClientId(for: .box))
+        XCTAssertNil(orch.readCustomOAuthClientSecret(for: .box))
+    }
+
+    func testOAuthRealAccountIdentityParsingAndFallback() async throws {
+        // Direct parser checks across all 5 OAuth providers
+        let gdData = Data(#"{"user":{"displayName":"Ada Lovelace","emailAddress":"ada@helms.ai"}}"#.utf8)
+        XCTAssertEqual(OAuthPkceOrchestrator.parseAccountIdentity(providerId: .googleDrive, data: gdData), "Ada Lovelace (ada@helms.ai)")
+
+        let gpData = Data(#"{"name":"Ada L","email":"ada@gmail.com"}"#.utf8)
+        XCTAssertEqual(OAuthPkceOrchestrator.parseAccountIdentity(providerId: .googlePhotos, data: gpData), "Ada L (ada@gmail.com)")
+
+        let odData = Data(#"{"displayName":"Grace Hopper","userPrincipalName":"grace@contoso.com"}"#.utf8)
+        XCTAssertEqual(OAuthPkceOrchestrator.parseAccountIdentity(providerId: .oneDrive, data: odData), "Grace Hopper (grace@contoso.com)")
+
+        let dbData = Data(#"{"email":"alan@example.org","name":{"display_name":"Alan Turing"}}"#.utf8)
+        XCTAssertEqual(OAuthPkceOrchestrator.parseAccountIdentity(providerId: .dropbox, data: dbData), "Alan Turing (alan@example.org)")
+
+        let boxData = Data(#"{"name":"Katherine Johnson","login":"kj@nasa.gov"}"#.utf8)
+        XCTAssertEqual(OAuthPkceOrchestrator.parseAccountIdentity(providerId: .box, data: boxData), "Katherine Johnson (kj@nasa.gov)")
+
+        // Mocked HTTP fetch: success vs offline error fallback
+        final class ProfileMockHTTP: HTTPTransport, @unchecked Sendable {
+            let status: Int
+            let body: String
+            init(status: Int, body: String) { self.status = status; self.body = body }
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let resp = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+                return (Data(body.utf8), resp)
+            }
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-identity-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let okOrch = OAuthPkceOrchestrator(
+            secretStore: InMemorySecretStore(),
+            connectionStore: ProviderConnectionStore(stateDirectory: tmpDir),
+            http: ProfileMockHTTP(status: 200, body: #"{"user":{"displayName":"Ryan","emailAddress":"ryan@helms.ai"}}"#),
+            browserOpener: { _ in true },
+            plistApps: [:],
+            environment: [:]
+        )
+        let okIdentity = await okOrch.fetchAccountIdentity(
+            providerId: .googleDrive,
+            token: OAuthTokenBundle(accessToken: "tok")
+        )
+        XCTAssertEqual(okIdentity, "Ryan (ryan@helms.ai)")
+
+        let failOrch = OAuthPkceOrchestrator(
+            secretStore: InMemorySecretStore(),
+            connectionStore: ProviderConnectionStore(stateDirectory: tmpDir),
+            http: ProfileMockHTTP(status: 503, body: ""),
+            browserOpener: { _ in true },
+            plistApps: [:],
+            environment: [:]
+        )
+        let failIdentity = await failOrch.fetchAccountIdentity(
+            providerId: .googleDrive,
+            token: OAuthTokenBundle(accessToken: "tok")
+        )
+        XCTAssertNil(failIdentity)
     }
 }

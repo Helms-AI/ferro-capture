@@ -330,6 +330,136 @@ public enum StorageError: LocalizedError, Sendable, Equatable {
     }
 }
 
+// MARK: - Zero-Config OAuth App Credential Resolution
+
+public enum OAuthCredentialSource: String, Sendable, Equatable {
+    case userOverride = "User Override"
+    case bundleInfoPlist = "Bundled App"
+    case environment = "Environment"
+}
+
+public struct OAuthAppEntry: Sendable, Equatable {
+    public let clientId: String
+    public let clientSecret: String?
+
+    public init(clientId: String, clientSecret: String? = nil) {
+        self.clientId = clientId
+        self.clientSecret = clientSecret
+    }
+}
+
+public struct OAuthAppCredentials: Sendable, Equatable {
+    public let clientId: String
+    public let clientSecret: String?
+    public let source: OAuthCredentialSource
+
+    public init(clientId: String, clientSecret: String? = nil, source: OAuthCredentialSource) {
+        self.clientId = clientId
+        self.clientSecret = clientSecret
+        self.source = source
+    }
+}
+
+public enum OAuthAppConfig: Sendable {
+    public static let infoPlistKey = "FerroOAuthApps"
+
+    public static func plistKey(for providerId: StorageProviderId) -> String? {
+        switch providerId {
+        case .googleDrive, .googlePhotos: return "google"
+        case .oneDrive: return "onedrive"
+        case .dropbox: return "dropbox"
+        case .box: return "box"
+        case .local, .icloud, .nextcloud, .s3: return nil
+        }
+    }
+
+    public static func envClientIdKey(for providerId: StorageProviderId) -> String? {
+        switch providerId {
+        case .googleDrive, .googlePhotos: return "FERRO_OAUTH_GOOGLE_CLIENT_ID"
+        case .oneDrive: return "FERRO_OAUTH_ONEDRIVE_CLIENT_ID"
+        case .dropbox: return "FERRO_OAUTH_DROPBOX_CLIENT_ID"
+        case .box: return "FERRO_OAUTH_BOX_CLIENT_ID"
+        case .local, .icloud, .nextcloud, .s3: return nil
+        }
+    }
+
+    public static func envClientSecretKey(for providerId: StorageProviderId) -> String? {
+        switch providerId {
+        case .googleDrive, .googlePhotos: return "FERRO_OAUTH_GOOGLE_CLIENT_SECRET"
+        case .oneDrive: return "FERRO_OAUTH_ONEDRIVE_CLIENT_SECRET"
+        case .dropbox: return "FERRO_OAUTH_DROPBOX_CLIENT_SECRET"
+        case .box: return "FERRO_OAUTH_BOX_CLIENT_SECRET"
+        case .local, .icloud, .nextcloud, .s3: return nil
+        }
+    }
+
+    /// Extracts string-typed OAuth app entries from `Bundle.main.infoDictionary` into a `Sendable` map.
+    public static func extractPlistApps(from infoDictionary: [String: Any]?) -> [String: OAuthAppEntry] {
+        guard let rawApps = infoDictionary?[infoPlistKey] as? [String: Any] else {
+            return [:]
+        }
+        var result: [String: OAuthAppEntry] = [:]
+        for (key, value) in rawApps {
+            guard let dict = value as? [String: Any] else { continue }
+            let rawId = (dict["clientId"] as? String) ?? (dict["client_id"] as? String)
+            guard let clientId = trimmedNonEmpty(rawId) else { continue }
+            let rawSecret = (dict["clientSecret"] as? String) ?? (dict["client_secret"] as? String)
+            result[key] = OAuthAppEntry(clientId: clientId, clientSecret: trimmedNonEmpty(rawSecret))
+        }
+        return result
+    }
+
+    /// Resolves `(clientId, clientSecret)` in strict priority order:
+    /// 1) User BYO override, 2) Build-injected `Info.plist["FerroOAuthApps"]`, 3) `FERRO_OAUTH_*` env vars.
+    public static func resolve(
+        for providerId: StorageProviderId,
+        customClientId: String? = nil,
+        customClientSecret: String? = nil,
+        plistApps: [String: OAuthAppEntry] = extractPlistApps(from: Bundle.main.infoDictionary),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> OAuthAppCredentials? {
+        if let overrideId = trimmedNonEmpty(customClientId) {
+            return OAuthAppCredentials(
+                clientId: overrideId,
+                clientSecret: trimmedNonEmpty(customClientSecret),
+                source: .userOverride
+            )
+        }
+        if let key = plistKey(for: providerId), let entry = plistApps[key],
+           let plistId = trimmedNonEmpty(entry.clientId) {
+            return OAuthAppCredentials(
+                clientId: plistId,
+                clientSecret: trimmedNonEmpty(entry.clientSecret),
+                source: .bundleInfoPlist
+            )
+        }
+        if let idKey = envClientIdKey(for: providerId),
+           let envId = trimmedNonEmpty(environment[idKey]) {
+            let envSecret = envClientSecretKey(for: providerId).flatMap { trimmedNonEmpty(environment[$0]) }
+            return OAuthAppCredentials(
+                clientId: envId,
+                clientSecret: envSecret,
+                source: .environment
+            )
+        }
+        return nil
+    }
+
+    public static func missingConfigError(for provider: StorageProviderDescriptor) -> StorageError {
+        let envKey = envClientIdKey(for: provider.id) ?? "FERRO_OAUTH_<PROVIDER>_CLIENT_ID"
+        return .missingCredentials(
+            "\(provider.displayName) OAuth is not configured in this build. Set \(envKey) or enter your own Client ID in Settings → Storage Providers (see docs/OAUTH_APP_REGISTRATION.md)."
+        )
+    }
+
+    private static func trimmedNonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
 // MARK: - @ferro/storage@1 Default-Enabled Provider Catalog
 
 public enum StorageProviderCatalog {
@@ -354,7 +484,7 @@ public enum StorageProviderCatalog {
                 supportsShareLink: true,
                 scopes: ["https://www.googleapis.com/auth/drive.file"],
                 authorizeEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-                defaultClientId: "ferro-capture-google.apps.googleusercontent.com"
+                defaultClientId: nil
             ),
             StorageProviderDescriptor(
                 id: .googlePhotos,
@@ -369,7 +499,7 @@ public enum StorageProviderCatalog {
                     "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata",
                 ],
                 authorizeEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-                defaultClientId: "ferro-capture-google.apps.googleusercontent.com"
+                defaultClientId: nil
             ),
             StorageProviderDescriptor(
                 id: .oneDrive,
@@ -381,7 +511,7 @@ public enum StorageProviderCatalog {
                 supportsShareLink: true,
                 scopes: ["Files.ReadWrite.AppFolder", "offline_access"],
                 authorizeEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-                defaultClientId: "ferro-capture-msgraph-app-id"
+                defaultClientId: nil
             ),
             StorageProviderDescriptor(
                 id: .dropbox,
@@ -393,7 +523,7 @@ public enum StorageProviderCatalog {
                 supportsShareLink: true,
                 scopes: ["files.content.write", "sharing.write"],
                 authorizeEndpoint: "https://www.dropbox.com/oauth2/authorize",
-                defaultClientId: "ferro-capture-dropbox-app-key"
+                defaultClientId: nil
             ),
             StorageProviderDescriptor(
                 id: .box,
@@ -405,7 +535,7 @@ public enum StorageProviderCatalog {
                 supportsShareLink: true,
                 scopes: ["root_readwrite"],
                 authorizeEndpoint: "https://account.box.com/api/oauth2/authorize",
-                defaultClientId: "ferro-capture-box-client-id"
+                defaultClientId: nil
             ),
         ]
         if isAppleOS {
@@ -491,10 +621,21 @@ public enum StorageProviderCatalog {
         return comps.url
     }
 
-    public static func resolvedClientId(for provider: StorageProviderDescriptor, customClientId: String?) -> String {
-        let trimmed = customClientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmed.isEmpty { return trimmed }
-        return provider.defaultClientId ?? ""
+    public static func resolvedClientId(
+        for provider: StorageProviderDescriptor,
+        customClientId: String?,
+        plistApps: [String: OAuthAppEntry] = OAuthAppConfig.extractPlistApps(from: Bundle.main.infoDictionary),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        if let creds = OAuthAppConfig.resolve(
+            for: provider.id,
+            customClientId: customClientId,
+            plistApps: plistApps,
+            environment: environment
+        ) {
+            return creds.clientId
+        }
+        return provider.defaultClientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     public static func icloudDriveDirectory() -> URL {
@@ -595,6 +736,8 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
     public let connectionStore: ProviderConnectionStore
     private let http: HTTPTransport
     private let browserOpener: @Sendable (URL) -> Bool
+    private let plistApps: [String: OAuthAppEntry]
+    private let environment: [String: String]
     private let lock = OSAllocatedUnfairLock()
     private var activeServers: [StorageProviderId: OAuthLoopbackServer] = [:]
 
@@ -604,12 +747,16 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
         http: HTTPTransport = URLSessionHTTPTransport(),
         browserOpener: @escaping @Sendable (URL) -> Bool = { url in
             NSWorkspace.shared.open(url)
-        }
+        },
+        plistApps: [String: OAuthAppEntry] = OAuthAppConfig.extractPlistApps(from: Bundle.main.infoDictionary),
+        environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
         self.secretStore = secretStore
         self.connectionStore = connectionStore
         self.http = http
         self.browserOpener = browserOpener
+        self.plistApps = plistApps
+        self.environment = environment
     }
 
     public static func tokenAccount(for providerId: StorageProviderId) -> String {
@@ -618,6 +765,97 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
 
     public static func credentialAccount(for providerId: StorageProviderId) -> String {
         "cred.\(providerId.rawValue)"
+    }
+
+    public static func customClientIdAccount(for providerId: StorageProviderId) -> String {
+        "oauth.client_id.\(providerId.rawValue)"
+    }
+
+    public static func customClientSecretAccount(for providerId: StorageProviderId) -> String {
+        "oauth.client_secret.\(providerId.rawValue)"
+    }
+
+    /// Saves a user's BYO OAuth override. Client secret is stored exclusively in `SecretStore` (Keychain).
+    public func saveCustomOAuthOverride(
+        for providerId: StorageProviderId,
+        clientId: String,
+        clientSecret: String? = nil
+    ) throws {
+        let trimmedId = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedId.isEmpty {
+            secretStore.delete(forAccount: Self.customClientIdAccount(for: providerId))
+        } else {
+            try secretStore.save(secret: trimmedId, forAccount: Self.customClientIdAccount(for: providerId))
+        }
+        let trimmedSecret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmedSecret.isEmpty {
+            secretStore.delete(forAccount: Self.customClientSecretAccount(for: providerId))
+        } else {
+            try secretStore.save(secret: trimmedSecret, forAccount: Self.customClientSecretAccount(for: providerId))
+        }
+    }
+
+    public func readCustomOAuthClientId(for providerId: StorageProviderId) -> String? {
+        if let fromConn = connectionStore.connection(for: providerId)?.customClientId?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !fromConn.isEmpty {
+            return fromConn
+        }
+        guard let fromStore = secretStore.read(forAccount: Self.customClientIdAccount(for: providerId))?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !fromStore.isEmpty else {
+            return nil
+        }
+        return fromStore
+    }
+
+    public func readCustomOAuthClientSecret(for providerId: StorageProviderId) -> String? {
+        guard let raw = secretStore.read(forAccount: Self.customClientSecretAccount(for: providerId))?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    public func clearCustomOAuthOverride(for providerId: StorageProviderId) {
+        secretStore.delete(forAccount: Self.customClientIdAccount(for: providerId))
+        secretStore.delete(forAccount: Self.customClientSecretAccount(for: providerId))
+        if let prev = connectionStore.connection(for: providerId), prev.customClientId != nil {
+            let cleared = StoredProviderConnection(
+                providerId: prev.providerId,
+                accountLabel: prev.accountLabel,
+                destinationPath: prev.destinationPath,
+                endpointURL: prev.endpointURL,
+                bucketName: prev.bucketName,
+                cdnBaseURL: prev.cdnBaseURL,
+                region: prev.region,
+                customClientId: nil,
+                hasRefreshToken: prev.hasRefreshToken,
+                expiresAtISO: prev.expiresAtISO,
+                connectedAtISO: prev.connectedAtISO
+            )
+            try? connectionStore.save(cleared)
+        }
+    }
+
+    public func resolvedCredentials(
+        for providerId: StorageProviderId,
+        customClientId: String? = nil,
+        customClientSecret: String? = nil
+    ) -> OAuthAppCredentials? {
+        let effectiveId: String? = {
+            let trimmed = customClientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? readCustomOAuthClientId(for: providerId) : trimmed
+        }()
+        let effectiveSecret: String? = {
+            let trimmed = customClientSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? readCustomOAuthClientSecret(for: providerId) : trimmed
+        }()
+        return OAuthAppConfig.resolve(
+            for: providerId,
+            customClientId: effectiveId,
+            customClientSecret: effectiveSecret,
+            plistApps: plistApps,
+            environment: environment
+        )
     }
 
     /// Reads the stored OAuth token bundle from Keychain without ever exposing it to logs.
@@ -651,6 +889,7 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
     public func refreshTokenIfNeeded(
         for providerId: StorageProviderId,
         customClientId: String? = nil,
+        customClientSecret: String? = nil,
         skewSeconds: TimeInterval = 60,
         now: Date = Date()
     ) async throws -> OAuthTokenBundle {
@@ -668,13 +907,12 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
               let tokenURL = URL(string: tokenURLStr) else {
             throw StorageError.missingTokenEndpoint(providerId.rawValue)
         }
-        let savedCustom = connectionStore.connection(for: providerId)?.customClientId
-        let clientId = StorageProviderCatalog.resolvedClientId(
-            for: provider,
-            customClientId: customClientId ?? savedCustom
-        )
-        guard !clientId.isEmpty else {
-            throw StorageError.missingCredentials("Missing OAuth client ID for \(provider.displayName).")
+        guard let creds = resolvedCredentials(
+            for: providerId,
+            customClientId: customClientId,
+            customClientSecret: customClientSecret
+        ) else {
+            throw OAuthAppConfig.missingConfigError(for: provider)
         }
 
         var req = URLRequest(url: tokenURL)
@@ -682,11 +920,14 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
         req.timeoutInterval = 20
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let pairs: [(String, String)] = [
+        var pairs: [(String, String)] = [
             ("grant_type", "refresh_token"),
             ("refresh_token", refreshToken),
-            ("client_id", clientId),
+            ("client_id", creds.clientId),
         ]
+        if let secret = creds.clientSecret, !secret.isEmpty {
+            pairs.append(("client_secret", secret))
+        }
         req.httpBody = formEncode(pairs).data(using: .utf8)
 
         let (data, httpResp) = try await http.send(req)
@@ -753,10 +994,12 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
         server?.stop()
     }
 
-    /// Runs full OAuth 2.0 PKCE (`S256`) flow: loopback server -> browser -> code callback -> token exchange -> Keychain.
+    /// Runs full OAuth 2.0 PKCE (`S256`) flow: resolve credentials -> loopback server -> browser -> code callback -> token exchange -> profile fetch -> Keychain.
     public func signIn(
         provider: StorageProviderDescriptor,
         customClientId: String? = nil,
+        customClientSecret: String? = nil,
+        preferredPort: UInt16? = nil,
         onSessionReady: (@Sendable (OAuthSignInSessionInfo) -> Void)? = nil
     ) async throws -> StoredProviderConnection {
         guard provider.authKind == .oauthPkce else {
@@ -766,26 +1009,34 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
               let tokenURL = URL(string: tokenURLStr) else {
             throw StorageError.missingTokenEndpoint(provider.displayName)
         }
+        // Fail closed before starting loopback listener or opening a browser.
+        guard let creds = resolvedCredentials(
+            for: provider.id,
+            customClientId: customClientId,
+            customClientSecret: customClientSecret
+        ) else {
+            throw OAuthAppConfig.missingConfigError(for: provider)
+        }
 
         let pkce = PkceChallenge.generate()
         let state = PkceChallenge.randomState()
         let server = OAuthLoopbackServer()
         let port: Int
         do {
-            port = try server.start()
+            port = try server.start(preferredPort: preferredPort)
         } catch {
             throw StorageError.loopbackStartFailed(error.localizedDescription)
         }
 
         guard let authURL = StorageProviderCatalog.authorizationURL(
             for: provider,
-            customClientId: customClientId,
+            customClientId: creds.clientId,
             redirectPort: port,
             state: state,
             pkce: pkce
         ) else {
             server.stop()
-            throw StorageError.missingCredentials("Missing OAuth client ID for \(provider.displayName).")
+            throw OAuthAppConfig.missingConfigError(for: provider)
         }
 
         lock.withLock {
@@ -816,23 +1067,27 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
             throw StorageError.authorizationCancelledOrTimedOut(provider.displayName)
         }
 
-        let clientId = StorageProviderCatalog.resolvedClientId(for: provider, customClientId: customClientId)
         let redirectURI = "http://127.0.0.1:\(port)/callback"
         let bundle = try await exchangeCodeForToken(
             tokenURL: tokenURL,
-            clientId: clientId,
+            clientId: creds.clientId,
             code: authCode,
             redirectURI: redirectURI,
-            codeVerifier: pkce.verifier
+            codeVerifier: pkce.verifier,
+            clientSecret: creds.clientSecret
         )
 
         try saveTokenBundle(bundle, for: provider.id)
         let trimmedCustom = customClientId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let customSecret = customClientSecret?.trimmingCharacters(in: .whitespacesAndNewlines), !customSecret.isEmpty {
+            try? secretStore.save(secret: customSecret, forAccount: Self.customClientSecretAccount(for: provider.id))
+        }
+        let accountIdentity = await fetchAccountIdentity(providerId: provider.id, token: bundle) ?? "Connected"
         let conn = StoredProviderConnection(
             providerId: provider.id,
-            accountLabel: "Connected via PKCE",
+            accountLabel: accountIdentity,
             destinationPath: provider.defaultDestination,
-            customClientId: (trimmedCustom?.isEmpty == false) ? trimmedCustom : nil,
+            customClientId: (trimmedCustom?.isEmpty == false) ? trimmedCustom : (creds.source == .userOverride ? creds.clientId : nil),
             hasRefreshToken: bundle.refreshToken != nil,
             expiresAtISO: bundle.expiresAtISO
         )
@@ -845,20 +1100,24 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
         clientId: String,
         code: String,
         redirectURI: String,
-        codeVerifier: String
+        codeVerifier: String,
+        clientSecret: String? = nil
     ) async throws -> OAuthTokenBundle {
         var req = URLRequest(url: tokenURL)
         req.httpMethod = "POST"
         req.timeoutInterval = 20
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let pairs: [(String, String)] = [
+        var pairs: [(String, String)] = [
             ("grant_type", "authorization_code"),
             ("client_id", clientId),
             ("code", code),
             ("redirect_uri", redirectURI),
             ("code_verifier", codeVerifier),
         ]
+        if let secret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines), !secret.isEmpty {
+            pairs.append(("client_secret", secret))
+        }
         req.httpBody = formEncode(pairs).data(using: .utf8)
 
         let (data, httpResp) = try await http.send(req)
@@ -875,6 +1134,101 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
             scope: decoded.scope,
             expiresAtISO: expiresISO
         )
+    }
+
+    /// Fetches the signed-in user's real display name / email from the provider's lightweight profile endpoint.
+    /// Returns `nil` when offline, unauthorized for profile scope, or malformed (caller falls back to `"Connected"`).
+    public func fetchAccountIdentity(providerId: StorageProviderId, token: OAuthTokenBundle) async -> String? {
+        let endpoint: (method: String, url: String)? = {
+            switch providerId {
+            case .googleDrive:
+                return ("GET", "https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)")
+            case .googlePhotos:
+                return ("GET", "https://www.googleapis.com/oauth2/v2/userinfo")
+            case .oneDrive:
+                return ("GET", "https://graph.microsoft.com/v1.0/me?$select=displayName,userPrincipalName,mail")
+            case .dropbox:
+                return ("POST", "https://api.dropboxapi.com/2/users/get_current_account")
+            case .box:
+                return ("GET", "https://api.box.com/2.0/users/me?fields=name,login")
+            case .local, .icloud, .nextcloud, .s3:
+                return nil
+            }
+        }()
+        guard let spec = endpoint, let url = URL(string: spec.url) else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = spec.method
+        req.timeoutInterval = 8
+        req.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        if spec.method == "POST" {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = Data("null".utf8)
+        }
+        do {
+            let (data, resp) = try await http.send(req)
+            guard (200...299).contains(resp.statusCode) else { return nil }
+            return Self.parseAccountIdentity(providerId: providerId, data: data)
+        } catch {
+            return nil
+        }
+    }
+
+    public static func parseAccountIdentity(providerId: StorageProviderId, data: Data) -> String? {
+        func format(name: String?, email: String?) -> String? {
+            let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let e = email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !n.isEmpty && !e.isEmpty && n.caseInsensitiveCompare(e) != .orderedSame {
+                return "\(n) (\(e))"
+            }
+            if !n.isEmpty { return n }
+            if !e.isEmpty { return e }
+            return nil
+        }
+
+        switch providerId {
+        case .googleDrive:
+            struct Resp: Decodable {
+                struct User: Decodable { let displayName: String?; let emailAddress: String? }
+                let user: User?
+            }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.user?.displayName, email: parsed.user?.emailAddress)
+
+        case .googlePhotos:
+            struct Resp: Decodable { let name: String?; let email: String? }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.name, email: parsed.email)
+
+        case .oneDrive:
+            struct Resp: Decodable {
+                let displayName: String?
+                let mail: String?
+                let userPrincipalName: String?
+            }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.displayName, email: parsed.mail ?? parsed.userPrincipalName)
+
+        case .dropbox:
+            struct Resp: Decodable {
+                struct Name: Decodable { let displayName: String?
+                    enum CodingKeys: String, CodingKey { case displayName = "display_name" }
+                }
+                let email: String?
+                let name: Name?
+            }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.name?.displayName, email: parsed.email)
+
+        case .box:
+            struct Resp: Decodable { let name: String?; let login: String? }
+            guard let parsed = try? JSONDecoder().decode(Resp.self, from: data) else { return nil }
+            return format(name: parsed.name, email: parsed.login)
+
+        case .local, .icloud, .nextcloud, .s3:
+            return nil
+        }
     }
 
     /// Saves app-password (Nextcloud/WebDAV) or access-key (S3) credentials securely into SecretStore.

@@ -121,6 +121,8 @@ final class FerroCaptureAppModel {
     var storageOverrideProvider: StorageProviderId = .googleDrive
     var connectedProviders: Set<StorageProviderId> = [.local, .icloud]
     var customClientIdOverride: String = ""
+    var customClientSecretOverride: String = ""
+    var hasStoredCustomClientSecret: Bool = false
     var pipelines: [PipelineDefinition] = PipelineDefinition.defaultPipelines
     let providers: [StorageProviderDescriptor] = StorageProviderCatalog.defaultProviders(isAppleOS: true)
 
@@ -303,6 +305,8 @@ final class FerroCaptureAppModel {
         self.uploadService = StorageUploadService(orchestrator: orch, stateDirectory: stateDir)
         self.connectedProviders = orch.connectedProviderIds()
         self.pendingUploadsCount = uploadService.queuedCount()
+        self.customClientIdOverride = orch.readCustomOAuthClientId(for: self.storageOverrideProvider) ?? ""
+        self.hasStoredCustomClientSecret = orch.readCustomOAuthClientSecret(for: self.storageOverrideProvider) != nil
 
         self.launchAtLogin = saved.launchAtLogin
         self.keepInTray = saved.keepInTray
@@ -2171,30 +2175,98 @@ final class FerroCaptureAppModel {
             : "Retried \(retried.count) queued upload(s)."
     }
 
+    func setDefaultProvider(_ providerId: StorageProviderId) {
+        defaultProvider = providerId
+        let name = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+        oauthStatusMessage = "Default storage provider set to \(name)."
+        onTrayStateChanged?()
+    }
+
+    func loadCustomOAuthOverrideInputs(for providerId: StorageProviderId) {
+        customClientIdOverride = oauthOrchestrator.readCustomOAuthClientId(for: providerId) ?? ""
+        customClientSecretOverride = ""
+        hasStoredCustomClientSecret = oauthOrchestrator.readCustomOAuthClientSecret(for: providerId) != nil
+    }
+
+    func saveCustomOAuthOverride() {
+        let providerId = storageOverrideProvider
+        let name = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+        let trimmedId = customClientIdOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSecret = customClientSecretOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secretToSave: String? = trimmedSecret.isEmpty
+            ? oauthOrchestrator.readCustomOAuthClientSecret(for: providerId)
+            : trimmedSecret
+        do {
+            try oauthOrchestrator.saveCustomOAuthOverride(
+                for: providerId,
+                clientId: trimmedId,
+                clientSecret: secretToSave
+            )
+            customClientSecretOverride = ""
+            hasStoredCustomClientSecret = oauthOrchestrator.readCustomOAuthClientSecret(for: providerId) != nil
+            oauthStatusMessage = trimmedId.isEmpty
+                ? "Cleared custom Client ID override for \(name)."
+                : "Saved custom OAuth override for \(name) (secret stored in macOS Keychain)."
+        } catch {
+            oauthStatusMessage = error.localizedDescription
+        }
+    }
+
+    func clearCustomOAuthOverride() {
+        let providerId = storageOverrideProvider
+        let name = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+        oauthOrchestrator.clearCustomOAuthOverride(for: providerId)
+        customClientIdOverride = ""
+        customClientSecretOverride = ""
+        hasStoredCustomClientSecret = false
+        oauthStatusMessage = "Cleared custom OAuth override for \(name)."
+    }
+
+    func oauthConfigStatus(for providerId: StorageProviderId) -> (label: String, isConfigured: Bool) {
+        if let creds = oauthOrchestrator.resolvedCredentials(for: providerId) {
+            return ("\(creds.source.rawValue) configured", true)
+        }
+        return ("Not configured", false)
+    }
+
     func beginOAuthSignIn(for provider: StorageProviderDescriptor) {
         guard provider.authKind == .oauthPkce else {
             oauthStatusMessage = "\(provider.displayName): use Configure to enter server credentials."
             return
         }
-        let custom = customClientIdOverride.trimmingCharacters(in: .whitespacesAndNewlines)
         let orch = oauthOrchestrator
+        let typedId = (storageOverrideProvider == provider.id)
+            ? customClientIdOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        let typedSecret = (storageOverrideProvider == provider.id)
+            ? customClientSecretOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        let effectiveId: String? = typedId.isEmpty ? nil : typedId
+        let effectiveSecret: String? = typedSecret.isEmpty ? nil : typedSecret
         isSigningInProvider = provider.id
         oauthStatusMessage = "Starting OAuth 2.0 PKCE (S256) sign-in for \(provider.displayName)…"
+        let onSession: @Sendable (OAuthSignInSessionInfo) -> Void = { [weak self] session in
+            Task { @MainActor [weak self] in
+                self?.oauthStatusMessage = "Opened browser for \(provider.displayName) (loopback 127.0.0.1:\(session.redirectPort))"
+            }
+        }
         Task { [weak self] in
             do {
-                _ = try await orch.signIn(
+                let conn = try await orch.signIn(
                     provider: provider,
-                    customClientId: custom.isEmpty ? nil : custom
-                ) { session in
-                    Task { @MainActor in
-                        self?.oauthStatusMessage = "Opened browser for \(provider.displayName) (loopback 127.0.0.1:\(session.redirectPort))"
-                    }
-                }
+                    customClientId: effectiveId,
+                    customClientSecret: effectiveSecret,
+                    onSessionReady: onSession
+                )
                 await MainActor.run {
                     guard let self else { return }
                     self.isSigningInProvider = nil
+                    if self.storageOverrideProvider == provider.id {
+                        self.customClientSecretOverride = ""
+                        self.hasStoredCustomClientSecret = orch.readCustomOAuthClientSecret(for: provider.id) != nil
+                    }
                     self.connectedProviders = orch.connectedProviderIds()
-                    self.oauthStatusMessage = "Connected \(provider.displayName) — token stored securely in macOS Keychain."
+                    self.oauthStatusMessage = "Connected \(provider.displayName) as \(conn.accountLabel) — token stored securely in macOS Keychain."
                 }
             } catch {
                 await MainActor.run {

@@ -318,10 +318,11 @@ struct SettingsShellScreen: View {
                 ForEach(model.providers) { p in
                     let isConnected = model.connectedProviders.contains(p.id)
                     let isSigningIn = model.isSigningInProvider == p.id
+                    let isDefault = model.defaultProvider == p.id
                     let statusText: String = {
                         if isSigningIn { return "Signing In…" }
-                        if p.id == .local { return "Active · Default" }
-                        if p.id == .icloud { return isConnected ? "Active · Native" : "Unavailable" }
+                        if isDefault { return isConnected ? "Default · Active" : "Default · Ready" }
+                        if p.id == .icloud { return isConnected ? "Native" : "Unavailable" }
                         return isConnected ? "Connected" : "Ready"
                     }()
                     let actionLabel: String = {
@@ -335,7 +336,7 @@ struct SettingsShellScreen: View {
                     }()
 
                     VStack(spacing: 0) {
-                        HStack(spacing: 14) {
+                        HStack(spacing: 12) {
                             Text(p.code)
                                 .font(theme.monoFont(11))
                                 .foregroundStyle(theme.textPrimary)
@@ -351,20 +352,34 @@ struct SettingsShellScreen: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
-                            .frame(width: 210, alignment: .leading)
+                            .frame(width: 196, alignment: .leading)
 
                             Text(p.note)
                                 .font(.system(size: 12))
                                 .foregroundStyle(theme.textSecondary)
                                 .lineLimit(1)
 
-                            Spacer()
+                            Spacer(minLength: 8)
 
                             FerroStatusLabel(
                                 text: statusText,
-                                color: isSigningIn ? theme.warning : (isConnected ? theme.success : theme.textMuted)
+                                color: isSigningIn ? theme.warning : (isDefault ? theme.accent : (isConnected ? theme.success : theme.textMuted))
                             )
                             .frame(width: 112, alignment: .trailing)
+
+                            Group {
+                                if isDefault {
+                                    Text("Default")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(theme.textMuted)
+                                        .frame(width: 84, alignment: .center)
+                                } else {
+                                    FerroActionButton(title: "Set Default", height: 26, fullWidth: true) {
+                                        model.setDefaultProvider(p.id)
+                                    }
+                                    .frame(width: 84)
+                                }
+                            }
 
                             FerroActionButton(title: actionLabel, height: 26, fullWidth: true) {
                                 if isSigningIn {
@@ -386,7 +401,7 @@ struct SettingsShellScreen: View {
                                     }
                                 }
                             }
-                            .frame(width: 108)
+                            .frame(width: 104)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
@@ -403,39 +418,83 @@ struct SettingsShellScreen: View {
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
             .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Custom OAuth Client ID Override (Optional)").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    TextField("Use bundled client ID…", text: $model.customClientIdOverride)
-                        .textFieldStyle(.plain)
-                        .font(theme.monoFont(12))
-                        .foregroundStyle(theme.textPrimary)
-                        .padding(.horizontal, 10).frame(height: 30)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            let overrideProviderBinding = Binding<StorageProviderId>(
+                get: { model.storageOverrideProvider },
+                set: { newId in
+                    model.storageOverrideProvider = newId
+                    model.loadCustomOAuthOverrideInputs(for: newId)
                 }
-                .frame(maxWidth: .infinity)
+            )
+            let configStatus = model.oauthConfigStatus(for: model.storageOverrideProvider)
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Provider Override").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    FerroDropdown(
-                        selection: $model.storageOverrideProvider,
-                        options: model.providers.filter { $0.authKind == .oauthPkce }.map(\.id),
-                        label: { id in model.providers.first { $0.id == id }?.displayName ?? id.rawValue },
-                        minWidth: 170,
-                        height: 30
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Custom OAuth App Override (Optional)")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Spacer()
+                    FerroStatusLabel(
+                        text: configStatus.label,
+                        color: configStatus.isConfigured ? theme.success : theme.textMuted
                     )
                 }
-                .fixedSize(horizontal: true, vertical: false)
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Token Storage").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    Text("macOS Keychain · Protected")
-                        .font(theme.monoFont(11.5))
-                        .foregroundStyle(theme.success)
-                        .padding(.horizontal, 10).frame(height: 30)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Provider").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        FerroDropdown(
+                            selection: overrideProviderBinding,
+                            options: model.providers.filter { $0.authKind == .oauthPkce }.map(\.id),
+                            label: { id in model.providers.first { $0.id == id }?.displayName ?? id.rawValue },
+                            minWidth: 168,
+                            height: 30
+                        )
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Client ID").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        TextField("Use bundled client ID…", text: $model.customClientIdOverride)
+                            .textFieldStyle(.plain)
+                            .font(theme.monoFont(12))
+                            .foregroundStyle(theme.textPrimary)
+                            .padding(.horizontal, 10).frame(height: 30)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(model.hasStoredCustomClientSecret ? "Client Secret (Saved in Keychain)" : "Client Secret (Optional)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.textSecondary)
+                        SecureField(
+                            model.hasStoredCustomClientSecret ? "Leave blank to keep saved" : "Stored in macOS Keychain",
+                            text: $model.customClientSecretOverride
+                        )
+                            .textFieldStyle(.plain)
+                            .font(theme.monoFont(12))
+                            .foregroundStyle(theme.textPrimary)
+                            .padding(.horizontal, 10).frame(height: 30)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+
+                HStack(spacing: 10) {
+                    Text("Token & secret storage: macOS Keychain · Protected")
+                        .font(theme.monoFont(11))
+                        .foregroundStyle(theme.textMuted)
+                    Spacer()
+                    if !model.customClientIdOverride.isEmpty || model.hasStoredCustomClientSecret {
+                        FerroActionButton(title: "Clear", height: 26) {
+                            model.clearCustomOAuthOverride()
+                        }
+                    }
+                    FerroActionButton(title: "Save Override", height: 26) {
+                        model.saveCustomOAuthOverride()
+                    }
                 }
             }
             .padding(14)
@@ -535,7 +594,7 @@ struct SettingsShellScreen: View {
         let conn = model.connectionStore.connection(for: p.id)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(conn?.accountLabel ?? "Connected via OAuth 2.0 PKCE")
+                Text(conn?.accountLabel ?? "Connected")
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(theme.textPrimary)
                 Text("Scopes: \(p.scopes.joined(separator: ", "))")
                     .font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)

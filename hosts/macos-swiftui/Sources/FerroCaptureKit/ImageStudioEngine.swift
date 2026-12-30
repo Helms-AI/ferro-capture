@@ -784,18 +784,29 @@ public final class OAuthLoopbackServer: @unchecked Sendable {
 
     public init() {}
 
-    public func start() throws -> Int {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            throw NSError(domain: "FerroCapture.OAuth", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to create loopback socket"])
+    public func start(preferredPort: UInt16? = nil) throws -> Int {
+        if let preferred = preferredPort, preferred > 0 {
+            if let boundFd = Self.bindAndListen(port: preferred) {
+                return finalizeStart(fd: boundFd)
+            }
+            // Preferred port is busy or unavailable; fall back cleanly to an ephemeral port.
         }
+        guard let ephemeralFd = Self.bindAndListen(port: 0) else {
+            throw NSError(domain: "FerroCapture.OAuth", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to bind loopback socket"])
+        }
+        return finalizeStart(fd: ephemeralFd)
+    }
+
+    private static func bindAndListen(port: UInt16) -> Int32? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
 
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0 // ephemeral OS-assigned port
+        addr.sin_port = port.bigEndian
         addr.sin_addr.s_addr = inet_addr("127.0.0.1")
 
         let bindRes = withUnsafePointer(to: &addr) {
@@ -805,9 +816,12 @@ public final class OAuthLoopbackServer: @unchecked Sendable {
         }
         guard bindRes == 0, listen(fd, 4) == 0 else {
             close(fd)
-            throw NSError(domain: "FerroCapture.OAuth", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to bind loopback socket"])
+            return nil
         }
+        return fd
+    }
 
+    private func finalizeStart(fd: Int32) -> Int {
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         var bound = sockaddr_in()
         _ = withUnsafeMutablePointer(to: &bound) {

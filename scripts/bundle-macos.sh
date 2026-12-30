@@ -70,6 +70,85 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# Zero-config OAuth credential injection into Info.plist (never echoes values).
+read_env_file_value() {
+  _key="$1"
+  _file="$ROOT/.env.oauth.local"
+  [ -f "$_file" ] || return 0
+  awk -v k="$_key" '
+    BEGIN { FS="=" }
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    {
+      name=$1
+      sub(/^[[:space:]]+/, "", name)
+      sub(/[[:space:]]+$/, "", name)
+      if (name == k) {
+        val=substr($0, index($0, "=") + 1)
+        sub(/\r$/, "", val)
+        sub(/^[[:space:]]+/, "", val)
+        sub(/[[:space:]]+$/, "", val)
+        if ((substr(val, 1, 1) == "\"" && substr(val, length(val), 1) == "\"") ||
+            (substr(val, 1, 1) == "\047" && substr(val, length(val), 1) == "\047")) {
+          val=substr(val, 2, length(val) - 2)
+        }
+        print val
+        exit
+      }
+    }
+  ' "$_file"
+}
+
+resolve_oauth_var() {
+  _key="$1"
+  eval "_current=\${$_key:-}"
+  if [ -n "$_current" ]; then
+    printf '%s' "$_current"
+  else
+    read_env_file_value "$_key"
+  fi
+}
+
+PLIST_PATH="$CONTENTS/Info.plist"
+PLIST_BUDDY="/usr/libexec/PlistBuddy"
+INJECTED_KEYS=""
+
+inject_oauth_provider() {
+  _plist_key="$1"
+  _id_var="$2"
+  _secret_var="$3"
+
+  _cid="$(resolve_oauth_var "$_id_var")"
+  [ -n "$_cid" ] || return 0
+  _csecret="$(resolve_oauth_var "$_secret_var")"
+
+  if [ -z "$INJECTED_KEYS" ]; then
+    "$PLIST_BUDDY" -c "Add :FerroOAuthApps dict" "$PLIST_PATH" >/dev/null 2>&1 || true
+  fi
+  "$PLIST_BUDDY" -c "Add :FerroOAuthApps:${_plist_key} dict" "$PLIST_PATH" >/dev/null 2>&1 || true
+  "$PLIST_BUDDY" -c "Add :FerroOAuthApps:${_plist_key}:clientId string" "$PLIST_PATH" >/dev/null 2>&1 || true
+  "$PLIST_BUDDY" -c "Set :FerroOAuthApps:${_plist_key}:clientId ${_cid}" "$PLIST_PATH" >/dev/null
+  if [ -n "$_csecret" ]; then
+    "$PLIST_BUDDY" -c "Add :FerroOAuthApps:${_plist_key}:clientSecret string" "$PLIST_PATH" >/dev/null 2>&1 || true
+    "$PLIST_BUDDY" -c "Set :FerroOAuthApps:${_plist_key}:clientSecret ${_csecret}" "$PLIST_PATH" >/dev/null
+  fi
+  if [ -z "$INJECTED_KEYS" ]; then
+    INJECTED_KEYS="$_plist_key"
+  else
+    INJECTED_KEYS="$INJECTED_KEYS $_plist_key"
+  fi
+}
+
+inject_oauth_provider "google" "FERRO_OAUTH_GOOGLE_CLIENT_ID" "FERRO_OAUTH_GOOGLE_CLIENT_SECRET"
+inject_oauth_provider "onedrive" "FERRO_OAUTH_ONEDRIVE_CLIENT_ID" "FERRO_OAUTH_ONEDRIVE_CLIENT_SECRET"
+inject_oauth_provider "dropbox" "FERRO_OAUTH_DROPBOX_CLIENT_ID" "FERRO_OAUTH_DROPBOX_CLIENT_SECRET"
+inject_oauth_provider "box" "FERRO_OAUTH_BOX_CLIENT_ID" "FERRO_OAUTH_BOX_CLIENT_SECRET"
+
+if [ -n "$INJECTED_KEYS" ]; then
+  echo "    Injected FerroOAuthApps config for: $INJECTED_KEYS"
+else
+  echo "    No FERRO_OAUTH_* client IDs provided; app will use BYO overrides or env vars."
+fi
+
 echo "==> [4/4] Ad-hoc signing dist/FerroCapture.app..."
 codesign --force --deep --sign - "$APP" >/dev/null
 echo "BUNDLED OK: $APP"
