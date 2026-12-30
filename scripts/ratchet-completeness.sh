@@ -275,10 +275,16 @@ else
 fi
 
 # 29. crossplatform-ci-jobs
-if has_re 'unittest' .github/workflows/*.yml && has_re 'dotnet build' .github/workflows/*.yml; then
+# Aligned with Helms-AI/ferro-workflows policy (single thin ferro.yml caller);
+# cross-platform verification runs via scripts/verify-crossplatform-ci.sh wired into plugin/vendor.json.
+if has_re 'verify-crossplatform-ci\.sh' plugin/vendor.json \
+  && [[ -f "scripts/verify-crossplatform-ci.sh" ]] \
+  && has_re 'unittest' scripts/verify-crossplatform-ci.sh \
+  && has_re 'swift test' scripts/verify-crossplatform-ci.sh \
+  && has_re '(dotnet build|windows-winui3)' scripts/verify-crossplatform-ci.sh; then
   pass_check "crossplatform-ci-jobs"
 else
-  fail_check "crossplatform-ci-jobs" ".github/workflows/*.yml missing Linux Python unittest or Windows dotnet build CI job"
+  fail_check "crossplatform-ci-jobs" "plugin/vendor.json missing scripts/verify-crossplatform-ci.sh running swift test, Linux unittest, and Windows host validation"
 fi
 
 # 30. rules-and-zero-lock
