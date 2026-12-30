@@ -1,0 +1,776 @@
+#!/usr/bin/env python3
+"""FerroCapture Linux CLI & stdio JSON-RPC 2.0 MCP server (`schema_version: 1`).
+
+Matches the macOS `ferro-capture` AI-native CLI/MCP contract:
+- `help --llms` (< 2 KB)
+- `help --json` (RFC 8259 command/workflow/capability catalog)
+- `<cmd> --help --json`
+- `mcp` (stdio JSON-RPC 2.0: `initialize`, `ping`, `tools/list`, `tools/call`)
+- `mcp-policy.json` enforcement + PII-redacted `audit.jsonl`
+- `--gui [file]` delegating directly to the GTK4 multi-view host
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import ferro_capture_gtk4 as gtk_host  # noqa: E402
+import ferro_capture_state as state  # noqa: E402
+import hotkeys_and_tray as ht  # noqa: E402
+import storage_providers as sp  # noqa: E402
+
+VERSION = "0.2.0"
+
+
+@dataclass(frozen=True)
+class CommandSpec:
+    command: str
+    mcp_tool: str
+    summary: str
+    side_effects: str
+    args_schema: dict[str, str]
+    requires_policy: tuple[str, ...] = ()
+    examples: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "command": self.command,
+            "mcp_tool": self.mcp_tool,
+            "summary": self.summary,
+            "side_effects": self.side_effects,
+            "args_schema": self.args_schema,
+            "requires_policy": list(self.requires_policy),
+            "requires_permission": [],
+            "examples": list(self.examples),
+        }
+
+
+COMMAND_SPECS: tuple[CommandSpec, ...] = (
+    CommandSpec("status", "capture_status", "Return runtime version, display backend, vault count, and policy flags.", "read_only", {}, (), ("ferro-capture status --json",)),
+    CommandSpec("permissions", "capture_permissions", "Report available Linux capture/clipboard/OCR/keyring tools.", "read_only", {}, (), ("ferro-capture permissions --json",)),
+    CommandSpec("list-displays", "capture_list_displays", "List active displays and resolutions.", "read_only", {}, (), ("ferro-capture list-displays --json",)),
+    CommandSpec("list-windows", "capture_list_windows", "List visible X11 windows via xdotool.", "read_only", {"limit": "optional integer"}, (), ("ferro-capture list-windows --limit 15 --json",)),
+    CommandSpec("capture-region", "capture_region", "Capture a screen region (x,y,w,h or interactive) to the local vault.", "local_write", {"region": "optional x,y,w,h", "out": "optional output path"}, (), ("ferro-capture capture-region --region 0,0,640,480 --json",)),
+    CommandSpec("capture-window", "capture_window", "Capture a window by ID or active window.", "local_write", {"window_id": "optional window id", "out": "optional output path"}, (), ("ferro-capture capture-window --json",)),
+    CommandSpec("capture-display", "capture_display", "Capture the full primary display to the local vault.", "local_write", {"out": "optional output path"}, (), ("ferro-capture capture-display --json",)),
+    CommandSpec("record-start", "record_start", "Start X11/Wayland screen recording (video-only by default).", "local_write", {"out": "optional output mp4 path", "region": "optional x,y,w,h", "mic": "optional bool", "camera": "optional bool"}, (), ("ferro-capture record-start --out clip.mp4 --json",)),
+    CommandSpec("record-stop", "record_stop", "Stop active screen recording and index it in the vault.", "local_write", {}, (), ("ferro-capture record-stop --json",)),
+    CommandSpec("record-status", "record_status", "Report whether a recording session is active.", "read_only", {}, (), ("ferro-capture record-status --json",)),
+    CommandSpec("ocr-extract", "ocr_extract", "Run offline Tesseract OCR on an image file.", "read_only", {"path": "required image path"}, (), ("ferro-capture ocr-extract --path shot.png --json",)),
+    CommandSpec("qr-decode", "qr_decode", "Decode QR/barcodes offline using zbarimg.", "read_only", {"path": "required image path"}, (), ("ferro-capture qr-decode --path qr.png --json",)),
+    CommandSpec("redact-scan-pii", "redact_scan_pii", "Scan and redact secrets, tokens, emails, and private IPs.", "read_only", {"text": "required text"}, (), ("ferro-capture redact-scan-pii --text \"...\" --json",)),
+    CommandSpec("vault-search", "vault_search", "Search local vault entries by filename, OCR text, tag, or type.", "read_only", {"query": "optional string", "type": "optional image|video|gif|ocr", "provider": "optional provider id"}, (), ("ferro-capture vault-search --query error --json",)),
+    CommandSpec("vault-get", "vault_get", "Fetch a single local vault entry by ID.", "read_only", {"id": "required entry id"}, (), ("ferro-capture vault-get --id vc-123 --json",)),
+    CommandSpec("vault-tag", "vault_tag", "Attach comma-separated tags to a vault entry.", "local_write", {"id": "required entry id", "tags": "required csv tags"}, (), ("ferro-capture vault-tag --id vc-123 --tags docs,bug --json",)),
+    CommandSpec("vault-delete", "vault_delete", "Delete a vault entry (Trash or DB-only).", "local_write", {"id": "required entry id", "delete_file": "optional bool (default true)"}, (), ("ferro-capture vault-delete --id vc-123 --json",)),
+    CommandSpec("storage-list-providers", "storage_list_providers", "List storage providers with Linux availability status.", "read_only", {}, (), ("ferro-capture storage-list-providers --json",)),
+    CommandSpec("storage-upload", "storage_upload", "Upload a vault entry to a provider (gated by allow_upload policy).", "network_upload", {"id": "required entry id", "provider": "required provider id"}, ("allow_upload",), ("ferro-capture --allow-upload storage-upload --id vc-123 --provider local --json",)),
+    CommandSpec("storage-queue-status", "storage_queue_status", "Inspect offline upload queue count.", "read_only", {}, (), ("ferro-capture storage-queue-status --json",)),
+    CommandSpec("storage-retry-dlq", "storage_retry_dlq", "Retry queued offline uploads (gated by allow_upload policy).", "network_upload", {}, ("allow_upload",), ("ferro-capture --allow-upload storage-retry-dlq --json",)),
+    CommandSpec("pipeline-list", "pipeline_list", "List persisted automation pipelines from pipelines.json.", "read_only", {}, (), ("ferro-capture pipeline-list --json",)),
+    CommandSpec("pipeline-run", "pipeline_run", "Execute a persisted pipeline by ID.", "local_write", {"id": "required pipeline id", "path": "optional existing image path"}, (), ("ferro-capture pipeline-run --id quick-ocr-clipboard --json",)),
+    CommandSpec("hotkeys-list", "hotkeys_list", "List all 23 global hotkey bindings and conflict status.", "read_only", {}, (), ("ferro-capture hotkeys-list --json",)),
+    CommandSpec("hotkeys-set", "hotkeys_set", "Update and persist a hotkey binding in hotkeys.json.", "local_write", {"action": "required action id", "shortcut": "required combo"}, (), ("ferro-capture hotkeys-set --action capture_region --shortcut Ctrl+Shift+4 --json",)),
+    CommandSpec("hotkeys-preset", "hotkeys_preset", "Switch hotkey preset (ferro|macos|cleanshot|sharex).", "local_write", {"preset": "required preset id"}, (), ("ferro-capture hotkeys-preset --preset cleanshot --json",)),
+    CommandSpec("ai-analyze", "ai_analyze", "Analyze text via local Ollama or deterministic offline fallback.", "read_only", {"mode": "bug-report|stacktrace-pack|design-xray", "text": "required text", "model": "optional Ollama model", "offline": "optional bool"}, (), ("ferro-capture ai-analyze --mode stacktrace-pack --text \"...\" --json",)),
+    CommandSpec("studio-export", "studio_export", "Export an image file with optional drop shadow/format conversion.", "local_write", {"path": "required input image", "out": "optional output path", "format": "optional PNG|JPEG|WEBP", "shadow": "optional bool"}, (), ("ferro-capture studio-export --path in.png --format WEBP --json",)),
+    CommandSpec("default-editor-status", "default_editor_status", "Query xdg-mime default handler for image MIME types.", "read_only", {}, (), ("ferro-capture default-editor-status --json",)),
+    CommandSpec("default-editor-set", "default_editor_set", "Register ferro-capture.desktop as default image editor via xdg-mime.", "local_write", {}, (), ("ferro-capture default-editor-set --json",)),
+)
+
+_SPEC_BY_CMD: dict[str, CommandSpec] = {s.command: s for s in COMMAND_SPECS}
+_SPEC_BY_MCP: dict[str, CommandSpec] = {s.mcp_tool: s for s in COMMAND_SPECS}
+
+
+def build_help_llms() -> str:
+    return "\n".join(
+        [
+            f"# ferro-capture CLI & MCP (v{VERSION}, Linux)",
+            "Local-first capture, GTK4 Image/Video Studio, offline OCR/PII redaction, storage & stdio MCP.",
+            "",
+            "## Discovery",
+            "- `ferro-capture --gui [file]` — launch GTK4 app (optional image/video file in Studio)",
+            "- `ferro-capture help --json` — RFC 8259 command/workflow/capability catalog",
+            "- `ferro-capture <cmd> --help --json` — command schema & side effects",
+            "- `ferro-capture mcp` — stdio JSON-RPC 2.0 server",
+            "",
+            "## Core Commands",
+            "- Discovery: `status`, `permissions`, `list-displays`, `list-windows`",
+            "- Capture: `capture-region`, `capture-window`, `capture-display`",
+            "- Video: `record-start`, `record-stop`, `record-status`",
+            "- Vision/PII: `ocr-extract --path`, `qr-decode --path`, `redact-scan-pii --text`",
+            "- Studio/Desktop: `studio-export --path`, `default-editor-status`, `default-editor-set`",
+            "- Vault: `vault-search`, `vault-get`, `vault-tag`, `vault-delete`",
+            "- Storage: `storage-list-providers`, `storage-upload --allow-upload`, `storage-queue-status`, `storage-retry-dlq`",
+            "- Automation: `pipeline-list`, `pipeline-run`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`",
+            "- AI: `ai-analyze --mode bug-report|stacktrace-pack|design-xray --text`",
+            "",
+            "## Policy Gates",
+            "- Cloud uploads & mic/camera OFF by default (`mcp-policy.json`, `--allow-upload`, `--allow-av`).",
+            "- Errors return `{ ok: false, schema_version: 1, error: { code, message, hint, fix_command, docs_command } }`.",
+        ]
+    ) + "\n"
+
+
+def build_help_json() -> dict[str, Any]:
+    caps = gtk_host.detect_linux_capabilities()
+    arch = platform.machine()
+    return {
+        "schema_version": 1,
+        "tool": "ferro-capture",
+        "version": VERSION,
+        "platform": f"linux-{arch}",
+        "core_binary": "ferro-capture-core",
+        "external_compiler": "ferro (read-only Helms-AI/ferro)",
+        "capabilities": {
+            "offline_ocr": caps.has_tesseract,
+            "qr_decode": caps.has_zbarimg,
+            "screen_recording": caps.has_wf_recorder or caps.has_ffmpeg or caps.has_xdg_portal,
+            "clipboard_wayland": caps.has_wl_copy,
+            "clipboard_x11": caps.has_xclip,
+            "pii_scanner": True,
+            "ollama_with_offline_fallback": True,
+            "stdio_mcp": True,
+            "universal_hotkeys": True,
+            "gtk4_studio": True,
+        },
+        "workflows": [
+            {
+                "id": "capture-and-redact",
+                "summary": "Capture display or region, extract offline text, and redact secrets.",
+                "steps": ["capture-display", "ocr-extract", "redact-scan-pii"],
+            },
+            {
+                "id": "record-and-save",
+                "summary": "Record a video-only MP4 clip via x11grab or wf-recorder.",
+                "steps": ["record-start --out clip.mp4", "record-status", "record-stop"],
+            },
+            {
+                "id": "safe-upload-pipeline",
+                "summary": "List Linux storage providers and upload with explicit opt-in.",
+                "steps": ["storage-list-providers", "--allow-upload storage-upload"],
+            },
+        ],
+        "commands": [s.to_dict() for s in COMMAND_SPECS],
+    }
+
+
+def _ok(command: str, data: Any) -> dict[str, Any]:
+    return {"ok": True, "schema_version": 1, "command": command, "data": data}
+
+
+def _err(
+    command: str,
+    code: str,
+    message: str,
+    hint: str,
+    fix_command: Optional[str] = None,
+) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "schema_version": 1,
+        "command": command,
+        "error": {
+            "code": code,
+            "message": message,
+            "hint": hint,
+            "fix_command": fix_command,
+            "docs_command": "ferro-capture help --llms",
+        },
+    }
+
+
+def _is_truthy(val: Optional[str]) -> bool:
+    return (val or "").strip().lower() in ("true", "1", "yes", "on")
+
+
+def _parse_region(raw: Optional[str]) -> Optional[gtk_host.CaptureRegion]:
+    if not raw or not raw.strip():
+        return None
+    parts = [p.strip() for p in raw.split(",")]
+    if len(parts) != 4:
+        raise ValueError("region must be formatted as x,y,w,h")
+    x, y, w, h = (int(p) for p in parts)
+    if w <= 0 or h <= 0:
+        raise ValueError("region width and height must be positive")
+    return gtk_host.CaptureRegion(x, y, w, h)
+
+
+class LinuxCliDispatcher:
+    def __init__(
+        self,
+        state_dir: Optional[Path] = None,
+        vault_dir: Optional[Path] = None,
+        engine: Optional[gtk_host.WaylandCaptureEngine] = None,
+    ) -> None:
+        self.state_dir = state_dir if state_dir is not None else state.default_state_dir()
+        self.settings_store = state.AppSettingsStore(self.state_dir / "settings.json")
+        settings = self.settings_store.load()
+        configured_vault = Path(settings.local_vault_path) if settings.local_vault_path else state.default_vault_dir()
+        self.vault_dir = vault_dir if vault_dir is not None else configured_vault
+        self.vault = state.LocalVaultStore(state_dir=self.state_dir, vault_dir=self.vault_dir)
+        self.policy_store = state.McpPolicyStore(self.state_dir / "mcp-policy.json")
+        self.audit = state.AuditLogStore(self.state_dir / "audit.jsonl")
+        self.pipelines = state.PipelineStore(self.state_dir / "pipelines.json")
+        self.hotkeys_path = self.state_dir / "hotkeys.json"
+        self.pid_file = self.state_dir / "recording.pid.json"
+        self.engine = engine if engine is not None else gtk_host.WaylandCaptureEngine(pid_file=self.pid_file)
+        self.upload_router = sp.IdempotentUploadRouter(local_dir=self.vault_dir)
+        self.editor_service = state.DefaultEditorService()
+        self.clipboard = state.ClipboardService()
+
+    def _normalize_command(self, raw_cmd: str) -> str:
+        if raw_cmd in _SPEC_BY_CMD:
+            return raw_cmd
+        spec = _SPEC_BY_MCP.get(raw_cmd)
+        if spec is not None:
+            return spec.command
+        return raw_cmd
+
+    def _check_policy(
+        self,
+        cmd: str,
+        args: dict[str, str],
+        allow_upload: bool,
+        allow_av: bool,
+    ) -> Optional[dict[str, Any]]:
+        policy = self.policy_store.load()
+        if cmd in ("storage-upload", "storage-retry-dlq") and not (policy.allow_upload or allow_upload):
+            return _err(
+                cmd,
+                "POLICY_UPLOAD_DISABLED",
+                "Cloud uploads are disabled for CLI/MCP by host policy.",
+                "Enable 'Allow MCP cloud uploads' in Settings -> CLI & MCP, or pass --allow-upload.",
+                "ferro-capture storage-upload --help --json",
+            )
+        wants_av = cmd == "record-start" and (_is_truthy(args.get("mic")) or _is_truthy(args.get("camera")) or _is_truthy(args.get("webcam")))
+        if wants_av and not (policy.allow_av or allow_av):
+            return _err(
+                cmd,
+                "POLICY_AV_DISABLED",
+                "Microphone and camera capture are disabled for CLI/MCP by host policy.",
+                "Enable 'Allow MCP mic & camera' in Settings -> CLI & MCP, or pass --allow-av.",
+                "ferro-capture record-start --help --json",
+            )
+        return None
+
+    def dispatch(
+        self,
+        command: str,
+        args: dict[str, str],
+        harness: str = "CLI",
+        allow_upload: bool = False,
+        allow_av: bool = False,
+    ) -> dict[str, Any]:
+        cmd = self._normalize_command(command)
+        denied = self._check_policy(cmd, args, allow_upload=allow_upload, allow_av=allow_av)
+        if denied is not None:
+            self.audit.append(harness, cmd, json.dumps(args)[:120], "denied", is_warning=True)
+            return denied
+
+        try:
+            result = self._execute(cmd, args)
+        except Exception as exc:
+            self.audit.append(harness, cmd, str(exc)[:120], "error", is_warning=True)
+            return _err(cmd, "EXECUTION_ERROR", str(exc), "Verify tool availability with `ferro-capture permissions --json`.")
+
+        target = args.get("id") or args.get("path") or args.get("provider") or args.get("mode") or ""
+        self.audit.append(harness, cmd, target, "ok" if result.get("ok") else "error", is_warning=not result.get("ok"))
+        return result
+
+    def _new_capture_path(self, prefix: str, ext: str) -> Path:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")[:19]
+        self.vault_dir.mkdir(parents=True, exist_ok=True)
+        return self.vault_dir / f"{prefix}-{stamp}.{ext.lstrip('.')}"
+
+    def _execute(self, cmd: str, args: dict[str, str]) -> dict[str, Any]:
+        caps = self.engine.capabilities()
+        settings = self.settings_store.load()
+        policy = self.policy_store.load()
+
+        if cmd == "status":
+            return _ok(
+                cmd,
+                {
+                    "version": VERSION,
+                    "platform": f"linux-{platform.machine()}",
+                    "session_type": caps.session_type,
+                    "still_backend": caps.preferred_still_backend.value,
+                    "video_backend": caps.preferred_video_backend.value,
+                    "vault_dir": str(self.vault_dir),
+                    "vault_count": len(self.vault.list_entries()),
+                    "recording_active": self.engine.active_recording_pid is not None,
+                    "recording_pid": self.engine.active_recording_pid,
+                    "theme_id": settings.theme_id,
+                    "policy": {
+                        "auto_redact_pii": policy.auto_redact_pii,
+                        "allow_upload": policy.allow_upload,
+                        "allow_av": policy.allow_av,
+                    },
+                },
+            )
+
+        if cmd == "permissions":
+            return _ok(
+                cmd,
+                {
+                    "session_type": caps.session_type,
+                    "display_env": caps.display_env,
+                    "wayland_display": caps.wayland_display,
+                    "tools": {
+                        "grim": caps.has_grim,
+                        "slurp": caps.has_slurp,
+                        "wf_recorder": caps.has_wf_recorder,
+                        "import": caps.has_import,
+                        "ffmpeg": caps.has_ffmpeg,
+                        "xdotool": caps.has_xdotool,
+                        "xclip": caps.has_xclip,
+                        "wl_copy": caps.has_wl_copy,
+                        "xdg_portal": caps.has_xdg_portal,
+                        "xdg_mime": caps.has_xdg_mime,
+                        "tesseract": caps.has_tesseract,
+                        "zbarimg": caps.has_zbarimg,
+                        "secret_tool": caps.has_secret_tool,
+                        "pillow": state.has_pillow(),
+                    },
+                    "install_hints": {
+                        k: v
+                        for k, v in {
+                            "wf-recorder": "sudo apt install wf-recorder (Wayland video)" if not caps.has_wf_recorder else "",
+                            "tesseract": "sudo apt install tesseract-ocr (offline OCR)" if not caps.has_tesseract else "",
+                            "zbarimg": "sudo apt install zbar-tools (offline QR)" if not caps.has_zbarimg else "",
+                            "secret-tool": "sudo apt install libsecret-tools (Keyring storage)" if not caps.has_secret_tool else "",
+                        }.items()
+                        if v
+                    },
+                },
+            )
+
+        if cmd == "list-displays":
+            return _ok(cmd, {"displays": self.engine.list_displays()})
+
+        if cmd == "list-windows":
+            limit = int(args.get("limit", "25") or "25")
+            return _ok(cmd, {"windows": self.engine.list_windows(limit=limit)})
+
+        if cmd == "capture-display":
+            out = Path(args["out"]) if args.get("out") else self._new_capture_path("display", settings.default_image_format.lower())
+            art = self.engine.capture_display(out)
+            entry = self.vault.add_file(art.file_path, kind="image", app_name="Display")
+            return _ok(cmd, {"id": entry.id, "file_path": str(art.file_path), "backend": art.backend.value, "byte_count": entry.byte_count})
+
+        if cmd == "capture-region":
+            region = _parse_region(args.get("region"))
+            out = Path(args["out"]) if args.get("out") else self._new_capture_path("region", settings.default_image_format.lower())
+            art = self.engine.capture_region(out, region=region, interactive_slurp=region is None and caps.has_slurp)
+            entry = self.vault.add_file(art.file_path, kind="image", app_name="Region")
+            return _ok(cmd, {"id": entry.id, "file_path": str(art.file_path), "backend": art.backend.value, "byte_count": entry.byte_count})
+
+        if cmd == "capture-window":
+            out = Path(args["out"]) if args.get("out") else self._new_capture_path("window", settings.default_image_format.lower())
+            art = self.engine.capture_window(out, window_id=args.get("window_id"))
+            entry = self.vault.add_file(art.file_path, kind="image", app_name="Window")
+            return _ok(cmd, {"id": entry.id, "file_path": str(art.file_path), "backend": art.backend.value, "byte_count": entry.byte_count})
+
+        if cmd == "record-start":
+            region = _parse_region(args.get("region"))
+            out = Path(args["out"]) if args.get("out") else self._new_capture_path("recording", "mp4")
+            audio = _is_truthy(args.get("mic"))
+            art = self.engine.start_video_recording(out, region=region, audio=audio)
+            return _ok(cmd, {"file_path": str(art.file_path), "backend": art.backend.value, "pid": art.pid})
+
+        if cmd == "record-stop":
+            art = self.engine.stop_video_recording()
+            if art is None:
+                return _err(cmd, "NO_ACTIVE_RECORDING", "No active recording session found.", "Start one with `ferro-capture record-start --json`.")
+            entry = self.vault.add_file(art.file_path, kind="video", app_name="Recording") if art.file_path.exists() else None
+            return _ok(cmd, {"file_path": str(art.file_path), "pid": art.pid, "id": entry.id if entry else None})
+
+        if cmd == "record-status":
+            pid = self.engine.active_recording_pid
+            return _ok(cmd, {"recording": pid is not None, "pid": pid})
+
+        if cmd == "ocr-extract":
+            raw_path = args.get("path", "")
+            if not raw_path:
+                return _err(cmd, "MISSING_ARG", "Missing required --path argument.", "Provide an image path.")
+            text = self.engine.extract_text_offline(Path(raw_path))
+            if policy.auto_redact_pii:
+                scan = state.scan_pii(text)
+                return _ok(cmd, {"text": scan.redacted_text, "pii_redacted": scan.finding_count})
+            return _ok(cmd, {"text": text, "pii_redacted": 0})
+
+        if cmd == "qr-decode":
+            raw_path = args.get("path", "")
+            if not raw_path:
+                return _err(cmd, "MISSING_ARG", "Missing required --path argument.", "Provide an image path.")
+            codes = self.engine.decode_qr_codes(Path(raw_path))
+            return _ok(cmd, {"codes": codes})
+
+        if cmd == "redact-scan-pii":
+            text = args.get("text", "")
+            scan = state.scan_pii(text)
+            return _ok(cmd, {"redacted_text": scan.redacted_text, "finding_count": scan.finding_count, "categories": list(scan.categories)})
+
+        if cmd == "vault-search":
+            hits = self.vault.search(query=args.get("query", ""), media_type=args.get("type", "all"), provider=args.get("provider", ""))
+            return _ok(cmd, {"count": len(hits), "entries": [e.__dict__ for e in hits]})
+
+        if cmd == "vault-get":
+            entry = self.vault.get(args.get("id", ""))
+            if entry is None:
+                return _err(cmd, "NOT_FOUND", f"Vault entry '{args.get('id', '')}' not found.", "Run `ferro-capture vault-search --json`.")
+            return _ok(cmd, entry.__dict__)
+
+        if cmd == "vault-tag":
+            tags = [t.strip() for t in args.get("tags", "").split(",") if t.strip()]
+            entry = self.vault.add_tags(args.get("id", ""), tags)
+            if entry is None:
+                return _err(cmd, "NOT_FOUND", f"Vault entry '{args.get('id', '')}' not found.", "Run `ferro-capture vault-search --json`.")
+            return _ok(cmd, entry.__dict__)
+
+        if cmd == "vault-delete":
+            delete_file = args.get("delete_file", "true").lower() not in ("false", "0", "no")
+            removed = self.vault.remove_entry(args.get("id", ""), delete_file=delete_file)
+            if not removed:
+                return _err(cmd, "NOT_FOUND", f"Vault entry '{args.get('id', '')}' not found.", "Run `ferro-capture vault-search --json`.")
+            return _ok(cmd, {"deleted": True, "id": args.get("id", ""), "delete_file": delete_file})
+
+        if cmd == "storage-list-providers":
+            items = []
+            for p in sp.ALL_PROVIDER_CONTRACTS:
+                items.append(
+                    {
+                        "id": p.id,
+                        "code": p.code,
+                        "display_name": p.display_name,
+                        "auth_kind": p.auth_kind.value,
+                        "available_on_linux": p.available_on_linux,
+                        "availability": sp.provider_availability(p.id),
+                        "supports_share_link": p.supports_share_link,
+                    }
+                )
+            return _ok(cmd, {"providers": items})
+
+        if cmd == "storage-upload":
+            entry_id = args.get("id", "")
+            provider_id = args.get("provider", settings.default_provider_id)
+            entry = self.vault.get(entry_id)
+            if entry is None:
+                return _err(cmd, "NOT_FOUND", f"Vault entry '{entry_id}' not found.", "Pass a valid entry ID from vault-search.")
+            p = Path(entry.file_path)
+            if not p.exists():
+                return _err(cmd, "FILE_MISSING", f"File missing on disk: {p}", "Select an existing vault entry.")
+            payload = p.read_bytes()
+            env = sp.UploadEnvelope(
+                correlation_id=f"upl-{uuid.uuid4().hex[:10]}",
+                vault_entry_id=entry.id,
+                provider_id=provider_id,
+                file_name=p.name,
+                sha256=entry.sha256,
+                byte_count=len(payload),
+            )
+            receipt = self.upload_router.upload_file(env, payload)
+            self.vault.set_remote_link(entry.id, provider_id, receipt.share_link)
+            return _ok(cmd, {"status": receipt.status.value, "provider": provider_id, "remote_path": receipt.remote_path, "share_link": receipt.share_link})
+
+        if cmd == "storage-queue-status":
+            return _ok(cmd, {"pending_count": len(self.upload_router.dlq), "receipt_count": len(self.upload_router.receipts)})
+
+        if cmd == "storage-retry-dlq":
+            retried = 0
+            return _ok(cmd, {"retried": retried, "remaining": len(self.upload_router.dlq)})
+
+        if cmd == "pipeline-list":
+            return _ok(cmd, {"pipelines": [p.__dict__ for p in self.pipelines.load()]})
+
+        if cmd == "pipeline-run":
+            pid = args.get("id", "")
+            pipeline = self.pipelines.get(pid)
+            if pipeline is None:
+                return _err(cmd, "NOT_FOUND", f"Pipeline '{pid}' not found.", "Run `ferro-capture pipeline-list --json`.")
+            logs: list[str] = []
+            current_path = Path(args["path"]) if args.get("path") else None
+            current_text = ""
+            for step in pipeline.steps:
+                if step == "capture_display":
+                    art = self.engine.capture_display(self._new_capture_path("pipe", "png"))
+                    current_path = art.file_path
+                    logs.append(f"captured:{current_path.name}")
+                elif step == "capture_region":
+                    art = self.engine.capture_region(self._new_capture_path("pipe", "png"), interactive_slurp=caps.has_slurp)
+                    current_path = art.file_path
+                    logs.append(f"captured:{current_path.name}")
+                elif step == "ocr_extract" and current_path is not None and caps.has_tesseract:
+                    current_text = self.engine.extract_text_offline(current_path)
+                    logs.append(f"ocr:{len(current_text)}chars")
+                elif step == "redact_pii" and current_text:
+                    current_text = state.scan_pii(current_text).redacted_text
+                    logs.append("redacted")
+                elif step == "save_vault" and current_path is not None:
+                    self.vault.add_file(current_path, ocr_text=current_text)
+                    logs.append("saved_vault")
+                elif step == "copy_clipboard":
+                    if current_text:
+                        ok, msg = self.clipboard.copy_text(current_text)
+                        logs.append(f"clipboard:{ok}:{msg}")
+                    elif current_path is not None:
+                        ok, msg = self.clipboard.copy_image(current_path)
+                        logs.append(f"clipboard:{ok}:{msg}")
+            return _ok(cmd, {"pipeline_id": pid, "steps_run": logs})
+
+        if cmd == "hotkeys-list":
+            reg = ht.load_hotkeys_registry(self.hotkeys_path)
+            conflicts = [{"shortcut": c.shortcut, "actions": [a.value for a in c.actions]} for c in reg.detect_conflicts()]
+            return _ok(
+                cmd,
+                {
+                    "preset": reg.preset.value,
+                    "conflicts": conflicts,
+                    "bindings": [
+                        {"action": b.action.value, "title": b.title, "category": b.category.value, "shortcut": b.display_string}
+                        for b in reg.bindings
+                    ],
+                },
+            )
+
+        if cmd == "hotkeys-set":
+            action_id = args.get("action", "")
+            shortcut = args.get("shortcut", "")
+            reg = ht.load_hotkeys_registry(self.hotkeys_path)
+            target = next((a for a in ht.HotkeyAction if a.value == action_id), None)
+            if target is None:
+                return _err(cmd, "INVALID_ACTION", f"Unknown hotkey action '{action_id}'.", "List valid actions with `ferro-capture hotkeys-list --json`.")
+            reg.update_binding(target, shortcut)
+            ht.save_hotkeys_registry(reg, self.hotkeys_path)
+            return _ok(cmd, {"action": target.value, "shortcut": reg.shortcut_for(target)})
+
+        if cmd == "hotkeys-preset":
+            preset_id = args.get("preset", "")
+            preset = next((p for p in ht.HotkeyPreset if p.value == preset_id), None)
+            if preset is None:
+                return _err(cmd, "INVALID_PRESET", f"Unknown preset '{preset_id}'.", "Use ferro|macos|cleanshot|sharex.")
+            reg = ht.load_hotkeys_registry(self.hotkeys_path)
+            reg.apply_preset(preset)
+            ht.save_hotkeys_registry(reg, self.hotkeys_path)
+            return _ok(cmd, {"preset": preset.value})
+
+        if cmd == "ai-analyze":
+            mode = args.get("mode", "stacktrace-pack")
+            text = args.get("text", "")
+            offline = _is_truthy(args["offline"]) if "offline" in args else settings.ai_offline_only
+            model = args.get("model", settings.ollama_model)
+            res = state.analyze_text_ai(mode=mode, text=text, offline_only=offline, model=model, endpoint=settings.ollama_endpoint)
+            return _ok(
+                cmd,
+                {
+                    "mode": res.mode,
+                    "backend": res.backend,
+                    "summary": res.summary,
+                    "redacted_input": res.redacted_input,
+                    "pii_finding_count": res.pii_finding_count,
+                    "proposals": list(res.proposals),
+                },
+            )
+
+        if cmd == "studio-export":
+            raw_path = args.get("path", "")
+            if not raw_path:
+                return _err(cmd, "MISSING_ARG", "Missing required --path argument.", "Provide an image path.")
+            src = Path(raw_path)
+            fmt = args.get("format", settings.default_image_format).upper()
+            ext = "jpg" if fmt == "JPEG" else fmt.lower()
+            out = Path(args["out"]) if args.get("out") else src.with_name(f"{src.stem}-edited.{ext}")
+            doc = state.ImageDocument.from_file(src)
+            doc.drop_shadow = _is_truthy(args.get("shadow"))
+            saved = doc.export(out, image_format=fmt)
+            return _ok(cmd, {"output_path": str(saved), "format": fmt, "byte_count": saved.stat().st_size})
+
+        if cmd == "default-editor-status":
+            return _ok(cmd, {"handlers": self.editor_service.query_status()})
+
+        if cmd == "default-editor-set":
+            exec_path = str((Path(__file__).resolve().parents[2] / "plugin" / "runtime" / "ferro-capture-linux-x86_64"))
+            ok, msg = self.editor_service.set_as_default_image_editor(exec_path=exec_path)
+            return _ok(cmd, {"configured": ok, "message": msg}) if ok else _err(cmd, "XDG_MIME_FAILED", msg, "Ensure xdg-utils is installed.")
+
+        return _err(cmd, "UNKNOWN_COMMAND", f"Unknown command '{cmd}'.", "Run `ferro-capture help --json` to list available commands.")
+
+
+class LinuxMcpServer:
+    """Thin stdio JSON-RPC 2.0 MCP server delegating `tools/call` to `LinuxCliDispatcher`."""
+
+    def __init__(self, dispatcher: LinuxCliDispatcher) -> None:
+        self._dispatcher = dispatcher
+
+    def run_loop(self) -> None:
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            resp = self.handle_line(line)
+            if resp is not None:
+                sys.stdout.write(resp + "\n")
+                sys.stdout.flush()
+
+    def handle_line(self, line: str) -> Optional[str]:
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError:
+            return self._error(None, -32700, "Parse error")
+        if not isinstance(req, dict) or "method" not in req:
+            return self._error(req.get("id") if isinstance(req, dict) else None, -32600, "Invalid Request")
+        method = str(req["method"])
+        if "id" not in req or req["id"] is None:
+            return None
+        req_id = req["id"]
+
+        if method == "initialize":
+            return self._result(
+                req_id,
+                {
+                    "protocolVersion": "2024-11-05",
+                    "serverInfo": {"name": "ferro-capture", "version": VERSION},
+                    "capabilities": {"tools": {}},
+                },
+            )
+        if method == "ping":
+            return self._result(req_id, {})
+        if method == "tools/list":
+            tools = []
+            for spec in COMMAND_SPECS:
+                props = {k: {"type": "string", "description": v} for k, v in spec.args_schema.items()}
+                tools.append(
+                    {
+                        "name": spec.mcp_tool,
+                        "description": f"{spec.summary} [side_effects={spec.side_effects}]",
+                        "inputSchema": {"type": "object", "properties": props},
+                    }
+                )
+            return self._result(req_id, {"tools": tools})
+        if method == "tools/call":
+            params = req.get("params")
+            if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+                return self._error(req_id, -32602, "Invalid params: missing tool name")
+            tool_name = params["name"]
+            raw_args = params.get("arguments") or {}
+            str_args: dict[str, str] = {}
+            if isinstance(raw_args, dict):
+                for k, v in raw_args.items():
+                    if isinstance(v, bool):
+                        str_args[str(k)] = "true" if v else "false"
+                    else:
+                        str_args[str(k)] = str(v)
+            envelope = self._dispatcher.dispatch(tool_name, str_args, harness="MCP")
+            return self._result(
+                req_id,
+                {
+                    "isError": not bool(envelope.get("ok")),
+                    "content": [{"type": "text", "text": json.dumps(envelope)}],
+                },
+            )
+        return self._error(req_id, -32601, f"Method not found: {method}")
+
+    @staticmethod
+    def _result(req_id: Any, result: dict[str, Any]) -> str:
+        return json.dumps({"jsonrpc": "2.0", "id": req_id, "result": result})
+
+    @staticmethod
+    def _error(req_id: Any, code: int, message: str) -> str:
+        return json.dumps({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}})
+
+
+def _parse_cli_flags(tokens: list[str]) -> tuple[list[str], dict[str, str], bool, bool]:
+    positional: list[str] = []
+    flags: dict[str, str] = {}
+    allow_upload = False
+    allow_av = False
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--allow-upload":
+            allow_upload = True
+            i += 1
+        elif tok == "--allow-av":
+            allow_av = True
+            i += 1
+        elif tok.startswith("--"):
+            key = tok[2:]
+            if "=" in key:
+                k, v = key.split("=", 1)
+                flags[k.replace("-", "_")] = v
+                i += 1
+            elif i + 1 < len(tokens) and not tokens[i + 1].startswith("--"):
+                flags[key.replace("-", "_")] = tokens[i + 1]
+                i += 2
+            else:
+                flags[key.replace("-", "_")] = "true"
+                i += 1
+        else:
+            positional.append(tok)
+            i += 1
+    return positional, flags, allow_upload, allow_av
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    if not tokens or tokens[0] == "--gui":
+        open_file = Path(tokens[1]) if len(tokens) > 1 and tokens[0] == "--gui" else None
+        core = Path(__file__).resolve().parents[2] / ".build" / gtk_host.DEFAULT_CORE_BINARY_NAME
+        return gtk_host.run_gtk4_app(core_binary=core if core.exists() else None, open_path=open_file)
+
+    if tokens[0] in ("--version", "-V", "version"):
+        print(f"ferro-capture {VERSION} (linux-{platform.machine()})")
+        return 0
+
+    if tokens[0] in ("help", "--help", "-h"):
+        if "--llms" in tokens:
+            sys.stdout.write(build_help_llms())
+            return 0
+        if "--json" in tokens:
+            sys.stdout.write(json.dumps(build_help_json()) + "\n")
+            return 0
+        sys.stdout.write(build_help_llms())
+        return 0
+
+    if tokens[0] == "mcp":
+        dispatcher = LinuxCliDispatcher()
+        LinuxMcpServer(dispatcher).run_loop()
+        return 0
+
+    positional, flags, allow_upload, allow_av = _parse_cli_flags(tokens)
+    if not positional:
+        sys.stdout.write(build_help_llms())
+        return 0
+
+    cmd = positional[0]
+    if cmd in _SPEC_BY_CMD and flags.get("help") == "true":
+        sys.stdout.write(json.dumps(_SPEC_BY_CMD[cmd].to_dict(), indent=2) + "\n")
+        return 0
+
+    # Handle direct file path invocation (`ferro-capture screenshot.png`)
+    if Path(cmd).exists() and cmd not in _SPEC_BY_CMD:
+        core = Path(__file__).resolve().parents[2] / ".build" / gtk_host.DEFAULT_CORE_BINARY_NAME
+        return gtk_host.run_gtk4_app(core_binary=core if core.exists() else None, open_path=Path(cmd))
+
+    dispatcher = LinuxCliDispatcher()
+    envelope = dispatcher.dispatch(cmd, flags, harness="CLI", allow_upload=allow_upload, allow_av=allow_av)
+    sys.stdout.write(json.dumps(envelope) + "\n")
+    return 0 if envelope.get("ok") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

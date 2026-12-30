@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Unit tests for FerroCapture Linux GTK4 / Wayland host backends."""
+"""Unit tests for FerroCapture Linux GTK4 / Wayland + X11 host backends, state, CLI, and MCP."""
 from __future__ import annotations
 
+import io
 import json
+import os
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
-import sys
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -17,6 +20,7 @@ if str(HERE) not in sys.path:
 
 import ferro_capture_gtk4 as host  # noqa: E402
 import storage_providers as sp  # noqa: E402
+import hotkeys_and_tray as ht  # noqa: E402
 
 
 class _FakeCompleted:
@@ -53,10 +57,22 @@ class _FakePopen:
 class LinuxHostTests(unittest.TestCase):
     def test_themes_and_gtk4_css(self) -> None:
         self.assertEqual(len(host.FERRO_THEMES), 6)
+        for theme in host.FERRO_THEMES:
+            css = theme.to_gtk4_css()
+            self.assertIn(f"@define-color ferro_accent {theme.accent};", css)
+            self.assertIn("@define-color ferro_bg_canvas", css)
         dark = host.resolve_theme("ferro")
         css = dark.to_gtk4_css()
         self.assertIn("@define-color ferro_accent #dc2626;", css)
         self.assertEqual(host.resolve_theme("unknown-id").id, "ferro")
+
+    def test_full_app_stylesheet_contains_all_tokens(self) -> None:
+        for theme in host.FERRO_THEMES:
+            css = host.build_app_stylesheet(theme)
+            self.assertIn("ferro-topbar", css)
+            self.assertIn("ferro-primary-btn", css)
+            self.assertIn("ferro-card", css)
+            self.assertIn(theme.accent, css)
 
     def test_capture_region_grim_slurp_zero_shell(self) -> None:
         calls: list[list[str]] = []
@@ -85,6 +101,83 @@ class LinuxHostTests(unittest.TestCase):
             self.assertEqual(art.backend, host.LinuxCaptureBackendKind.GRIM_SLURP)
             self.assertEqual(calls[0], ["slurp"])
             self.assertEqual(calls[1], ["grim", "-g", "10,20 320x240", str(out)])
+
+    def test_capture_x11_display_and_region_via_import(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> _FakeCompleted:
+            calls.append(argv)
+            return _FakeCompleted(0)
+
+        caps = host.LinuxCaptureCapabilities(
+            session_type="x11",
+            has_xdg_portal=True,
+            has_grim=False,
+            has_slurp=False,
+            has_wf_recorder=False,
+            has_tesseract=False,
+            has_secret_tool=False,
+            has_zbarimg=False,
+            has_import=True,
+            has_ffmpeg=True,
+            has_xdotool=True,
+            has_xclip=True,
+            display_env=":0",
+        )
+        engine = host.WaylandCaptureEngine(caps=caps, runner=fake_run)
+        self.assertEqual(caps.preferred_still_backend, host.LinuxCaptureBackendKind.X11_IMPORT)
+        self.assertEqual(caps.preferred_video_backend, host.LinuxCaptureBackendKind.X11_FFMPEG)
+        with tempfile.TemporaryDirectory() as tmp:
+            disp_out = Path(tmp) / "disp.png"
+            art = engine.capture_display(disp_out)
+            self.assertTrue(art.executed)
+            self.assertEqual(art.backend, host.LinuxCaptureBackendKind.X11_IMPORT)
+            self.assertEqual(calls[0], ["import", "-window", "root", str(disp_out)])
+
+            reg_out = Path(tmp) / "reg.png"
+            art2 = engine.capture_region(reg_out, region=host.CaptureRegion(15, 25, 400, 300))
+            self.assertTrue(art2.executed)
+            self.assertEqual(calls[1], ["import", "-window", "root", "-crop", "400x300+15+25", "+repage", str(reg_out)])
+
+    def test_x11_ffmpeg_video_start_stop_pid_tracking(self) -> None:
+        spawned: list[list[str]] = []
+        fake_proc = _FakePopen(pid=5555)
+
+        def fake_popen(argv: list[str], **kwargs: object) -> _FakePopen:
+            spawned.append(argv)
+            return fake_proc
+
+        caps = host.LinuxCaptureCapabilities(
+            session_type="x11",
+            has_xdg_portal=False,
+            has_grim=False,
+            has_slurp=False,
+            has_wf_recorder=False,
+            has_tesseract=False,
+            has_secret_tool=False,
+            has_zbarimg=False,
+            has_import=True,
+            has_ffmpeg=True,
+            display_env=":0",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "rec.pid.json"
+            out = Path(tmp) / "clip.mp4"
+            engine = host.WaylandCaptureEngine(caps=caps, popen_factory=fake_popen, pid_file=pid_file)
+            started = engine.start_video_recording(out, region=host.CaptureRegion(10, 20, 640, 480), audio=False)
+            self.assertTrue(started.executed)
+            self.assertEqual(started.backend, host.LinuxCaptureBackendKind.X11_FFMPEG)
+            self.assertEqual(started.pid, 5555)
+            self.assertIn("x11grab", spawned[0])
+            self.assertIn(":0.0+10,20", spawned[0])
+            self.assertIn("640x480", spawned[0])
+
+            stopped = engine.stop_video_recording()
+            self.assertIsNotNone(stopped)
+            assert stopped is not None
+            self.assertEqual(stopped.pid, 5555)
+            self.assertEqual(fake_proc.signals, [signal.SIGINT])
+            self.assertFalse(pid_file.exists())
 
     def test_capture_region_portal_fallback(self) -> None:
         calls: list[list[str]] = []
@@ -147,6 +240,16 @@ class LinuxHostTests(unittest.TestCase):
         empty_engine = host.WaylandCaptureEngine(caps=caps, runner=no_qr_run)
         self.assertEqual(empty_engine.decode_qr_codes(Path("/tmp/empty.png")), [])
 
+    def test_missing_optional_tools_return_actionable_install_hint(self) -> None:
+        caps = host.LinuxCaptureCapabilities("wayland", False, False, False, False, False, False, False)
+        engine = host.WaylandCaptureEngine(caps=caps)
+        with self.assertRaises(RuntimeError) as ocr_err:
+            engine.extract_text_offline(Path("/tmp/x.png"))
+        self.assertIn("tesseract-ocr", str(ocr_err.exception))
+        with self.assertRaises(RuntimeError) as qr_err:
+            engine.decode_qr_codes(Path("/tmp/x.png"))
+        self.assertIn("zbar-tools", str(qr_err.exception))
+
     def test_libsecret_passes_secret_via_stdin_never_argv(self) -> None:
         seen_argv: list[str] = []
         seen_input: list[str] = []
@@ -163,6 +266,22 @@ class LinuxHostTests(unittest.TestCase):
         self.assertNotIn(secret_val, " ".join(seen_argv))
         self.assertEqual(seen_input, [secret_val])
         self.assertEqual(store.read("oauth:onedrive"), "stored-token")
+
+    def test_no_fake_oauth_placeholders_and_coming_soon_providers(self) -> None:
+        for provider in sp.ALL_PROVIDER_CONTRACTS:
+            if provider.default_client_id is not None:
+                self.assertNotIn("ferro-capture-google", provider.default_client_id)
+                self.assertNotIn("ferro-capture-msgraph", provider.default_client_id)
+                self.assertNotIn("ferro-capture-dropbox", provider.default_client_id)
+                self.assertNotIn("ferro-capture-box", provider.default_client_id)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(sp.provider_availability("google-drive"), "active")
+            self.assertEqual(sp.provider_availability("google-photos"), "active")
+            self.assertEqual(sp.provider_availability("onedrive"), "coming_soon")
+            self.assertEqual(sp.provider_availability("dropbox"), "coming_soon")
+            self.assertEqual(sp.provider_availability("box"), "coming_soon")
+            self.assertEqual(sp.provider_availability("icloud"), "macos_only")
+            self.assertEqual(sp.provider_availability("onedrive", custom_client_id="custom-id"), "active")
 
     def test_oauth_pkce_exchange_and_refresh(self) -> None:
         requests: list[tuple[str, bytes]] = []
@@ -188,20 +307,40 @@ class LinuxHostTests(unittest.TestCase):
 
         router = sp.IdempotentUploadRouter(http_opener=fake_http)
         pkce = sp.PkceChallenge.generate()
-        auth_url = sp.build_authorization_url(sp.find_provider("onedrive"), 49152, "st-1", pkce)  # type: ignore[arg-type]
+        auth_url = sp.build_authorization_url(
+            sp.find_provider("onedrive"),  # type: ignore[arg-type]
+            49152,
+            "st-1",
+            pkce,
+            custom_client_id="test-client-id",
+        )
         self.assertIsNotNone(auth_url)
         assert auth_url is not None
         self.assertIn("code_challenge_method=S256", auth_url)
 
-        initial = router.exchange_code_for_token("onedrive", "code-1", "http://127.0.0.1:49152/callback", pkce.verifier)
+        initial = router.exchange_code_for_token(
+            "onedrive",
+            "code-1",
+            "http://127.0.0.1:49152/callback",
+            pkce.verifier,
+            custom_client_id="test-client-id",
+        )
         self.assertEqual(initial.access_token, "tok-initial")
-        # Expiring within 60s skew -> triggers refresh and preserves refresh_token
-        refreshed = router.refresh_token_if_needed("onedrive", skew_seconds=60.0, now=time.time() + 1)
+        refreshed = router.refresh_token_if_needed(
+            "onedrive",
+            skew_seconds=60.0,
+            now=time.time() + 1,
+            custom_client_id="test-client-id",
+        )
         self.assertEqual(refreshed.access_token, "tok-refreshed")
         self.assertEqual(refreshed.refresh_token, "ref-keep")
-        # Fresh token -> skips HTTP
         before_count = len(requests)
-        cached = router.refresh_token_if_needed("onedrive", skew_seconds=60.0, now=time.time())
+        cached = router.refresh_token_if_needed(
+            "onedrive",
+            skew_seconds=60.0,
+            now=time.time(),
+            custom_client_id="test-client-id",
+        )
         self.assertEqual(cached.access_token, "tok-refreshed")
         self.assertEqual(len(requests), before_count)
 
@@ -250,16 +389,383 @@ class LinuxHostTests(unittest.TestCase):
             rec_local = router.upload_file(env_local, b"data")
             self.assertTrue(Path(rec_local.remote_path).exists())
 
-            # Dedup check
             dup = router.upload_file(env_local, b"data")
             self.assertEqual(dup.status, sp.UploadStatus.DEDUPLICATED)
 
     def test_gtk4_headless_graceful_exit_without_gi(self) -> None:
-        # On macOS CI without PyGObject/GTK4, run_gtk4_app must return non-zero cleanly (no uncaught traceback)
         try:
             import gi  # type: ignore[import-not-found]  # noqa: F401
         except Exception:
             self.assertEqual(host.run_gtk4_app(), 1)
+
+
+class LinuxStateAndServicesTests(unittest.TestCase):
+    def test_app_settings_persistence_roundtrip(self) -> None:
+        import ferro_capture_state as state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = state.AppSettingsStore(Path(tmp) / "settings.json")
+            defaults = store.load()
+            self.assertTrue(defaults.open_in_editor_after_capture)
+            self.assertTrue(defaults.auto_copy_to_clipboard)
+            self.assertTrue(defaults.auto_copy_video_to_clipboard)
+            self.assertEqual(defaults.theme_id, "ferro")
+            self.assertTrue(defaults.ai_offline_only)
+
+            updated = state.AppSettings(
+                open_in_editor_after_capture=False,
+                auto_copy_to_clipboard=False,
+                auto_copy_video_to_clipboard=True,
+                theme_id="obsidian",
+                default_image_format="WEBP",
+                default_provider_id="google-drive",
+                replay_seconds=120,
+            )
+            store.save(updated)
+            reloaded = store.load()
+            self.assertEqual(reloaded, updated)
+
+    def test_vault_store_empty_and_crud_delete_modes(self) -> None:
+        import ferro_capture_state as state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault_dir = root / "vault"
+            vault_dir.mkdir()
+            store = state.LocalVaultStore(state_dir=root / "state", vault_dir=vault_dir)
+            self.assertEqual(store.list_entries(), [])
+
+            img = vault_dir / "shot.png"
+            img.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+            entry = store.add_file(img, kind="image", app_name="Terminal", ocr_text="hello world")
+            self.assertEqual(len(store.list_entries()), 1)
+            self.assertEqual(len(store.search(query="hello")), 1)
+            self.assertEqual(len(store.search(media_type="video")), 0)
+
+            tagged = store.add_tags(entry.id, ["docs", "bug"])
+            self.assertIsNotNone(tagged)
+            assert tagged is not None
+            self.assertIn("docs", tagged.tags)
+
+            # DB-only delete leaves file on disk
+            self.assertTrue(store.remove_entry(entry.id, delete_file=False))
+            self.assertEqual(store.list_entries(), [])
+            self.assertTrue(img.exists())
+
+            # Full delete removes file on disk
+            entry2 = store.add_file(img, kind="image", app_name="Terminal")
+            self.assertTrue(store.remove_entry(entry2.id, delete_file=True))
+            self.assertFalse(img.exists())
+
+    def test_pipeline_store_crud_and_persistence(self) -> None:
+        import ferro_capture_state as state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = state.PipelineStore(Path(tmp) / "pipelines.json")
+            items = store.load()
+            self.assertGreaterEqual(len(items), 1)
+            created = store.create(name="PR Screenshot", steps=["capture_region", "ocr_extract", "redact_pii"])
+            store.rename(created.id, "PR Safe Shot")
+            store.set_destination(created.id, "local")
+            store.add_step(created.id, "copy_clipboard")
+            store.move_step(created.id, 3, -1)
+            store.remove_step(created.id, 0)
+            store.toggle_enabled(created.id)
+
+            reloaded = store.get(created.id)
+            self.assertIsNotNone(reloaded)
+            assert reloaded is not None
+            self.assertEqual(reloaded.name, "PR Safe Shot")
+            self.assertFalse(reloaded.enabled)
+            self.assertEqual(reloaded.steps, ["ocr_extract", "copy_clipboard", "redact_pii"])
+
+            self.assertTrue(store.delete(created.id))
+            self.assertIsNone(store.get(created.id))
+
+    def test_audit_log_empty_when_missing_and_redacts_pii(self) -> None:
+        import ferro_capture_state as state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = state.AuditLogStore(Path(tmp) / "audit.jsonl")
+            self.assertEqual(log.read_recent(), [])
+            log.append(harness="MCP", tool="ocr_extract", target="token=sk-1234567890abcdef123456", status="ok")
+            entries = log.read_recent()
+            self.assertEqual(len(entries), 1)
+            self.assertNotIn("sk-1234567890abcdef123456", entries[0].target)
+            self.assertIn("[REDACTED", entries[0].target)
+
+    def test_desktop_entry_and_default_image_editor_service(self) -> None:
+        import ferro_capture_state as state
+
+        desktop = state.generate_desktop_entry(exec_path="/usr/local/bin/ferro-capture")
+        self.assertIn("[Desktop Entry]", desktop)
+        self.assertIn("Exec=/usr/local/bin/ferro-capture --gui %F", desktop)
+        for mime in ("image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff", "video/mp4"):
+            self.assertIn(mime, desktop)
+
+        calls: list[list[str]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> _FakeCompleted:
+            calls.append(argv)
+            if argv[:2] == ["xdg-mime", "query"]:
+                return _FakeCompleted(0, stdout="ferro-capture.desktop\n")
+            return _FakeCompleted(0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = state.DefaultEditorService(
+                applications_dir=Path(tmp) / "applications",
+                runner=fake_run,
+                which_fn=lambda name: "/usr/bin/xdg-mime" if name == "xdg-mime" else None,
+            )
+            desktop_path = svc.install_desktop_entry(exec_path="/opt/ferro/ferro-capture")
+            self.assertTrue(desktop_path.exists())
+            ok, msg = svc.set_as_default_image_editor()
+            self.assertTrue(ok)
+            self.assertIn("default", msg.lower())
+            self.assertTrue(any(c[:3] == ["xdg-mime", "default", "ferro-capture.desktop"] for c in calls))
+            statuses = svc.query_status()
+            self.assertTrue(all(v == "ferro-capture.desktop" for v in statuses.values()))
+
+    def test_clipboard_service_wayland_and_x11(self) -> None:
+        import ferro_capture_state as state
+
+        calls: list[tuple[list[str], bytes | None]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> _FakeCompleted:
+            # Verify clipboard commands never use capture_output=True (prevents xclip/wl-copy FD deadlock).
+            self.assertEqual(kwargs.get("stdout"), subprocess.DEVNULL)
+            self.assertEqual(kwargs.get("stderr"), subprocess.DEVNULL)
+            raw = kwargs.get("input")
+            calls.append((argv, raw if isinstance(raw, bytes) else (str(raw).encode("utf-8") if raw is not None else None)))
+            return _FakeCompleted(0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "cap.png"
+            img.write_bytes(b"PNGDATA")
+
+            wl = state.ClipboardService(
+                session_type="wayland",
+                wayland_display="wayland-0",
+                runner=fake_run,
+                which_fn=lambda n: f"/usr/bin/{n}" if n == "wl-copy" else None,
+            )
+            ok, _ = wl.copy_image(img)
+            self.assertTrue(ok)
+            self.assertEqual(calls[0][0], ["wl-copy", "--type", "image/png"])
+            self.assertEqual(calls[0][1], b"PNGDATA")
+
+            calls.clear()
+            x11 = state.ClipboardService(
+                session_type="x11",
+                wayland_display="",
+                runner=fake_run,
+                which_fn=lambda n: f"/usr/bin/{n}" if n == "xclip" else None,
+            )
+            ok2, _ = x11.copy_image(img)
+            self.assertTrue(ok2)
+            self.assertEqual(calls[0][0], ["xclip", "-selection", "clipboard", "-t", "image/png", "-i", str(img)])
+
+            calls.clear()
+            ok3, _ = x11.copy_file_uri(img)
+            self.assertTrue(ok3)
+            self.assertEqual(calls[0][0], ["xclip", "-selection", "clipboard", "-t", "text/uri-list", "-i"])
+            self.assertTrue(calls[0][1] is not None and calls[0][1].startswith(b"file://"))
+
+    def test_pii_scanner_and_offline_ai_analyzer(self) -> None:
+        import ferro_capture_state as state
+
+        scan = state.scan_pii("Error with sk-abcdefghijklmnopqrstuvwxyz123456 and user@example.org")
+        self.assertGreaterEqual(scan.finding_count, 2)
+        self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz123456", scan.redacted_text)
+        self.assertNotIn("user@example.org", scan.redacted_text)
+
+        res = state.analyze_text_ai(
+            mode="stacktrace-pack",
+            text="panic: nil pointer with api_key=sk-1234567890abcdef123456",
+            offline_only=True,
+        )
+        self.assertEqual(res.backend, "offline-deterministic")
+        self.assertNotIn("sk-1234567890abcdef123456", res.summary)
+        self.assertIn("stacktrace-pack", res.mode)
+
+    def test_hotkeys_store_persistence_and_conflicts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hotkeys.json"
+            reg = ht.load_hotkeys_registry(path)
+            self.assertEqual(len(reg.bindings), 23)
+            reg.apply_preset(ht.HotkeyPreset.CLEANSHOT)
+            reg.update_binding(ht.HotkeyAction.CAPTURE_REGION, "Ctrl+Shift+X")
+            ht.save_hotkeys_registry(reg, path)
+
+            reloaded = ht.load_hotkeys_registry(path)
+            self.assertEqual(reloaded.preset, ht.HotkeyPreset.CLEANSHOT)
+            self.assertEqual(reloaded.shortcut_for(ht.HotkeyAction.CAPTURE_REGION), "Ctrl+Shift+X")
+
+    def test_image_annotation_export_with_pil_if_available(self) -> None:
+        import ferro_capture_state as state
+
+        if not state.has_pillow():
+            return
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.png"
+            dst = Path(tmp) / "out.png"
+            Image.new("RGB", (200, 120), (30, 40, 50)).save(src)
+            doc = state.ImageDocument.from_file(src)
+            doc.add_annotation(state.ImageAnnotation(kind="rect", x1=0.1, y1=0.1, x2=0.5, y2=0.5))
+            doc.add_annotation(state.ImageAnnotation(kind="blur", x1=0.5, y1=0.5, x2=0.9, y2=0.9))
+            doc.set_crop((0.05, 0.05, 0.95, 0.95))
+            doc.drop_shadow = True
+            saved = doc.export(dst, image_format="PNG")
+            self.assertTrue(saved.exists())
+            self.assertGreater(saved.stat().st_size, 0)
+
+
+class LinuxCliAndMcpTests(unittest.TestCase):
+    def _make_cli(self, tmp: str) -> object:
+        import ferro_capture_cli as cli
+
+        root = Path(tmp)
+        state_dir = root / "state"
+        vault_dir = root / "vault"
+        vault_dir.mkdir(parents=True, exist_ok=True)
+        caps = host.LinuxCaptureCapabilities(
+            session_type="x11",
+            has_xdg_portal=False,
+            has_grim=False,
+            has_slurp=False,
+            has_wf_recorder=False,
+            has_tesseract=False,
+            has_secret_tool=False,
+            has_zbarimg=False,
+            has_import=True,
+            has_ffmpeg=True,
+            has_xclip=True,
+            display_env=":0",
+        )
+
+        def fake_run(argv: list[str], **kwargs: object) -> _FakeCompleted:
+            if argv[0] == "import":
+                Path(argv[-1]).write_bytes(b"\x89PNG\r\n\x1a\nshot")
+                return _FakeCompleted(0)
+            return _FakeCompleted(0)
+
+        engine = host.WaylandCaptureEngine(caps=caps, runner=fake_run)
+        return cli.LinuxCliDispatcher(state_dir=state_dir, vault_dir=vault_dir, engine=engine)
+
+    def test_help_llms_under_2kb_and_help_json_schema(self) -> None:
+        import ferro_capture_cli as cli
+
+        llms = cli.build_help_llms()
+        self.assertGreater(len(llms.encode("utf-8")), 100)
+        self.assertLess(len(llms.encode("utf-8")), 2048)
+
+        catalog = cli.build_help_json()
+        self.assertEqual(catalog["schema_version"], 1)
+        self.assertEqual(catalog["tool"], "ferro-capture")
+        self.assertIn("commands", catalog)
+        self.assertGreaterEqual(len(catalog["commands"]), 20)
+
+    def test_cli_status_capture_redact_and_policy_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatcher = self._make_cli(tmp)
+            res = dispatcher.dispatch("status", {})  # type: ignore[attr-defined]
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["schema_version"], 1)
+
+            cap = dispatcher.dispatch("capture-display", {})  # type: ignore[attr-defined]
+            self.assertTrue(cap["ok"])
+            entry_id = cap["data"]["id"]
+            self.assertTrue(Path(cap["data"]["file_path"]).exists())
+
+            # Policy gate blocks upload by default
+            blocked = dispatcher.dispatch("storage-upload", {"id": entry_id, "provider": "local"})  # type: ignore[attr-defined]
+            self.assertFalse(blocked["ok"])
+            self.assertEqual(blocked["error"]["code"], "POLICY_UPLOAD_DISABLED")
+
+            # Explicit override allows upload to local
+            allowed = dispatcher.dispatch(  # type: ignore[attr-defined]
+                "storage-upload",
+                {"id": entry_id, "provider": "local"},
+                allow_upload=True,
+            )
+            self.assertTrue(allowed["ok"])
+
+            # PII redaction
+            redacted = dispatcher.dispatch(  # type: ignore[attr-defined]
+                "redact-scan-pii",
+                {"text": "secret=sk-1234567890abcdef123456"},
+            )
+            self.assertTrue(redacted["ok"])
+            self.assertGreaterEqual(redacted["data"]["finding_count"], 1)
+
+            # Policy gate blocks mic/camera unless allowed
+            av_blocked = dispatcher.dispatch("record-start", {"mic": "true"})  # type: ignore[attr-defined]
+            self.assertFalse(av_blocked["ok"])
+            self.assertEqual(av_blocked["error"]["code"], "POLICY_AV_DISABLED")
+
+    def test_mcp_stdio_initialize_list_and_call(self) -> None:
+        import ferro_capture_cli as cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatcher = self._make_cli(tmp)
+            server = cli.LinuxMcpServer(dispatcher)  # type: ignore[arg-type]
+
+            init_resp = json.loads(server.handle_line(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"})) or "{}")
+            self.assertEqual(init_resp["result"]["serverInfo"]["name"], "ferro-capture")
+
+            list_resp = json.loads(server.handle_line(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})) or "{}")
+            tools = list_resp["result"]["tools"]
+            self.assertGreaterEqual(len(tools), 20)
+            tool_names = {t["name"] for t in tools}
+            self.assertIn("capture_status", tool_names)
+            self.assertIn("capture_display", tool_names)
+            self.assertIn("storage_upload", tool_names)
+
+            call_ok = json.loads(
+                server.handle_line(
+                    json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "capture_status", "arguments": {}}})
+                )
+                or "{}"
+            )
+            self.assertFalse(call_ok["result"]["isError"])
+
+            call_denied = json.loads(
+                server.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 4,
+                            "method": "tools/call",
+                            "params": {"name": "storage_upload", "arguments": {"id": "x", "provider": "local"}},
+                        }
+                    )
+                )
+                or "{}"
+            )
+            self.assertTrue(call_denied["result"]["isError"])
+            payload = json.loads(call_denied["result"]["content"][0]["text"])
+            self.assertEqual(payload["error"]["code"], "POLICY_UPLOAD_DISABLED")
+
+            # Notification returns None
+            self.assertIsNone(server.handle_line(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})))
+
+    def test_cli_main_help_llms_and_json_stdout(self) -> None:
+        import ferro_capture_cli as cli
+
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            code = cli.main(["help", "--llms"])
+        self.assertEqual(code, 0)
+        self.assertLess(len(buf.getvalue().encode("utf-8")), 2048)
+
+        buf2 = io.StringIO()
+        with mock.patch("sys.stdout", buf2):
+            code2 = cli.main(["help", "--json"])
+        self.assertEqual(code2, 0)
+        parsed = json.loads(buf2.getvalue())
+        self.assertEqual(parsed["schema_version"], 1)
 
 
 if __name__ == "__main__":
