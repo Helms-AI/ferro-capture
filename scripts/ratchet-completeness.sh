@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deterministic monotonic completeness ratchet for FerroCapture.
-# Runs 34 static/repo checks; prints each failing check with --verbose,
+# Runs 35 static/repo checks; prints each failing check with --verbose,
 # and ALWAYS prints the final integer count of remaining gaps on the last line.
 set -euo pipefail
 
@@ -337,6 +337,17 @@ if has_re 'openInEditorAfterCapture' "$SETTINGS_STORE" \
   pass_check "post-capture-editor-and-video-clipboard-settings"
 else
   fail_check "post-capture-editor-and-video-clipboard-settings" "openInEditorAfterCapture or autoCopyVideoToClipboard missing from AppSettingsStore.swift or ScreensSettings.swift"
+fi
+
+# 35. mac-permissions-fail-closed-gate
+if has_re 'NSSpeechRecognitionUsageDescription' "$BUNDLE_MACOS" \
+  && has_re 'func ensurePermissions' "$BRIDGE" \
+  && has_re 'struct MacPermissionsSheetView' "$APP_DIR" \
+  && has_re 'struct DraggableAppBundleChip' "$APP_DIR" \
+  && has_re 'PERMISSION_SCREEN_RECORDING_REQUIRED' "$CLI_DIR"; then
+  pass_check "mac-permissions-fail-closed-gate"
+else
+  fail_check "mac-permissions-fail-closed-gate" "Missing NSSpeechRecognitionUsageDescription, ensurePermissions gate, MacPermissionsSheetView, DraggableAppBundleChip, or CLI PERMISSION_SCREEN_RECORDING_REQUIRED"
 fi
 
 if [[ "$VERBOSE" -eq 1 ]]; then

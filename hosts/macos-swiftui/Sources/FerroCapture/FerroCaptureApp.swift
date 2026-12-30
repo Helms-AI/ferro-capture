@@ -357,6 +357,14 @@ struct FerroCaptureRootShell: View {
         }
         .background(TitlebarChromeConfigurator(barHeight: 50))
         .ignoresSafeArea(.container, edges: .top)
+        .sheet(isPresented: $model.isPermissionsSheetPresented) {
+            MacPermissionsSheetView(model: model)
+                .environment(\.uiTheme, model.theme)
+                .preferredColorScheme(model.theme.isDark ? .dark : .light)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshMacPermissions()
+        }
     }
 
     private func pillarButton(_ label: String, id: String, target: String) -> some View {

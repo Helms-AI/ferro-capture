@@ -67,6 +67,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 	<string>FerroCapture uses the microphone only when you enable voice recording.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>FerroCapture uses the camera only when you enable the webcam overlay bubble.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>FerroCapture uses on-device Speech Recognition only when you generate video captions.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

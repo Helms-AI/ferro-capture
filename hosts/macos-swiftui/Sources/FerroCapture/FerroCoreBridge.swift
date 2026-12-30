@@ -108,9 +108,18 @@ final class FerroCaptureAppModel {
     var defaultEditorStatus: DefaultEditorStatus = DefaultImageEditorService.currentStatus()
     var isSettingDefaultEditor: Bool = false
     var macPermissions: [MacPermissionStatus] = MacPermissionsService.allStatuses()
+    var codeSigningInfo: CodeSigningInfo = MacPermissionsService.inspectCodeSigning()
+    var isPermissionsSheetPresented: Bool = false
+    var blockedPermissionContext: BlockedPermissionContext?
+    var hasRequestedScreenRecordingThisSession: Bool = false
+    var didOpenScreenRecordingSetupThisSession: Bool = false
+    private var permissionRefreshBurstTask: Task<Void, Never>?
     var draggableAppBundleURL: URL? { MacPermissionsService.resolveDraggableAppBundleURL() }
     var isScreenRecordingGranted: Bool {
         macPermissions.first(where: { $0.kind == .screenRecording })?.state == .granted
+    }
+    var showRelaunchPrompt: Bool {
+        !isScreenRecordingGranted && (hasRequestedScreenRecordingThisSession || didOpenScreenRecordingSetupThisSession)
     }
     var permissionsSummary: String {
         MacPermissionsService.summaryLine(for: macPermissions)
@@ -369,7 +378,8 @@ final class FerroCaptureAppModel {
         self.videoFps = saved.videoFps
         self.separateAudioTracks = saved.separateAudioTracks
         self.systemAudioOn = saved.systemAudioOn
-        self.micOn = saved.micOn
+        let micState = MacPermissionsService.currentState(for: .microphone)
+        self.micOn = (saved.micOn && micState != .denied && micState != .restricted)
         self.replaySeconds = saved.replaySeconds
         self.countdownSeconds = saved.countdownSeconds
         self.hideDesktopIcons = saved.hideDesktopIcons
@@ -444,6 +454,7 @@ final class FerroCaptureAppModel {
     }
 
     func openPixelRulerOverlay() {
+        guard ensurePermissions(for: .pixelRuler, actionTitle: "Ruler & Eyedropper") else { return }
         overlays.showPixelRulerOverlay(
             theme: theme,
             onCopyColor: { [weak self] formats in
@@ -525,14 +536,177 @@ final class FerroCaptureAppModel {
     }
 
     func refreshMacPermissions() {
-        macPermissions = MacPermissionsService.allStatuses()
+        let wasScreenGranted = isScreenRecordingGranted
+        let updated = MacPermissionsService.allStatuses()
+        macPermissions = updated
+        if let ctx = blockedPermissionContext {
+            let recheck = MacPermissionsService.evaluate(
+                operation: ctx.operation,
+                statuses: updated,
+                hasRequestedScreenRecordingThisSession: hasRequestedScreenRecordingThisSession || didOpenScreenRecordingSetupThisSession
+            )
+            if recheck.isAllowed {
+                blockedPermissionContext = nil
+            } else {
+                blockedPermissionContext = BlockedPermissionContext(
+                    actionTitle: ctx.actionTitle,
+                    operation: ctx.operation,
+                    decision: recheck
+                )
+            }
+        }
+        if wasScreenGranted != isScreenRecordingGranted {
+            onTrayStateChanged?()
+        }
+    }
+
+    func refreshCodeSigningInfo() {
+        codeSigningInfo = MacPermissionsService.inspectCodeSigning()
+    }
+
+    @discardableResult
+    func ensurePermissions(
+        for operation: CaptureOperationKind,
+        actionTitle: String
+    ) -> Bool {
+        refreshMacPermissions()
+        let decision = MacPermissionsService.evaluate(
+            operation: operation,
+            statuses: macPermissions,
+            hasRequestedScreenRecordingThisSession: hasRequestedScreenRecordingThisSession || didOpenScreenRecordingSetupThisSession
+        )
+        guard !decision.isAllowed else {
+            return true
+        }
+        blockedPermissionContext = BlockedPermissionContext(
+            actionTitle: actionTitle,
+            operation: operation,
+            decision: decision
+        )
+        statusNotice = decision.message
+        isPermissionsSheetPresented = true
+        bringMainWindowForward()
+        return false
+    }
+
+    func openPermissionsSheet(actionTitle: String? = nil) {
+        refreshMacPermissions()
+        refreshCodeSigningInfo()
+        if let title = actionTitle, !isScreenRecordingGranted {
+            let decision = MacPermissionsService.evaluate(
+                operation: .stillCapture,
+                statuses: macPermissions,
+                hasRequestedScreenRecordingThisSession: hasRequestedScreenRecordingThisSession || didOpenScreenRecordingSetupThisSession
+            )
+            blockedPermissionContext = BlockedPermissionContext(
+                actionTitle: title,
+                operation: .stillCapture,
+                decision: decision
+            )
+        } else {
+            blockedPermissionContext = nil
+        }
+        isPermissionsSheetPresented = true
+        bringMainWindowForward()
+    }
+
+    func dismissPermissionsSheet() {
+        isPermissionsSheetPresented = false
+        blockedPermissionContext = nil
+    }
+
+    func markScreenRecordingSetupInteracted() {
+        didOpenScreenRecordingSetupThisSession = true
+    }
+
+    func schedulePermissionRefreshBurst() {
+        permissionRefreshBurstTask?.cancel()
+        permissionRefreshBurstTask = Task { @MainActor [weak self] in
+            for delayMs in [500, 1000, 1500] {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                guard let self, !Task.isCancelled else { break }
+                self.refreshMacPermissions()
+            }
+        }
+    }
+
+    func startRecordingWithoutMicrophone() {
+        micOn = false
+        dismissPermissionsSheet()
+        startRecordingTarget(nil)
+    }
+
+    func setMicrophoneEnabled(_ enabled: Bool) {
+        guard enabled else {
+            micOn = false
+            return
+        }
+        let state = MacPermissionsService.currentState(for: .microphone)
+        switch state {
+        case .granted:
+            micOn = true
+            refreshMacPermissions()
+        case .notDetermined:
+            Task { @MainActor [weak self] in
+                let result = await MacPermissionsService.requestAccess(for: .microphone)
+                guard let self else { return }
+                self.refreshMacPermissions()
+                if result == .granted {
+                    self.micOn = true
+                    self.statusNotice = "Microphone enabled"
+                } else {
+                    self.micOn = false
+                    _ = self.ensurePermissions(for: .microphoneAudio, actionTitle: "Microphone")
+                }
+            }
+        case .denied, .restricted:
+            micOn = false
+            _ = ensurePermissions(for: .microphoneAudio, actionTitle: "Microphone")
+        }
+    }
+
+    func toggleMicrophone() {
+        setMicrophoneEnabled(!micOn)
+    }
+
+    func setWebcamMode(_ mode: String) {
+        guard mode != "Off", !mode.isEmpty else {
+            webcamMode = "Off"
+            return
+        }
+        let state = MacPermissionsService.currentState(for: .camera)
+        switch state {
+        case .granted:
+            webcamMode = mode
+            refreshMacPermissions()
+        case .notDetermined:
+            Task { @MainActor [weak self] in
+                let result = await MacPermissionsService.requestAccess(for: .camera)
+                guard let self else { return }
+                self.refreshMacPermissions()
+                if result == .granted {
+                    self.webcamMode = mode
+                    self.statusNotice = "Webcam bubble enabled (\(mode))"
+                } else {
+                    self.webcamMode = "Off"
+                    _ = self.ensurePermissions(for: .webcamOverlay, actionTitle: "Webcam Bubble")
+                }
+            }
+        case .denied, .restricted:
+            webcamMode = "Off"
+            _ = ensurePermissions(for: .webcamOverlay, actionTitle: "Webcam Bubble")
+        }
     }
 
     func requestMacPermission(_ kind: MacPermissionKind) {
+        if kind == .screenRecording {
+            hasRequestedScreenRecordingThisSession = true
+        }
         Task { @MainActor [weak self] in
             let state = await MacPermissionsService.requestAccess(for: kind)
             guard let self else { return }
             self.refreshMacPermissions()
+            self.schedulePermissionRefreshBurst()
             if state == .granted {
                 self.statusNotice = "\(kind.title) granted"
             } else if kind == .screenRecording {
@@ -544,7 +718,11 @@ final class FerroCaptureAppModel {
     }
 
     func openMacPermissionSettings(_ kind: MacPermissionKind) {
+        if kind == .screenRecording {
+            didOpenScreenRecordingSetupThisSession = true
+        }
         MacPermissionsService.openSystemSettings(for: kind)
+        schedulePermissionRefreshBurst()
     }
 
     func revealAppBundleInFinder() {
@@ -770,6 +948,14 @@ final class FerroCaptureAppModel {
     }
 
     func triggerCapture(mode: String, skipCountdown: Bool = false) {
+        let actionTitle: String = {
+            switch mode {
+            case "window": return "Smart Window Capture"
+            case "display": return "Display Capture"
+            default: return "Region Capture"
+            }
+        }()
+        guard ensurePermissions(for: .stillCapture, actionTitle: actionTitle) else { return }
         if mode == "region" {
             openInteractiveRegionCapture()
             return
@@ -785,6 +971,8 @@ final class FerroCaptureAppModel {
     }
 
     private func performCapture(mode: String) {
+        let actionTitle = mode == "window" ? "Smart Window Capture" : "Display Capture"
+        guard ensurePermissions(for: .stillCapture, actionTitle: actionTitle) else { return }
         guard let vault else { return }
         statusNotice = "Capturing \(mode)…"
         let template = filenameTemplate
@@ -857,19 +1045,32 @@ final class FerroCaptureAppModel {
         }
     }
 
-    func openInteractiveRegionCapture() {
+    func openInteractiveRegionCapture(
+        initialRect: CGRect? = nil,
+        onCustomAction: ((RegionOverlayAction) -> Void)? = nil
+    ) {
+        guard ensurePermissions(for: .stillCapture, actionTitle: "Region Capture") else { return }
         Task { [weak self] in
             let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
             await MainActor.run {
                 guard let self else { return }
-                self.overlays.showRegionCaptureOverlay(theme: self.theme, screenSnapshot: snapshot) { [weak self] action in
-                    self?.handleRegionOverlayAction(action)
+                self.overlays.showRegionCaptureOverlay(
+                    theme: self.theme,
+                    initialRect: initialRect,
+                    screenSnapshot: snapshot
+                ) { [weak self] action in
+                    if let onCustomAction {
+                        onCustomAction(action)
+                    } else {
+                        self?.handleRegionOverlayAction(action)
+                    }
                 }
             }
         }
     }
 
     func triggerDirectOcrCapture() {
+        guard ensurePermissions(for: .stillCapture, actionTitle: "Direct OCR & QR") else { return }
         Task { [weak self] in
             let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
             await MainActor.run {
@@ -913,7 +1114,8 @@ final class FerroCaptureAppModel {
         }
     }
 
-    private func captureRegionRect(_ rect: CGRect, runOcr: Bool, pinResult: Bool) {
+    func captureRegionRect(_ rect: CGRect, runOcr: Bool, pinResult: Bool) {
+        guard ensurePermissions(for: .stillCapture, actionTitle: runOcr ? "Direct OCR & QR" : "Region Capture") else { return }
         guard let vault else { return }
         let template = filenameTemplate
         let formatLabel = defaultImageFormat
@@ -1029,6 +1231,7 @@ final class FerroCaptureAppModel {
     }
 
     func triggerScrollStitch() {
+        guard ensurePermissions(for: .scrollCapture, actionTitle: "Scrolling 2D Capture") else { return }
         Task { [weak self] in
             let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
             await MainActor.run {
@@ -1048,6 +1251,7 @@ final class FerroCaptureAppModel {
     }
 
     func startScrollingCapture(rect: CGRect) {
+        guard ensurePermissions(for: .scrollCapture, actionTitle: "Scrolling 2D Capture") else { return }
         scrollAutoTask?.cancel()
         scrollAutoTask = nil
         isScrollAutoRunning = false
@@ -1219,8 +1423,8 @@ final class FerroCaptureAppModel {
     }
 
     func setReplaySeconds(_ seconds: Int) {
-        replaySeconds = seconds
         if seconds <= 0 {
+            replaySeconds = 0
             let rec = recorder
             Task { [weak self] in
                 await rec.stopReplayMonitoring()
@@ -1231,13 +1435,13 @@ final class FerroCaptureAppModel {
             }
             return
         }
-        let window: RollingReplayWindow = seconds <= 30 ? .sec30 : (seconds >= 120 ? .sec120 : .sec60)
-        recorder.setReplayWindow(window)
-        guard CaptureEngine.hasScreenRecordingPermission() else {
-            statusNotice = "Replay window set to \(window.displayName) (grant Screen Recording to buffer live)"
+        guard ensurePermissions(for: .rollingReplay, actionTitle: "Rolling Replay Buffer") else {
             onTrayStateChanged?()
             return
         }
+        replaySeconds = seconds
+        let window: RollingReplayWindow = seconds <= 30 ? .sec30 : (seconds >= 120 ? .sec120 : .sec60)
+        recorder.setReplayWindow(window)
         let rec = recorder
         Task { [weak self] in
             do {
@@ -1262,6 +1466,7 @@ final class FerroCaptureAppModel {
             exportVideoStudio(forcedFormat: .smartGif)
             return
         }
+        guard ensurePermissions(for: .gifCapture, actionTitle: "GIF / Animated WebP") else { return }
         Task { [weak self] in
             let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
             await MainActor.run {
@@ -1281,6 +1486,7 @@ final class FerroCaptureAppModel {
     }
 
     func captureRegionGif(rect: CGRect) {
+        guard ensurePermissions(for: .gifCapture, actionTitle: "GIF / Animated WebP") else { return }
         guard let vault else { return }
         let preset: GifPreset = {
             if videoSizeTarget.contains("Slack") { return .slack }
@@ -1331,6 +1537,7 @@ final class FerroCaptureAppModel {
         recorder.setReplayWindow(window)
         let frames = recorder.replayBuffer.snapshotFrames()
         if frames.isEmpty {
+            guard ensurePermissions(for: .rollingReplay, actionTitle: "Rolling Replay Buffer") else { return }
             statusNotice = "Rolling replay buffer (\(window.displayName) window) armed — 0 frames buffered yet"
             return
         }
@@ -1376,6 +1583,7 @@ final class FerroCaptureAppModel {
     }
 
     func sampleEyedropperColor() {
+        guard ensurePermissions(for: .pixelRuler, actionTitle: "Ruler & Eyedropper") else { return }
         overlays.sampleScreenColor { [weak self] formats in
             guard let self else { return }
             guard let formats else {
@@ -1467,7 +1675,8 @@ final class FerroCaptureAppModel {
         }
     }
 
-    private func startRecordingTarget(_ target: CaptureTarget?, skipCountdown: Bool = false) {
+    func startRecordingTarget(_ target: CaptureTarget?, skipCountdown: Bool = false) {
+        guard ensurePermissions(for: .videoRecord(includeMic: micOn), actionTitle: "Video Recording") else { return }
         if !skipCountdown && CountdownState.shouldDelayCapture(mode: "recording", countdownSeconds: countdownSeconds) {
             runWithCountdown(seconds: countdownSeconds, label: "Recording") { [weak self] in
                 self?.beginRecordingTarget(target)
@@ -1478,6 +1687,7 @@ final class FerroCaptureAppModel {
     }
 
     private func beginRecordingTarget(_ target: CaptureTarget?) {
+        guard ensurePermissions(for: .videoRecord(includeMic: micOn), actionTitle: "Video Recording") else { return }
         isRecording = true
         recordingElapsedSec = 0
         if videoClickRipples {
@@ -2247,6 +2457,10 @@ final class FerroCaptureAppModel {
             statusNotice = "Pipeline '\(pipe.name)' has no steps to run"
             return
         }
+        let hasCaptureStep = pipe.steps.contains { $0.lowercased().contains("capture") }
+        if hasCaptureStep {
+            guard ensurePermissions(for: .pipelineCapture, actionTitle: "Pipeline: \(pipe.name)") else { return }
+        }
         let template = filenameTemplate
         let formatLabel = defaultImageFormat
         let scaleLabel = defaultRetinaScale
@@ -2961,20 +3175,32 @@ final class FerroCaptureAppModel {
             return
         }
         let events = recorder.recordedCursorEvents()
-        statusNotice = "Transcribing captions on-device…"
-        Task { [weak self] in
-            let cues = await OnDeviceCaptionRecognizer.transcribe(sourceURL: url, telemetryFallback: events)
-            await MainActor.run {
-                guard let self else { return }
-                if cues.isEmpty {
-                    self.statusNotice = "No speech or click telemetry cues detected"
-                } else {
-                    let srt = SrtCaptionGenerator.formatSrt(cues: cues)
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.setString(srt, forType: .string)
-                    self.statusNotice = "Generated \(cues.count) on-device caption cue(s) (copied .srt)"
-                }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let state = MacPermissionsService.currentState(for: .speechRecognition)
+            if state == .notDetermined {
+                _ = await MacPermissionsService.requestAccess(for: .speechRecognition)
+                self.refreshMacPermissions()
+            }
+            let updatedState = MacPermissionsService.currentState(for: .speechRecognition)
+            if updatedState != .granted && events.isEmpty {
+                _ = self.ensurePermissions(for: .speechCaptions, actionTitle: "On-Device Captions")
+                return
+            }
+            self.statusNotice = updatedState == .granted
+                ? "Transcribing captions on-device…"
+                : "Speech Recognition denied — building captions from click telemetry"
+            let cues = updatedState == .granted
+                ? await OnDeviceCaptionRecognizer.transcribe(sourceURL: url, telemetryFallback: events)
+                : OnDeviceCaptionRecognizer.buildFallbackCues(from: events)
+            if cues.isEmpty {
+                self.statusNotice = "No speech or click telemetry cues detected"
+            } else {
+                let srt = SrtCaptionGenerator.formatSrt(cues: cues)
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(srt, forType: .string)
+                self.statusNotice = "Generated \(cues.count) on-device caption cue(s) (copied .srt)"
             }
         }
     }
@@ -3043,20 +3269,30 @@ final class FerroCaptureAppModel {
             return
         }
         let events = recorder.recordedCursorEvents()
-        Task { [weak self] in
-            let cues = await OnDeviceCaptionRecognizer.transcribe(sourceURL: url, telemetryFallback: events)
-            await MainActor.run {
-                guard let self else { return }
-                guard !cues.isEmpty else {
-                    self.statusNotice = "No captions available to export"
-                    return
-                }
-                let srt = SrtCaptionGenerator.formatSrt(cues: cues)
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setString(srt, forType: .string)
-                self.statusNotice = "Copied \(cues.count) .srt caption cue(s) to clipboard"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let state = MacPermissionsService.currentState(for: .speechRecognition)
+            if state == .notDetermined {
+                _ = await MacPermissionsService.requestAccess(for: .speechRecognition)
+                self.refreshMacPermissions()
             }
+            let updatedState = MacPermissionsService.currentState(for: .speechRecognition)
+            if updatedState != .granted && events.isEmpty {
+                _ = self.ensurePermissions(for: .speechCaptions, actionTitle: "On-Device Captions")
+                return
+            }
+            let cues = updatedState == .granted
+                ? await OnDeviceCaptionRecognizer.transcribe(sourceURL: url, telemetryFallback: events)
+                : OnDeviceCaptionRecognizer.buildFallbackCues(from: events)
+            guard !cues.isEmpty else {
+                self.statusNotice = "No captions available to export"
+                return
+            }
+            let srt = SrtCaptionGenerator.formatSrt(cues: cues)
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(srt, forType: .string)
+            self.statusNotice = "Copied \(cues.count) .srt caption cue(s) to clipboard"
         }
     }
 
@@ -3545,6 +3781,7 @@ final class FerroCaptureAppModel {
     }
 
     func shutdown() {
+        permissionRefreshBurstTask?.cancel()
         activeAiTask?.cancel()
         recordingTimerTask?.cancel()
         scrollAutoTask?.cancel()
