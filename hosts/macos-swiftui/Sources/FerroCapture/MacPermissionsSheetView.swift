@@ -21,7 +21,7 @@ struct MacPermissionsSheetView: View {
             )
             .padding(22)
         }
-        .frame(width: 640)
+        .frame(width: 680)
         .frame(minHeight: 540)
         .background(theme.canvas)
     }
@@ -119,6 +119,7 @@ struct MacPermissionsPanelContent: View {
                                 model.relaunchAppBundle()
                             }
                         }
+                        Spacer(minLength: 0)
                     } else if !model.isScreenRecordingGranted && model.showRelaunchPrompt {
                         FerroActionButton(title: "Relaunch FerroCapture", height: 28, isPrimary: true) {
                             model.relaunchAppBundle()
@@ -134,6 +135,7 @@ struct MacPermissionsPanelContent: View {
                         FerroActionButton(title: "Reveal in Finder", height: 28) {
                             model.revealAppBundleInFinder()
                         }
+                        Spacer(minLength: 0)
                     } else {
                         FerroStatusLabel(
                             text: missingRequired.isEmpty ? "Permissions ready" : "Grant \(missingRequired.map(\.title).joined(separator: ", ")) below",
@@ -149,7 +151,6 @@ struct MacPermissionsPanelContent: View {
                             }
                         }
                     }
-                    Spacer(minLength: 0)
                 }
             }
             .padding(14)
