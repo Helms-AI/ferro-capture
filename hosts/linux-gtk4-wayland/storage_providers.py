@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import shutil
 import subprocess
@@ -263,7 +264,7 @@ ALL_PROVIDER_CONTRACTS: tuple[StorageProviderDescriptor, ...] = (
         available_on_linux=True,
         scopes=("https://www.googleapis.com/auth/drive.file",),
         authorize_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
-        default_client_id="ferro-capture-google.apps.googleusercontent.com",
+        default_client_id=None,
     ),
     StorageProviderDescriptor(
         id="google-photos",
@@ -280,7 +281,7 @@ ALL_PROVIDER_CONTRACTS: tuple[StorageProviderDescriptor, ...] = (
             "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata",
         ),
         authorize_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
-        default_client_id="ferro-capture-google.apps.googleusercontent.com",
+        default_client_id=None,
     ),
     StorageProviderDescriptor(
         id="onedrive",
@@ -294,7 +295,7 @@ ALL_PROVIDER_CONTRACTS: tuple[StorageProviderDescriptor, ...] = (
         available_on_linux=True,
         scopes=("Files.ReadWrite.AppFolder", "offline_access"),
         authorize_endpoint="https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-        default_client_id="ferro-capture-msgraph-app-id",
+        default_client_id=None,
     ),
     StorageProviderDescriptor(
         id="dropbox",
@@ -308,7 +309,7 @@ ALL_PROVIDER_CONTRACTS: tuple[StorageProviderDescriptor, ...] = (
         available_on_linux=True,
         scopes=("files.content.write", "sharing.write"),
         authorize_endpoint="https://www.dropbox.com/oauth2/authorize",
-        default_client_id="ferro-capture-dropbox-app-key",
+        default_client_id=None,
     ),
     StorageProviderDescriptor(
         id="box",
@@ -322,7 +323,7 @@ ALL_PROVIDER_CONTRACTS: tuple[StorageProviderDescriptor, ...] = (
         available_on_linux=True,
         scopes=("root_readwrite",),
         authorize_endpoint="https://account.box.com/api/oauth2/authorize",
-        default_client_id="ferro-capture-box-client-id",
+        default_client_id=None,
     ),
     StorageProviderDescriptor(
         id="icloud",
@@ -371,6 +372,44 @@ def find_provider(provider_id: str) -> Optional[StorageProviderDescriptor]:
     return None
 
 
+_OAUTH_ENV_VARS: dict[str, str] = {
+    "google-drive": "FERRO_OAUTH_GOOGLE_CLIENT_ID",
+    "google-photos": "FERRO_OAUTH_GOOGLE_CLIENT_ID",
+    "onedrive": "FERRO_OAUTH_ONEDRIVE_CLIENT_ID",
+    "dropbox": "FERRO_OAUTH_DROPBOX_APP_KEY",
+    "box": "FERRO_OAUTH_BOX_CLIENT_ID",
+}
+
+_COMING_SOON_WITHOUT_CLIENT_ID: frozenset[str] = frozenset({"onedrive", "dropbox", "box"})
+
+
+def resolve_oauth_client_id(provider_id: str, custom_client_id: Optional[str] = None) -> Optional[str]:
+    """Resolve OAuth client ID from explicit BYO override or build/runtime env var."""
+    if custom_client_id and custom_client_id.strip():
+        return custom_client_id.strip()
+    env_var = _OAUTH_ENV_VARS.get(provider_id)
+    if env_var:
+        val = os.environ.get(env_var, "").strip()
+        if val:
+            return val
+    provider = find_provider(provider_id)
+    if provider is not None and provider.default_client_id:
+        return provider.default_client_id
+    return None
+
+
+def provider_availability(provider_id: str, custom_client_id: Optional[str] = None) -> str:
+    """Return 'active', 'coming_soon', or 'macos_only' matching cross-platform rollout."""
+    provider = find_provider(provider_id)
+    if provider is None:
+        return "coming_soon"
+    if not provider.available_on_linux:
+        return "macos_only"
+    if provider_id in _COMING_SOON_WITHOUT_CLIENT_ID and resolve_oauth_client_id(provider_id, custom_client_id) is None:
+        return "coming_soon"
+    return "active"
+
+
 def build_authorization_url(
     provider: StorageProviderDescriptor,
     redirect_port: int,
@@ -380,8 +419,7 @@ def build_authorization_url(
 ) -> Optional[str]:
     if not provider.authorize_endpoint:
         return None
-    override = custom_client_id.strip() if custom_client_id else ""
-    client_id = override or (provider.default_client_id or "")
+    client_id = resolve_oauth_client_id(provider.id, custom_client_id) or ""
     if not client_id:
         return None
     query = urlencode(
@@ -541,7 +579,7 @@ class IdempotentUploadRouter:
         endpoint = TOKEN_ENDPOINTS.get(provider_id)
         if provider is None or endpoint is None:
             raise ValueError(f"Provider '{provider_id}' does not support OAuth token exchange.")
-        client_id = (custom_client_id or "").strip() or (provider.default_client_id or "")
+        client_id = resolve_oauth_client_id(provider_id, custom_client_id) or ""
         body = urlencode(
             {
                 "grant_type": "authorization_code",
@@ -595,7 +633,7 @@ class IdempotentUploadRouter:
         endpoint = TOKEN_ENDPOINTS.get(provider_id)
         if provider is None or endpoint is None:
             raise ValueError(f"Provider '{provider_id}' does not support OAuth token refresh.")
-        client_id = (custom_client_id or "").strip() or (provider.default_client_id or "")
+        client_id = resolve_oauth_client_id(provider_id, custom_client_id) or ""
         body = urlencode(
             {
                 "grant_type": "refresh_token",
