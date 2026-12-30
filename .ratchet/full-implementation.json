@@ -28,7 +28,7 @@
     "kind": "command",
     "command": "bash scripts/ratchet-completeness.sh",
     "baseline": 30,
-    "currentCeiling": 24,
+    "currentCeiling": 20,
     "target": 0
   },
   "adapter": {
@@ -96,11 +96,15 @@
         "Add Set Default button per connected provider in ScreensSettings.swift and author docs/OAUTH_APP_REGISTRATION.md with exact console registration steps for Google, Microsoft, Dropbox, and Box"
       ],
       "expectedCeiling": 20,
-      "status": "in_progress",
+      "status": "merged",
       "branch": "feat/slice-03-zero-config-oauth-foundation",
       "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-03-zero-config-oauth-foundation",
       "workerName": "r-slice-03",
-      "startedAt": "2026-12-30T01:19:22.138845Z"
+      "prNumber": 4,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/4",
+      "actualAfter": 20,
+      "startedAt": "2026-12-30T01:19:22.138845Z",
+      "mergedAt": "2026-12-30T01:26:16.384162Z"
     },
     {
       "id": "slice-04-storage-providers-full-parity",
@@ -114,7 +118,11 @@
         "Add mocked HTTPTransport unit tests covering chunked upload, folder creation, share links, and Google Photos shareLink=nil invariant"
       ],
       "expectedCeiling": 17,
-      "status": "pending"
+      "status": "in_progress",
+      "branch": "feat/slice-04-storage-providers-full-parity",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-04-storage-providers-full-parity",
+      "workerName": "r-slice-04",
+      "startedAt": "2026-12-30T01:26:28.565309Z"
     },
     {
       "id": "slice-05-capture-hub-live-actions",
@@ -200,5 +208,5 @@
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T01:19:22.138845Z"
+  "updatedAt": "2026-12-30T01:26:28.565309Z"
 }
