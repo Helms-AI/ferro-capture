@@ -98,11 +98,15 @@ final class FerroCaptureAppModel {
     var defaultImageFormat: String = "PNG" { didSet { persistSettingsIfReady() } }
     var defaultRetinaScale: String = "2×" { didSet { persistSettingsIfReady() } }
     var includeWindowShadow: Bool = true { didSet { persistSettingsIfReady() } }
+    var openInEditorAfterCapture: Bool = true { didSet { persistSettingsIfReady() } }
     var autoCopyToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
+    var autoCopyVideoToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
     var filenameTemplate: String = "{date}_{time}_{app}.{ext}" { didSet { persistSettingsIfReady() } }
     var videoCodec: String = "H.264 Hardware" { didSet { persistSettingsIfReady() } }
     var videoFps: String = "60 fps" { didSet { persistSettingsIfReady() } }
     var separateAudioTracks: Bool = true { didSet { persistSettingsIfReady() } }
+    var defaultEditorStatus: DefaultEditorStatus = DefaultImageEditorService.currentStatus()
+    var isSettingDefaultEditor: Bool = false
 
     // Hotkeys & Tray
     var launchAtLogin: Bool = true { didSet { persistSettingsIfReady() } }
@@ -161,7 +165,7 @@ final class FerroCaptureAppModel {
     var aiProviderLabel: String = "Offline Vision & Regex"
     var probedAiProviders: [AcpProbedProvider] = []
     var lastAiUserPrompt: String = ""
-    var aiReasoningSummary: String = "Reasoning (local)   ✓ redact_scan_pii   ✓ studio_sanitize_demo   ✓ video_generate_sop"
+    var aiReasoningSummary: String = ""
     var aiSummaryText: String = "Select a starter action below or ask a question about the active capture. Review approval-gated proposals before applying."
     var demoSanitizerApplied: Bool = false
     let aiDraft = AiStreamingDraft()
@@ -228,7 +232,7 @@ final class FerroCaptureAppModel {
     var videoCursorSmoothing: Double = 0.78 { didSet { persistSettingsIfReady() } }
     var videoPlaybackSpeed: String = "1.0×"
     var videoIsPlaying: Bool = false
-    var videoPlayheadFraction: Double = 0.36
+    var videoPlayheadFraction: Double = 0.0
     var videoWebcamLayout: String = "Circle · Bottom Right" {
         didSet {
             persistSettingsIfReady()
@@ -238,12 +242,15 @@ final class FerroCaptureAppModel {
     }
     var videoExportFormat: String = "MP4 · H.264 Hardware" { didSet { persistSettingsIfReady() } }
     var videoSizeTarget: String = "GitHub ≤ 10 MB" { didSet { persistSettingsIfReady() } }
-    var videoZoomKeyframes: [String] = ["1.4×", "1.6× Click", "1.5×"]
+    var videoZoomKeyframes: [String] = []
     var videoReframeSummary: String = ""
     var videoReframeCropNormalized: CGRect?
     var activeVideoURL: URL?
+    var activeVideoMetadataSummary: String = ""
     var videoWaveformPeaks: [Float] = []
-    var clipTimeline = ClipTimeline(sourceDurationSec: 96.0, initialLabel: "Walkthrough")
+    var videoSystemWaveformPeaks: [Float] = []
+    var videoMicWaveformPeaks: [Float] = []
+    var clipTimeline = ClipTimeline(sourceDurationSec: 0, segments: [])
     var livePrivacyRules: [LivePrivacyRule] = LivePrivacyEngine.defaultRules
     var pendingPipelineProposal: PipelineDefinition?
     let cursorTelemetry = CursorTelemetryLog()
@@ -271,12 +278,7 @@ final class FerroCaptureAppModel {
     var studioExportFormat: String = "PNG"
     var studioExportScale: String = "2×"
     var studioZoomPercent: Int = 100
-    var studioAnnotations: [VectorAnnotation] = [
-        VectorAnnotation(kind: .stepBadge, x: 0.04, y: 0.08, width: 0.05, height: 0.08, text: "1"),
-        VectorAnnotation(kind: .stepBadge, x: 0.44, y: 0.39, width: 0.05, height: 0.08, text: "2"),
-        VectorAnnotation(kind: .blurRedact, x: 0.50, y: 0.39, width: 0.38, height: 0.09),
-        VectorAnnotation(kind: .stepBadge, x: 0.89, y: 0.72, width: 0.05, height: 0.08, text: "3"),
-    ]
+    var studioAnnotations: [VectorAnnotation] = []
     private var undoStack: [[VectorAnnotation]] = []
     private var redoStack: [[VectorAnnotation]] = []
     var beautifier = BeautifierConfig()
@@ -284,6 +286,18 @@ final class FerroCaptureAppModel {
     var oauthStatusMessage: String = ""
     var sampledColorSummary: String = ""
     let overlays = OverlayWindowManager()
+
+    var hasStudioImageLoaded: Bool {
+        guard let path = activeStudioImagePath, !path.isEmpty else { return false }
+        return FileManager.default.fileExists(atPath: path)
+    }
+
+    var latestVaultImageEntry: VaultEntry? {
+        vaultEntries.first { entry in
+            entry.mediaType != .video &&
+            (entry.filePath.map { FileManager.default.fileExists(atPath: $0) } ?? false)
+        }
+    }
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
@@ -339,7 +353,9 @@ final class FerroCaptureAppModel {
         self.defaultImageFormat = saved.defaultImageFormat
         self.defaultRetinaScale = saved.defaultRetinaScale
         self.includeWindowShadow = saved.includeWindowShadow
+        self.openInEditorAfterCapture = saved.openInEditorAfterCapture
         self.autoCopyToClipboard = saved.autoCopyToClipboard
+        self.autoCopyVideoToClipboard = saved.autoCopyVideoToClipboard
         self.filenameTemplate = saved.filenameTemplate
         self.videoCodec = saved.videoCodec
         self.videoFps = saved.videoFps
@@ -437,10 +453,81 @@ final class FerroCaptureAppModel {
 
     private func loadWaveformPeaks(for url: URL) {
         Task { [weak self] in
-            let peaks = await AudioWaveformExtractor.extractPeaks(from: url, bucketCount: 96)
+            let tracks = await AudioWaveformExtractor.extractTrackPeaks(from: url, bucketCount: 96)
             await MainActor.run {
                 guard let self, self.activeVideoURL == url else { return }
-                self.videoWaveformPeaks = peaks
+                self.videoSystemWaveformPeaks = tracks.systemPeaks
+                self.videoMicWaveformPeaks = tracks.micPeaks
+                self.videoWaveformPeaks = tracks.systemPeaks
+            }
+        }
+    }
+
+    func bringMainWindowForward() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let main = NSApp.windows.first(where: { $0.canBecomeMain && !($0 is NSPanel) }) {
+            main.makeKeyAndOrderFront(nil)
+        } else {
+            NSApp.windows.first?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func handleOpenedFileURL(_ url: URL) {
+        guard url.isFileURL else { return }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            statusNotice = "File not found: \(url.lastPathComponent)"
+            return
+        }
+        if DefaultImageEditorService.isImageURL(url) {
+            openImageInStudio(url: url)
+        } else if DefaultImageEditorService.isVideoURL(url) {
+            openVideoInStudio(url: url)
+        } else {
+            statusNotice = "Unsupported file type: \(url.lastPathComponent)"
+        }
+    }
+
+    func openImageInStudio(url: URL) {
+        activeStudioImagePath = url.path
+        studioAnnotations = []
+        undoStack.removeAll()
+        redoStack.removeAll()
+        selectedAnnotationId = nil
+        studioCropNormalized = nil
+        lastExportSummary = ""
+        activeScreen = "studio_image"
+        sendCoreCommand(#"{"op":"nav","screen":"studio_image"}"#)
+        bringMainWindowForward()
+        if let dims = CaptureEngine.imageDimensions(at: url) {
+            statusNotice = "Opened \(url.lastPathComponent) (\(dims.width)×\(dims.height))"
+        } else {
+            statusNotice = "Opened \(url.lastPathComponent)"
+        }
+    }
+
+    func openVideoInStudio(url: URL) {
+        openVideoFile(url: url)
+        activeScreen = "studio_video"
+        sendCoreCommand(#"{"op":"nav","screen":"studio_video"}"#)
+        bringMainWindowForward()
+    }
+
+    func refreshDefaultEditorStatus() {
+        defaultEditorStatus = DefaultImageEditorService.currentStatus()
+    }
+
+    func setAsDefaultImageEditor() {
+        guard !isSettingDefaultEditor else { return }
+        isSettingDefaultEditor = true
+        Task { @MainActor [weak self] in
+            let result = await DefaultImageEditorService.setAsDefaultImageEditor()
+            guard let self else { return }
+            self.isSettingDefaultEditor = false
+            self.defaultEditorStatus = result.status
+            if result.errors.isEmpty {
+                self.statusNotice = result.status.statusSummary
+            } else {
+                self.statusNotice = result.errors.first ?? result.status.statusSummary
             }
         }
     }
@@ -537,7 +624,9 @@ final class FerroCaptureAppModel {
             defaultImageFormat: defaultImageFormat,
             defaultRetinaScale: defaultRetinaScale,
             includeWindowShadow: includeWindowShadow,
+            openInEditorAfterCapture: openInEditorAfterCapture,
             autoCopyToClipboard: autoCopyToClipboard,
+            autoCopyVideoToClipboard: autoCopyVideoToClipboard,
             filenameTemplate: filenameTemplate,
             videoCodec: videoCodec,
             videoFps: videoFps,
@@ -589,15 +678,12 @@ final class FerroCaptureAppModel {
     }
 
     private func copyCaptureToClipboard(url: URL, data: Data, fileExtension: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        if fileExtension == "png" {
-            pb.setData(data, forType: .png)
-        } else if let img = NSImage(contentsOf: url) {
-            pb.writeObjects([img])
-        } else {
-            pb.setData(data, forType: .png)
-        }
+        CaptureClipboard.writeImageCapture(
+            url: url,
+            data: data,
+            fileExtension: fileExtension,
+            to: .general
+        )
     }
 
     func setTheme(_ themeId: String) {
@@ -697,7 +783,11 @@ final class FerroCaptureAppModel {
                 }.value
                 guard let self else { return }
                 self.vaultEntries = result.refreshed
-                self.activeStudioImagePath = result.entry.filePath
+                if self.openInEditorAfterCapture {
+                    self.openImageInStudio(url: result.finalized.finalURL)
+                } else {
+                    self.activeStudioImagePath = result.entry.filePath
+                }
                 if autoCopy {
                     self.copyCaptureToClipboard(
                         url: result.finalized.finalURL,
@@ -825,8 +915,12 @@ final class FerroCaptureAppModel {
                 }.value
                 guard let self else { return }
                 self.vaultEntries = result.refreshed
-                self.activeStudioImagePath = result.entry.filePath
                 let outURL = result.finalized.finalURL
+                if self.openInEditorAfterCapture && !pinResult {
+                    self.openImageInStudio(url: outURL)
+                } else {
+                    self.activeStudioImagePath = result.entry.filePath
+                }
                 if runOcr && !result.clean.isEmpty {
                     let pb = NSPasteboard.general
                     pb.clearContents()
@@ -1009,6 +1103,8 @@ final class FerroCaptureAppModel {
             struct StitchResult: Sendable {
                 let entry: VaultEntry
                 let refreshed: [VaultEntry]
+                let fileURL: URL
+                let data: Data
                 let width: Int
                 let height: Int
                 let removedRows: Int
@@ -1039,6 +1135,8 @@ final class FerroCaptureAppModel {
                     return StitchResult(
                         entry: entry,
                         refreshed: refreshed,
+                        fileURL: url,
+                        data: encoded.data,
                         width: stitched.image.width,
                         height: stitched.image.height,
                         removedRows: stitched.stickyHeaderRowsRemoved
@@ -1051,7 +1149,14 @@ final class FerroCaptureAppModel {
                     return
                 }
                 self.vaultEntries = result.refreshed
-                self.activeStudioImagePath = result.entry.filePath
+                if self.autoCopyToClipboard {
+                    self.copyCaptureToClipboard(url: result.fileURL, data: result.data, fileExtension: "png")
+                }
+                if self.openInEditorAfterCapture {
+                    self.openImageInStudio(url: result.fileURL)
+                } else {
+                    self.activeStudioImagePath = result.entry.filePath
+                }
                 self.statusNotice = "Stitched \(result.width)×\(result.height) PNG (stripped \(result.removedRows) sticky rows)"
                 self.presentQuickShelf(for: result.entry)
                 self.onTrayStateChanged?()
@@ -1152,6 +1257,12 @@ final class FerroCaptureAppModel {
                 await MainActor.run {
                     guard let self else { return }
                     self.vaultEntries = refreshed
+                    if self.autoCopyToClipboard, let data = try? Data(contentsOf: outURL) {
+                        self.copyCaptureToClipboard(url: outURL, data: data, fileExtension: "gif")
+                    }
+                    if self.openInEditorAfterCapture {
+                        self.openImageInStudio(url: outURL)
+                    }
                     self.statusNotice = "Saved \(name) (\(CaptureEngine.formatByteCount(gif.byteCount)) · \(preset.label))"
                     self.presentQuickShelf(for: entry)
                     self.onTrayStateChanged?()
@@ -1192,10 +1303,18 @@ final class FerroCaptureAppModel {
                 )
                 let refreshed = vault.allEntries()
                 await MainActor.run {
-                    self?.vaultEntries = refreshed
-                    self?.activeVideoURL = entry.filePath.map { URL(fileURLWithPath: $0) }
-                    self?.statusNotice = "Saved \(result.fileURL.lastPathComponent) (\(CaptureEngine.formatByteCount(Int(result.byteCount))))"
-                    self?.onTrayStateChanged?()
+                    guard let self else { return }
+                    self.vaultEntries = refreshed
+                    if self.autoCopyVideoToClipboard {
+                        CaptureClipboard.writeVideoFile(url: result.fileURL)
+                    }
+                    if self.openInEditorAfterCapture {
+                        self.openVideoInStudio(url: result.fileURL)
+                    } else if let path = entry.filePath {
+                        self.activeVideoURL = URL(fileURLWithPath: path)
+                    }
+                    self.statusNotice = "Saved \(result.fileURL.lastPathComponent) (\(CaptureEngine.formatByteCount(Int(result.byteCount))))"
+                    self.onTrayStateChanged?()
                 }
             } catch {
                 await MainActor.run {
@@ -1224,7 +1343,9 @@ final class FerroCaptureAppModel {
         defaultImageFormat = "PNG"
         defaultRetinaScale = "2×"
         includeWindowShadow = true
+        openInEditorAfterCapture = true
         autoCopyToClipboard = true
+        autoCopyVideoToClipboard = true
         filenameTemplate = "{date}_{time}_{app}.{ext}"
         videoCodec = "H.264 Hardware"
         videoFps = "60 fps"
@@ -1263,10 +1384,17 @@ final class FerroCaptureAppModel {
                     let kfs = self.recorder.cursorTelemetry.generateAutoZoomKeyframes()
                     await MainActor.run {
                         self.vaultEntries = refreshed
-                        self.activeVideoURL = result.fileURL
-                        self.clipTimeline = ClipTimeline(sourceDurationSec: max(1, result.durationSec), initialLabel: result.fileURL.lastPathComponent)
+                        if self.autoCopyVideoToClipboard {
+                            CaptureClipboard.writeVideoFile(url: result.fileURL)
+                        }
+                        if self.openInEditorAfterCapture {
+                            self.openVideoInStudio(url: result.fileURL)
+                        } else {
+                            self.activeVideoURL = result.fileURL
+                            self.clipTimeline = ClipTimeline(sourceDurationSec: max(1, result.durationSec), initialLabel: result.fileURL.lastPathComponent)
+                            self.loadWaveformPeaks(for: result.fileURL)
+                        }
                         self.videoZoomKeyframes = kfs.map { String(format: "%.1f× Click", $0.zoomFactor) }
-                        self.loadWaveformPeaks(for: result.fileURL)
                         self.statusNotice = "Saved \(entry?.fileName ?? result.fileURL.lastPathComponent) (\(CaptureEngine.formatByteCount(Int(result.byteCount))))"
                         self.onTrayStateChanged?()
                     }
@@ -1460,10 +1588,17 @@ final class FerroCaptureAppModel {
     // MARK: - AI Studio (`FerroCaptureAcp` + Ollama Streaming + Proposals)
 
     func runOfflineAiHelper(mode: String) {
-        let sample = vaultEntries.first?.ocrText ?? "fatal error: token=sk-live-1234567890abcdef at main.swift:42"
+        let sample = vaultEntries.first?.ocrText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch mode {
         case "bug":
             lastAiUserPrompt = "Generate a structured bug report with secrets redacted from the latest capture."
+            guard !sample.isEmpty else {
+                let msg = "No OCR text found in the Local Vault yet. Capture or open an image first to generate a bug report."
+                aiDraft.visibleText = msg
+                aiDraft.traceLabel = "Waiting for capture OCR text"
+                aiSummaryText = msg
+                return
+            }
             aiDraft.visibleText = AiAssistService.buildBugReport(title: "Captured Issue", observedText: sample, appName: "FerroCapture")
             aiDraft.traceLabel = "Offline Bug Report · Secrets redacted"
             aiSummaryText = aiDraft.visibleText
@@ -1584,18 +1719,23 @@ final class FerroCaptureAppModel {
     func triggerProposalStarter(kind: FerroProposalKind) {
         switch kind {
         case .demoSanitize:
-            let sourcePath = activeStudioImagePath
-            let fallbackCG = sourcePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
-                ?? ImageStudioRenderer.makePreviewCardImage(width: 960, height: 540)
-            let ocrFallback = vaultEntries.first?.ocrText ?? ""
+            guard let sourcePath = activeStudioImagePath,
+                  let sourceCG = ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+                let msg = "Open or capture an image first to scan for emails, secrets, and IP addresses."
+                aiDraft.visibleText = msg
+                aiSummaryText = msg
+                aiDraft.traceLabel = "No image loaded"
+                statusNotice = msg
+                return
+            }
+            let ocrFallback = vaultEntries.first(where: { $0.filePath == sourcePath })?.ocrText ?? ""
             lastAiUserPrompt = "Scan the active capture for emails, secrets, and IP addresses to sanitize for docs."
             aiDraft.isActive = true
             aiDraft.traceLabel = "Scanning capture locally with Vision + PiiScanner…"
             activeAiTask?.cancel()
             activeAiTask = Task { @MainActor [weak self] in
                 let regions: [DetectedPiiRegion] = await Task.detached(priority: .userInitiated) {
-                    guard let cg = fallbackCG else { return [] }
-                    return (try? CaptureEngine.detectPiiRegions(inCGImage: cg)) ?? []
+                    (try? CaptureEngine.detectPiiRegions(inCGImage: sourceCG)) ?? []
                 }.value
                 guard !Task.isCancelled, let self else { return }
                 self.aiDraft.isActive = false
@@ -1858,13 +1998,13 @@ final class FerroCaptureAppModel {
         switch entry.mediaType {
         case .video:
             if let path = entry.filePath {
-                let url = URL(fileURLWithPath: path)
-                activeVideoURL = url
-                videoWaveformPeaks = []
-                loadWaveformPeaks(for: url)
+                openVideoFile(url: URL(fileURLWithPath: path))
             } else {
                 activeVideoURL = nil
+                activeVideoMetadataSummary = ""
                 videoWaveformPeaks = []
+                videoSystemWaveformPeaks = []
+                videoMicWaveformPeaks = []
             }
             navigate("studio_video")
         case .image, .gif, .ocr:
@@ -2530,11 +2670,9 @@ final class FerroCaptureAppModel {
     }
 
     func runDemoSanitizeStudio() {
-        let sourcePath = activeStudioImagePath
-        let fallbackCG = sourcePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
-            ?? ImageStudioRenderer.makePreviewCardImage(width: 960, height: 540)
-        guard let cg = fallbackCG else {
-            statusNotice = "No image available to sanitize"
+        guard let sourcePath = activeStudioImagePath,
+              let cg = ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+            statusNotice = "Open or capture an image first to sanitize"
             return
         }
         statusNotice = "Scanning capture locally for demo sanitization…"
@@ -2559,11 +2697,9 @@ final class FerroCaptureAppModel {
     }
 
     func autoRedactStudioSecrets() {
-        let sourcePath = activeStudioImagePath
-        let fallbackCG = sourcePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
-            ?? ImageStudioRenderer.makePreviewCardImage(width: 960, height: 540)
-        guard let cg = fallbackCG else {
-            statusNotice = "No image available to scan for secrets"
+        guard let sourcePath = activeStudioImagePath,
+              let cg = ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+            statusNotice = "Open or capture an image first to scan for secrets"
             return
         }
         statusNotice = "Scanning capture locally with Vision + PiiScanner…"
@@ -2594,14 +2730,12 @@ final class FerroCaptureAppModel {
     }
 
     func runAiAnnotateStudio() {
-        let sourcePath = activeStudioImagePath
-        let existing = studioAnnotations
-        let fallbackCG = sourcePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
-            ?? ImageStudioRenderer.makePreviewCardImage(width: 960, height: 540)
-        guard let cg = fallbackCG else {
-            statusNotice = "No image available to analyze for callouts"
+        guard let sourcePath = activeStudioImagePath,
+              let cg = ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+            statusNotice = "Open or capture an image first to analyze for callouts"
             return
         }
+        let existing = studioAnnotations
         statusNotice = "Detecting UI layout regions locally with Vision…"
         Task { @MainActor [weak self] in
             let anchors = await Task.detached(priority: .userInitiated) {
@@ -2654,6 +2788,7 @@ final class FerroCaptureAppModel {
         let durationSec: Double
         let width: Int?
         let height: Int?
+        let nominalFps: Int?
     }
 
     private nonisolated static func loadVideoMetadata(url: URL) async -> VideoTrackMetadata {
@@ -2664,13 +2799,16 @@ final class FerroCaptureAppModel {
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let natural = try? await track.load(.naturalSize),
               let transform = try? await track.load(.preferredTransform) else {
-            return VideoTrackMetadata(durationSec: safeDur, width: nil, height: nil)
+            return VideoTrackMetadata(durationSec: safeDur, width: nil, height: nil, nominalFps: nil)
         }
+        let fpsRaw = (try? await track.load(.nominalFrameRate)) ?? 0
+        let fps = fpsRaw > 0 ? Int(fpsRaw.rounded()) : nil
         let oriented = CGRect(origin: .zero, size: natural).applying(transform)
         return VideoTrackMetadata(
             durationSec: safeDur,
             width: max(2, Int(abs(oriented.width).rounded())),
-            height: max(2, Int(abs(oriented.height).rounded()))
+            height: max(2, Int(abs(oriented.height).rounded())),
+            nominalFps: fps
         )
     }
 
@@ -2680,12 +2818,27 @@ final class FerroCaptureAppModel {
         videoReframeSummary = ""
         videoReframeCropNormalized = nil
         activeVideoURL = url
+        activeVideoMetadataSummary = ""
         videoWaveformPeaks = []
+        videoSystemWaveformPeaks = []
+        videoMicWaveformPeaks = []
         loadWaveformPeaks(for: url)
         statusNotice = "Opened \(url.lastPathComponent)"
         Task { @MainActor [weak self] in
             let meta = await FerroCaptureAppModel.loadVideoMetadata(url: url)
             guard let self, self.activeVideoURL == url else { return }
+            var parts: [String] = []
+            if let w = meta.width, let h = meta.height {
+                parts.append("\(w) × \(h)")
+            }
+            if let fps = meta.nominalFps {
+                parts.append("\(fps) fps")
+            }
+            let ext = url.pathExtension.uppercased()
+            if !ext.isEmpty {
+                parts.append(ext)
+            }
+            self.activeVideoMetadataSummary = parts.joined(separator: " · ")
             let dimsLabel = (meta.width != nil && meta.height != nil)
                 ? " (\(meta.width!)×\(meta.height!))"
                 : ""
@@ -2885,6 +3038,7 @@ final class FerroCaptureAppModel {
             : []
         let smoothing = videoCursorSmoothing
         let motionBlur = videoMotionBlur
+        let speedMultiplier = VideoExporter.parseSpeedMultiplier(videoPlaybackSpeed)
         statusNotice = "Exporting \(name)…"
         Task { [weak self] in
             do {
@@ -2898,7 +3052,8 @@ final class FerroCaptureAppModel {
                     autoZoomKeyframes: zoomKfs,
                     cursorSmoothing: smoothing,
                     motionBlur: motionBlur,
-                    targetMaxBytes: targetMaxBytes
+                    targetMaxBytes: targetMaxBytes,
+                    playbackSpeedMultiplier: speedMultiplier
                 )
                 let entry = try vault.recordEntry(
                     fileName: name,
@@ -3217,16 +3372,21 @@ final class FerroCaptureAppModel {
     // MARK: - Studio Export & Pin
 
     func exportImageStudio() {
+        guard let sourcePath = activeStudioImagePath, !sourcePath.isEmpty,
+              FileManager.default.fileExists(atPath: sourcePath) else {
+            statusNotice = "Load or capture an image first to export"
+            return
+        }
         let anns = studioAnnotations
         var mutableCfg = beautifier
         mutableCfg.dropShadow = min(1.0, max(0.0, studioDropShadow / 100.0))
         mutableCfg.aspectRatio = StudioAspectRatio.from(displayLabel: studioAspectRatio)
         let cfg = mutableCfg
         let vaultRef = vault
-        let sourcePath = activeStudioImagePath
         let cropNorm = studioCropNormalized
         let scale = studioExportScale.contains("1") ? 1.0 : 2.0
         let fmt = ImageStudioRenderer.ExportFormat.from(displayLabel: studioExportFormat)
+        let shouldAutoCopy = autoCopyToClipboard
         Task { @MainActor [weak self] in
             struct StudioExportOutput: Sendable {
                 let data: Data
@@ -3239,8 +3399,7 @@ final class FerroCaptureAppModel {
                 let entries: [VaultEntry]
             }
             let output = await Task.detached(priority: .userInitiated) { () -> StudioExportOutput? in
-                let loadedSource = sourcePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
-                guard let src = loadedSource ?? ImageStudioRenderer.makePreviewCardImage(width: 960, height: 540),
+                guard let src = ImageStudioRenderer.loadCGImage(fromPath: sourcePath),
                       let rendered = ImageStudioRenderer.render(
                           source: src,
                           annotations: anns,
@@ -3282,10 +3441,18 @@ final class FerroCaptureAppModel {
                 )
             }.value
             guard let output else { return }
-            if fmt == .png {
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setData(output.data, forType: .png)
+            if shouldAutoCopy {
+                if let savedPath = output.savedPath {
+                    CaptureClipboard.writeImageCapture(
+                        url: URL(fileURLWithPath: savedPath),
+                        data: output.data,
+                        fileExtension: output.ext
+                    )
+                } else if fmt == .png {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setData(output.data, forType: .png)
+                }
             }
             self?.vaultEntries = output.entries
             let fallbackNote = output.isFallback ? " (fallback \(output.ext.uppercased()))" : ""

@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import XCTest
 @testable import FerroCaptureKit
 
@@ -360,7 +362,7 @@ final class FerroCaptureKitTests: XCTestCase {
     }
 
     func testImageStudioRenderAllAnnotationsCropScaleAndFormats() throws {
-        let preview = try XCTUnwrap(ImageStudioRenderer.makePreviewCardImage(width: 640, height: 360))
+        let source = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 640, height: 360, hex: "#131926"))
         let allKinds: [VectorAnnotation] = [
             VectorAnnotation(kind: .arrow, x: 0.1, y: 0.2, width: 0.2, height: 0.15),
             VectorAnnotation(kind: .stepBadge, x: 0.05, y: 0.08, width: 0.06, height: 0.08, text: "1"),
@@ -373,7 +375,7 @@ final class FerroCaptureKitTests: XCTestCase {
         ]
 
         let rendered2x = try XCTUnwrap(ImageStudioRenderer.render(
-            source: preview,
+            source: source,
             annotations: allKinds,
             config: BeautifierConfig(padding: 20, cornerRadius: 10, shadowOpacity: 0.5, windowChrome: true),
             cropNormalized: CGRect(x: 0.0, y: 0.0, width: 0.5, height: 0.5),
@@ -1990,5 +1992,107 @@ final class FerroCaptureKitTests: XCTestCase {
 
         // Default storage provider is Local Folder rather than OneDrive
         XCTAssertEqual(AppSettings.default.defaultProviderId, StorageProviderId.local.rawValue)
+    }
+
+    // MARK: - Stage 1A: Default Image Editor, Auto-Open & Dual Clipboard
+
+    func testAppSettingsPostCaptureOpenAndAutoCopyVideoDefaultsAndRoundTrip() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-stage1a-settings-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = AppSettingsStore(stateDirectory: tmpDir)
+        let defaults = store.load()
+        XCTAssertTrue(defaults.openInEditorAfterCapture)
+        XCTAssertTrue(defaults.autoCopyToClipboard)
+        XCTAssertTrue(defaults.autoCopyVideoToClipboard)
+
+        var custom = AppSettings.default
+        custom.openInEditorAfterCapture = false
+        custom.autoCopyToClipboard = false
+        custom.autoCopyVideoToClipboard = false
+        try store.save(custom)
+
+        let reloaded = store.load()
+        XCTAssertFalse(reloaded.openInEditorAfterCapture)
+        XCTAssertFalse(reloaded.autoCopyToClipboard)
+        XCTAssertFalse(reloaded.autoCopyVideoToClipboard)
+
+        // Legacy partial JSON without Stage 1A keys falls back to true
+        try Data(#"{"defaultImageFormat":"PNG"}"#.utf8).write(to: store.fileURL, options: .atomic)
+        let legacy = store.load()
+        XCTAssertTrue(legacy.openInEditorAfterCapture)
+        XCTAssertTrue(legacy.autoCopyToClipboard)
+        XCTAssertTrue(legacy.autoCopyVideoToClipboard)
+    }
+
+    func testDefaultImageEditorServiceTypesRoutingAndStatus() {
+        let expected: [UTType] = [.png, .jpeg, .webP, .gif, .tiff, .heic]
+        XCTAssertEqual(DefaultImageEditorService.supportedImageTypes, expected)
+
+        XCTAssertTrue(DefaultImageEditorService.isImageURL(URL(fileURLWithPath: "/tmp/shot.png")))
+        XCTAssertTrue(DefaultImageEditorService.isImageURL(URL(fileURLWithPath: "/tmp/photo.HEIC")))
+        XCTAssertTrue(DefaultImageEditorService.isImageURL(URL(fileURLWithPath: "/tmp/anim.webp")))
+        XCTAssertTrue(DefaultImageEditorService.isImageURL(URL(fileURLWithPath: "/tmp/anim.gif")))
+        XCTAssertTrue(DefaultImageEditorService.isImageURL(URL(fileURLWithPath: "/tmp/scan.tiff")))
+        XCTAssertTrue(DefaultImageEditorService.isImageURL(URL(fileURLWithPath: "/tmp/img.jpeg")))
+        XCTAssertTrue(DefaultImageEditorService.isImageURL(URL(fileURLWithPath: "/tmp/old.bmp")))
+        XCTAssertFalse(DefaultImageEditorService.isImageURL(URL(fileURLWithPath: "/tmp/clip.mp4")))
+        XCTAssertFalse(DefaultImageEditorService.isImageURL(URL(fileURLWithPath: "/tmp/readme.md")))
+
+        XCTAssertTrue(DefaultImageEditorService.isVideoURL(URL(fileURLWithPath: "/tmp/clip.mp4")))
+        XCTAssertTrue(DefaultImageEditorService.isVideoURL(URL(fileURLWithPath: "/tmp/clip.MOV")))
+        XCTAssertTrue(DefaultImageEditorService.isVideoURL(URL(fileURLWithPath: "/tmp/clip.m4v")))
+        XCTAssertFalse(DefaultImageEditorService.isVideoURL(URL(fileURLWithPath: "/tmp/shot.png")))
+        XCTAssertFalse(DefaultImageEditorService.isVideoURL(URL(fileURLWithPath: "/tmp/notes.txt")))
+
+        let status = DefaultImageEditorService.currentStatus(appBundleURL: URL(fileURLWithPath: "/Applications/NonExistentFerroCapture.app"))
+        XCTAssertEqual(status.totalTypes, expected.count)
+        XCTAssertFalse(status.isDefaultForAll)
+        XCTAssertTrue(status.defaultedTypes.isEmpty)
+        XCTAssertFalse(status.statusSummary.isEmpty)
+    }
+
+    func testCaptureClipboardWritesImageDataAndFileURLForStillsAndFileURLForVideos() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-stage1a-pb-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let img = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 48, height: 32, hex: "#dc2626"))
+        let png = try XCTUnwrap(ImageStudioRenderer.encodeWithMetadata(img, format: .png))
+        let imgURL = tmpDir.appendingPathComponent("capture.png")
+        try png.data.write(to: imgURL, options: .atomic)
+
+        let pbName = NSPasteboard.Name("ai.helms.ferrocapture.test.\(UUID().uuidString)")
+        let pb = NSPasteboard(name: pbName)
+        defer { pb.releaseGlobally() }
+
+        CaptureClipboard.writeImageCapture(url: imgURL, data: png.data, fileExtension: "png", to: pb)
+        let readPng = pb.data(forType: .png)
+        XCTAssertEqual(readPng, png.data)
+        let readURLs = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+        XCTAssertEqual(readURLs?.first?.standardizedFileURL, imgURL.standardizedFileURL)
+
+        let jpg = try XCTUnwrap(ImageStudioRenderer.encodeWithMetadata(img, format: .jpeg))
+        let jpgURL = tmpDir.appendingPathComponent("capture.jpg")
+        try jpg.data.write(to: jpgURL, options: .atomic)
+        CaptureClipboard.writeImageCapture(url: jpgURL, data: jpg.data, fileExtension: "jpg", to: pb)
+        XCTAssertNotNil(pb.data(forType: .tiff))
+        let readJpgURLs = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+        XCTAssertEqual(readJpgURLs?.first?.standardizedFileURL, jpgURL.standardizedFileURL)
+
+        let vidURL = tmpDir.appendingPathComponent("recording.mp4")
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: vidURL, options: .atomic)
+        CaptureClipboard.writeVideoFile(url: vidURL, to: pb)
+        let readVidURLs = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+        XCTAssertEqual(readVidURLs?.first?.standardizedFileURL, vidURL.standardizedFileURL)
+    }
+
+    func testClipTimelineEmptyInitHasZeroDurationAndNoSegments() {
+        let empty = ClipTimeline(sourceDurationSec: 0, segments: [])
+        XCTAssertEqual(empty.sourceDurationSec, 0)
+        XCTAssertEqual(empty.totalEffectiveDurationSec, 0)
+        XCTAssertTrue(empty.segments.isEmpty)
     }
 }

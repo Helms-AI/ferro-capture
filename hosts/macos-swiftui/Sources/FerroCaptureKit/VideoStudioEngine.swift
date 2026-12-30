@@ -869,6 +869,18 @@ public enum VideoExporter {
         return min(50_000_000, max(200_000, Int(videoBps.rounded())))
     }
 
+    /// Parses a UI playback speed label such as `"0.5×"`, `"1.5×"`, or `"2.0×"` into a clamped multiplier.
+    public static func parseSpeedMultiplier(_ label: String) -> Double {
+        let cleaned = label
+            .replacingOccurrences(of: "×", with: "")
+            .replacingOccurrences(of: "x", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(cleaned), value.isFinite, value > 0 else {
+            return 1.0
+        }
+        return min(8.0, max(0.25, value))
+    }
+
     /// Exports a real recorded video URL honoring clip trim/split segments, speed multipliers,
     /// muted segments, optional 9:16 crop (`AVMutableVideoComposition`), optional frame-blend
     /// `motionBlur`, bitrate target (`AVVideoAverageBitRateKey`), and real frame extraction
@@ -887,7 +899,8 @@ public enum VideoExporter {
         autoZoomKeyframes: [AutoZoomKeyframe] = [],
         cursorSmoothing: Double = 0.0,
         motionBlur: Bool = false,
-        targetMaxBytes: Int? = nil
+        targetMaxBytes: Int? = nil,
+        playbackSpeedMultiplier: Double = 1.0
     ) async throws -> VideoExportResult {
         guard FileManager.default.fileExists(atPath: sourceURL.path) else {
             throw VideoExportError.sourceNotFound(sourceURL.path)
@@ -935,6 +948,7 @@ public enum VideoExporter {
             )
         }
 
+        let globalSpeed = min(8.0, max(0.25, playbackSpeedMultiplier))
         var insertCursor = CMTime.zero
         for seg in segments {
             let start = max(0, min(sourceDurationSec, seg.startSec))
@@ -947,7 +961,7 @@ public enum VideoExporter {
                 duration: CMTime(seconds: segDur, preferredTimescale: 600)
             )
             try compVideoTrack.insertTimeRange(srcRange, of: srcVideoTrack, at: insertCursor)
-            let speed = min(8.0, max(0.25, seg.speedMultiplier))
+            let speed = min(8.0, max(0.25, seg.speedMultiplier * globalSpeed))
             let targetDurSec = segDur / speed
             let targetDur = CMTime(seconds: targetDurSec, preferredTimescale: 600)
             let insertedRange = CMTimeRange(start: insertCursor, duration: srcRange.duration)
@@ -1772,14 +1786,40 @@ public enum AudioWaveformExtractor {
     /// Extracts normalized peak amplitudes `[0, 1]` across `bucketCount` windows via `AVAssetReader`.
     /// Returns `[]` cleanly on missing files, video-only media, or completely silent audio tracks.
     public static func extractPeaks(from sourceURL: URL, bucketCount: Int = 96) async -> [Float] {
+        let tracks = await extractTrackPeaks(from: sourceURL, bucketCount: bucketCount)
+        return tracks.systemPeaks
+    }
+
+    /// Extracts separate normalized peak arrays for System Audio (track 0) and Microphone (track 1).
+    /// Returns empty arrays for any absent or silent track.
+    public static func extractTrackPeaks(
+        from sourceURL: URL,
+        bucketCount: Int = 96
+    ) async -> (systemPeaks: [Float], micPeaks: [Float]) {
         let count = max(1, min(1024, bucketCount))
-        guard FileManager.default.fileExists(atPath: sourceURL.path) else { return [] }
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else { return ([], []) }
 
         let asset = AVURLAsset(url: sourceURL)
-        guard let audioTrack = try? await asset.loadTracks(withMediaType: .audio).first else {
-            return []
+        guard let audioTracks = try? await asset.loadTracks(withMediaType: .audio),
+              !audioTracks.isEmpty else {
+            return ([], [])
         }
 
+        let systemPeaks = await extractPeaks(for: audioTracks[0], in: asset, bucketCount: count)
+        let micPeaks: [Float]
+        if audioTracks.count >= 2 {
+            micPeaks = await extractPeaks(for: audioTracks[1], in: asset, bucketCount: count)
+        } else {
+            micPeaks = []
+        }
+        return (systemPeaks, micPeaks)
+    }
+
+    private static func extractPeaks(
+        for audioTrack: AVAssetTrack,
+        in asset: AVURLAsset,
+        bucketCount count: Int
+    ) async -> [Float] {
         let formatDescs = (try? await audioTrack.load(.formatDescriptions)) ?? []
         var channels = 1
         if let desc = formatDescs.first,

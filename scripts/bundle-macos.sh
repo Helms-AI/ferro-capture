@@ -67,6 +67,40 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 	<string>FerroCapture uses the microphone only when you enable voice recording.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>FerroCapture uses the camera only when you enable the webcam overlay bubble.</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Image Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.png</string>
+				<string>public.jpeg</string>
+				<string>public.webp</string>
+				<string>public.tiff</string>
+				<string>com.compuserve.gif</string>
+				<string>public.heic</string>
+				<string>public.bmp</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Video Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.mpeg-4</string>
+				<string>com.apple.quicktime-movie</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
 PLIST

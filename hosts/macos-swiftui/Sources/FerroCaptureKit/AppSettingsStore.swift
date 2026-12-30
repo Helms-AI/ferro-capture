@@ -1,5 +1,7 @@
+import AppKit
 import CoreGraphics
 import Foundation
+import UniformTypeIdentifiers
 
 // MARK: - Persistent Application Settings (`<stateDir>/settings.json`)
 
@@ -13,7 +15,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var defaultImageFormat: String
     public var defaultRetinaScale: String
     public var includeWindowShadow: Bool
+    public var openInEditorAfterCapture: Bool
     public var autoCopyToClipboard: Bool
+    public var autoCopyVideoToClipboard: Bool
     public var filenameTemplate: String
 
     // Video & Audio Defaults
@@ -53,7 +57,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
         defaultImageFormat: String = "PNG",
         defaultRetinaScale: String = "2×",
         includeWindowShadow: Bool = true,
+        openInEditorAfterCapture: Bool = true,
         autoCopyToClipboard: Bool = true,
+        autoCopyVideoToClipboard: Bool = true,
         filenameTemplate: String = "{date}_{time}_{app}.{ext}",
         videoCodec: String = "H.264 Hardware",
         videoFps: String = "60 fps",
@@ -82,7 +88,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.defaultImageFormat = defaultImageFormat
         self.defaultRetinaScale = defaultRetinaScale
         self.includeWindowShadow = includeWindowShadow
+        self.openInEditorAfterCapture = openInEditorAfterCapture
         self.autoCopyToClipboard = autoCopyToClipboard
+        self.autoCopyVideoToClipboard = autoCopyVideoToClipboard
         self.filenameTemplate = filenameTemplate
         self.videoCodec = videoCodec
         self.videoFps = videoFps
@@ -115,7 +123,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.defaultImageFormat = try c.decodeIfPresent(String.self, forKey: .defaultImageFormat) ?? d.defaultImageFormat
         self.defaultRetinaScale = try c.decodeIfPresent(String.self, forKey: .defaultRetinaScale) ?? d.defaultRetinaScale
         self.includeWindowShadow = try c.decodeIfPresent(Bool.self, forKey: .includeWindowShadow) ?? d.includeWindowShadow
+        self.openInEditorAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .openInEditorAfterCapture) ?? d.openInEditorAfterCapture
         self.autoCopyToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyToClipboard) ?? d.autoCopyToClipboard
+        self.autoCopyVideoToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyVideoToClipboard) ?? d.autoCopyVideoToClipboard
         self.filenameTemplate = try c.decodeIfPresent(String.self, forKey: .filenameTemplate) ?? d.filenameTemplate
         self.videoCodec = try c.decodeIfPresent(String.self, forKey: .videoCodec) ?? d.videoCodec
         self.videoFps = try c.decodeIfPresent(String.self, forKey: .videoFps) ?? d.videoFps
@@ -313,5 +323,166 @@ public enum CaptureDefaultsProcessor {
             fileExtension: ext,
             isFallback: isFallback
         )
+    }
+}
+
+// MARK: - Default Image Editor Registration & File Routing
+
+public struct DefaultEditorStatus: Sendable, Equatable {
+    public let isDefaultForAll: Bool
+    public let defaultedTypes: [UTType]
+    public let totalTypes: Int
+    public let statusSummary: String
+
+    public init(
+        isDefaultForAll: Bool,
+        defaultedTypes: [UTType],
+        totalTypes: Int,
+        statusSummary: String
+    ) {
+        self.isDefaultForAll = isDefaultForAll
+        self.defaultedTypes = defaultedTypes
+        self.totalTypes = totalTypes
+        self.statusSummary = statusSummary
+    }
+}
+
+public struct DefaultEditorResult: Sendable, Equatable {
+    public let status: DefaultEditorStatus
+    public let errors: [String]
+
+    public init(status: DefaultEditorStatus, errors: [String]) {
+        self.status = status
+        self.errors = errors
+    }
+}
+
+public enum DefaultImageEditorService {
+    public static let supportedImageTypes: [UTType] = [
+        .png, .jpeg, .webP, .gif, .tiff, .heic,
+    ]
+
+    private static let supportedImageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "webp", "tiff", "tif", "gif", "heic", "heif", "bmp",
+    ]
+
+    private static let supportedVideoExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "webm",
+    ]
+
+    public static func isImageURL(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return supportedImageExtensions.contains(ext)
+    }
+
+    public static func isVideoURL(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return supportedVideoExtensions.contains(ext)
+    }
+
+    public static func currentStatus(appBundleURL: URL = Bundle.main.bundleURL) -> DefaultEditorStatus {
+        let targetURL = appBundleURL.standardizedFileURL
+        let targetBundleId = Bundle(url: targetURL)?.bundleIdentifier
+        var defaulted: [UTType] = []
+        var firstOtherHandlerName: String?
+
+        for type in supportedImageTypes {
+            guard let handlerURL = NSWorkspace.shared.urlForApplication(toOpen: type)?.standardizedFileURL else {
+                continue
+            }
+            let handlerBundleId = Bundle(url: handlerURL)?.bundleIdentifier
+            let matchesPath = handlerURL == targetURL
+            let matchesId = (targetBundleId != nil && handlerBundleId == targetBundleId)
+            if matchesPath || matchesId {
+                defaulted.append(type)
+            } else if firstOtherHandlerName == nil {
+                firstOtherHandlerName = handlerURL.deletingPathExtension().lastPathComponent
+            }
+        }
+
+        let total = supportedImageTypes.count
+        let all = defaulted.count == total
+        let summary: String
+        if all {
+            summary = "Default editor for all \(total) image formats"
+        } else if !defaulted.isEmpty {
+            summary = "Default for \(defaulted.count)/\(total) image formats"
+        } else if let other = firstOtherHandlerName, !other.isEmpty {
+            summary = "Not default (\(other) handles PNG)"
+        } else {
+            summary = "Not set as default image editor"
+        }
+
+        return DefaultEditorStatus(
+            isDefaultForAll: all,
+            defaultedTypes: defaulted,
+            totalTypes: total,
+            statusSummary: summary
+        )
+    }
+
+    public static func setAsDefaultImageEditor(appBundleURL: URL = Bundle.main.bundleURL) async -> DefaultEditorResult {
+        let targetURL = appBundleURL.standardizedFileURL
+        guard targetURL.pathExtension.lowercased() == "app",
+              FileManager.default.fileExists(atPath: targetURL.path) else {
+            let status = currentStatus(appBundleURL: targetURL)
+            return DefaultEditorResult(
+                status: status,
+                errors: ["Run the bundled FerroCapture.app to register as default image editor."]
+            )
+        }
+
+        var errors: [String] = []
+        for type in supportedImageTypes {
+            do {
+                try await NSWorkspace.shared.setDefaultApplication(at: targetURL, toOpen: type)
+            } catch {
+                errors.append("\(type.preferredFilenameExtension?.uppercased() ?? type.identifier): \(error.localizedDescription)")
+            }
+        }
+
+        let updated = currentStatus(appBundleURL: targetURL)
+        return DefaultEditorResult(status: updated, errors: errors)
+    }
+}
+
+// MARK: - Dual Image + File URL Clipboard Helper
+
+public enum CaptureClipboard {
+    /// Writes BOTH image data (PNG/TIFF) AND file URL (`NSURL`) to the pasteboard.
+    public static func writeImageCapture(
+        url: URL,
+        data: Data,
+        fileExtension: String,
+        to pasteboard: NSPasteboard = .general
+    ) {
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+        let lowerExt = fileExtension.lowercased()
+        if lowerExt == "png" {
+            item.setData(data, forType: .png)
+            if let img = NSImage(data: data), let tiff = img.tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
+        } else {
+            if let img = NSImage(contentsOf: url) ?? NSImage(data: data),
+               let tiff = img.tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
+            if lowerExt == "gif" {
+                item.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier))
+            }
+        }
+        item.setString(url.standardizedFileURL.absoluteString, forType: .fileURL)
+        pasteboard.writeObjects([item])
+    }
+
+    /// Writes the saved video file URL (`NSURL`) to the pasteboard.
+    public static func writeVideoFile(
+        url: URL,
+        to pasteboard: NSPasteboard = .general
+    ) {
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url.standardizedFileURL as NSURL])
     }
 }
