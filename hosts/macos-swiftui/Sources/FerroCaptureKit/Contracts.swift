@@ -583,13 +583,22 @@ public struct PipelineDefinition: Codable, Sendable, Identifiable, Equatable {
     public let enabled: Bool
     public let steps: [String]
     public let shortcut: String
+    public let destinationProviderId: String?
 
-    public init(id: String, name: String, enabled: Bool, steps: [String], shortcut: String) {
+    public init(
+        id: String,
+        name: String,
+        enabled: Bool,
+        steps: [String],
+        shortcut: String,
+        destinationProviderId: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.enabled = enabled
         self.steps = steps
         self.shortcut = shortcut
+        self.destinationProviderId = destinationProviderId
     }
 
     public static let defaultPipelines: [PipelineDefinition] = [
@@ -598,14 +607,16 @@ public struct PipelineDefinition: Codable, Sendable, Identifiable, Equatable {
             name: "Share Safe Capture",
             enabled: true,
             steps: ["Capture Region", "Auto-Redact Secrets", "Save Local Vault", "Upload to OneDrive", "Copy Share Link"],
-            shortcut: "⇧⌘1"
+            shortcut: "⇧⌘1",
+            destinationProviderId: StorageProviderId.oneDrive.rawValue
         ),
         PipelineDefinition(
             id: "quick-ocr-clipboard",
             name: "Quick OCR to Clipboard",
             enabled: true,
             steps: ["Capture Region", "Offline Vision OCR", "Copy Text"],
-            shortcut: "⇧⌘O"
+            shortcut: "⇧⌘O",
+            destinationProviderId: nil
         ),
     ]
 }

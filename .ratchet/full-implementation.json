@@ -28,7 +28,7 @@
     "kind": "command",
     "command": "bash scripts/ratchet-completeness.sh",
     "baseline": 30,
-    "currentCeiling": 7,
+    "currentCeiling": 4,
     "target": 0
   },
   "adapter": {
@@ -206,11 +206,15 @@
         "Add FerroCaptureAcpTests covering live proposal rendering state transitions and offline-only guard"
       ],
       "expectedCeiling": 4,
-      "status": "in_progress",
+      "status": "merged",
       "branch": "feat/slice-08-ai-studio-streaming-and-proposals",
       "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-08-ai-studio-streaming-and-proposals",
       "workerName": "r-slice-08",
-      "startedAt": "2026-12-30T01:52:21.351889Z"
+      "prNumber": 9,
+      "prUrl": "https://github.com/Helms-AI/ferro-capture/pull/9",
+      "actualAfter": 4,
+      "startedAt": "2026-12-30T01:52:21.351889Z",
+      "mergedAt": "2026-12-30T01:57:35.03327Z"
     },
     {
       "id": "slice-09-vault-and-pipeline-builder",
@@ -223,7 +227,11 @@
         "Remove 'EIP Pipes \u0026 Filters' label from ScreensMain.swift and remove seedAuditEntries fallback from FerroCoreBridge.swift (render honest empty state when audit.jsonl is empty)"
       ],
       "expectedCeiling": 2,
-      "status": "pending"
+      "status": "in_progress",
+      "branch": "feat/slice-09-vault-and-pipeline-builder",
+      "worktreePath": "/Users/ryan/.worktrees/ferro-capture/slice-09-vault-and-pipeline-builder",
+      "workerName": "r-slice-09",
+      "startedAt": "2026-12-30T01:57:44.242684Z"
     },
     {
       "id": "slice-10-crossplatform-ci-zero-lock",
@@ -240,5 +248,5 @@
     }
   ],
   "createdAt": "2026-12-30T00:28:42.040258Z",
-  "updatedAt": "2026-12-30T01:52:21.351889Z"
+  "updatedAt": "2026-12-30T01:57:44.242684Z"
 }

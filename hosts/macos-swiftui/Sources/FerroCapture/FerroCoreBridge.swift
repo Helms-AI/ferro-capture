@@ -212,18 +212,13 @@ final class FerroCaptureAppModel {
 
     // Dynamic MCP Tool Count (resolved from `ferro-capture help --json`)
     var mcpToolCount: Int = 35
+    var mcpTestStatus: String = ""
+    var isTestingMcp: Bool = false
 
     // Process-Level MCP Safety Gates & Persisted JSONL Audit Log
     var selectedPluginHarness: String = "Antigravity"
     var mcpPolicy: McpPolicyConfig = McpPolicyConfig()
-    var auditLog: [AuditLogEntry] = FerroCaptureAppModel.seedAuditEntries
-
-    private static let seedAuditEntries: [AuditLogEntry] = [
-        AuditLogEntry(timeLabel: "12:14:08", harness: "Antigravity", tool: "capture_region", target: "x:276,y:90 · 920×540 (2 PII masked)", status: "Allowed"),
-        AuditLogEntry(timeLabel: "12:12:41", harness: "Claude Code", tool: "ocr_extract", target: "xcode_build_error.png", status: "Allowed"),
-        AuditLogEntry(timeLabel: "12:09:15", harness: "Codex", tool: "storage_upload", target: "demo_clip.mp4 → OneDrive", status: "Blocked (policy)", isWarning: true),
-        AuditLogEntry(timeLabel: "12:04:53", harness: "CLI", tool: "help --llms", target: "1.4 KB cheat sheet", status: "OK"),
-    ]
+    var auditLog: [AuditLogEntry] = []
 
     // Video Studio & Live Privacy
     var videoAutoZoom: Bool = true { didSet { persistSettingsIfReady() } }
@@ -449,7 +444,13 @@ final class FerroCaptureAppModel {
         }
     }
 
-    private nonisolated static func resolveCliMcpToolCount() -> Int? {
+    private struct McpHealthProbeResult: Sendable {
+        let toolCount: Int
+        let latencyMs: Int
+        let binaryPath: String
+    }
+
+    private nonisolated static func probeCliMcpHealth() -> McpHealthProbeResult? {
         var candidates: [String] = []
         if let res = Bundle.main.resourceURL?.appendingPathComponent("ferro-capture").path {
             candidates.append(res)
@@ -462,6 +463,7 @@ final class FerroCaptureAppModel {
         guard let bin = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             return nil
         }
+        let start = CFAbsoluteTimeGetCurrent()
         let proc = Process()
         let out = Pipe()
         proc.executableURL = URL(fileURLWithPath: bin)
@@ -477,9 +479,40 @@ final class FerroCaptureAppModel {
                 struct Cmd: Decodable { let command: String }
                 let commands: [Cmd]
             }
-            return (try? JSONDecoder().decode(HelpCountDTO.self, from: data))?.commands.count
+            guard let decoded = try? JSONDecoder().decode(HelpCountDTO.self, from: data) else {
+                return nil
+            }
+            let elapsedMs = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
+            return McpHealthProbeResult(toolCount: decoded.commands.count, latencyMs: elapsedMs, binaryPath: bin)
         } catch {
             return nil
+        }
+    }
+
+    private nonisolated static func resolveCliMcpToolCount() -> Int? {
+        probeCliMcpHealth()?.toolCount
+    }
+
+    func testMcpConnection() {
+        guard !isTestingMcp else { return }
+        isTestingMcp = true
+        mcpTestStatus = "Probing ferro-capture help --json…"
+        Task { @MainActor [weak self] in
+            let probe = await Task.detached(priority: .userInitiated) {
+                FerroCaptureAppModel.probeCliMcpHealth()
+            }.value
+            guard let self else { return }
+            self.isTestingMcp = false
+            if let probe {
+                self.mcpToolCount = probe.toolCount
+                let msg = "MCP healthy · \(probe.toolCount) tools · \(probe.latencyMs) ms"
+                self.mcpTestStatus = msg
+                self.oauthStatusMessage = msg
+            } else {
+                let msg = "ferro-capture binary not found or help --json failed"
+                self.mcpTestStatus = msg
+                self.oauthStatusMessage = msg
+            }
         }
     }
 
@@ -1897,74 +1930,414 @@ final class FerroCaptureAppModel {
         }
     }
 
-    // MARK: - Pipelines
-
-    private func pipelinesURL(in stateDir: URL) -> URL {
-        stateDir.appendingPathComponent("pipelines.json")
-    }
-
-    private func loadPersistedPipelines(from stateDir: URL) {
-        let url = pipelinesURL(in: stateDir)
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([PipelineDefinition].self, from: data),
-              !decoded.isEmpty else {
+    func revealVaultEntry(_ entry: VaultEntry) {
+        guard let path = entry.filePath, FileManager.default.fileExists(atPath: path) else {
+            statusNotice = "File not found on disk for \(entry.fileName)"
             return
         }
-        pipelines = decoded
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        statusNotice = "Revealed \(entry.fileName) in Finder"
+    }
+
+    func deleteVaultEntry(_ entry: VaultEntry, deleteFile: Bool = true) {
+        guard let vault else { return }
+        do {
+            let removed = try vault.removeEntry(withId: entry.id, deleteFile: deleteFile)
+            guard removed else {
+                statusNotice = "Capture \(entry.fileName) was already removed"
+                return
+            }
+            if let path = entry.filePath {
+                VaultThumbnailCache.shared.remove(forPath: path)
+                if activeStudioImagePath == path {
+                    activeStudioImagePath = nil
+                }
+                if activeVideoURL?.path == path {
+                    activeVideoURL = nil
+                }
+            }
+            vaultEntries = vault.allEntries()
+            statusNotice = deleteFile
+                ? "Deleted \(entry.fileName) from Vault and moved file to Trash"
+                : "Removed \(entry.fileName) from Vault index (kept file on disk)"
+            onTrayStateChanged?()
+        } catch {
+            statusNotice = "Failed to delete \(entry.fileName): \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Pipelines
+
+    private func loadPersistedPipelines(from stateDir: URL) {
+        pipelines = PipelineStore.load(from: stateDir)
     }
 
     private func persistPipelines() {
         let dir = vault?.rootDirectory ?? StorageProviderCatalog.defaultStateDirectory()
-        if let data = try? JSONEncoder().encode(pipelines) {
-            try? data.write(to: pipelinesURL(in: dir), options: .atomic)
-        }
+        try? PipelineStore.save(pipelines, to: dir)
     }
 
     func togglePipelineEnabled(_ id: String) {
-        guard let idx = pipelines.firstIndex(where: { $0.id == id }) else { return }
-        let old = pipelines[idx]
-        pipelines[idx] = PipelineDefinition(
-            id: old.id,
-            name: old.name,
-            enabled: !old.enabled,
-            steps: old.steps,
-            shortcut: old.shortcut
-        )
+        pipelines = PipelineStore.toggleEnabled(pipelines, id: id)
         persistPipelines()
     }
 
+    func renamePipeline(id: String, name: String) {
+        let updated = PipelineStore.rename(pipelines, id: id, name: name)
+        guard updated != pipelines else { return }
+        pipelines = updated
+        persistPipelines()
+        statusNotice = "Renamed pipeline to \(name.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    func setPipelineDestination(id: String, providerId: StorageProviderId) {
+        let label = providers.first { $0.id == providerId }?.displayName ?? providerId.rawValue
+        pipelines = PipelineStore.setDestination(pipelines, id: id, providerId: providerId, providerDisplayName: label)
+        persistPipelines()
+        statusNotice = "Set pipeline destination to \(label)"
+    }
+
+    func deletePipeline(id: String) {
+        let removedName = pipelines.first { $0.id == id }?.name ?? "pipeline"
+        pipelines = PipelineStore.delete(pipelines, id: id)
+        persistPipelines()
+        statusNotice = "Deleted pipeline '\(removedName)'"
+    }
+
+    func addPipelineStep(pipelineId: String, step: String) {
+        let updated = PipelineStore.addStep(pipelines, pipelineId: pipelineId, step: step)
+        guard updated != pipelines else { return }
+        pipelines = updated
+        persistPipelines()
+        statusNotice = "Added step '\(step)'"
+    }
+
+    func removePipelineStep(pipelineId: String, index: Int) {
+        let updated = PipelineStore.removeStep(pipelines, pipelineId: pipelineId, index: index)
+        guard updated != pipelines else { return }
+        pipelines = updated
+        persistPipelines()
+        statusNotice = "Removed step \(index + 1)"
+    }
+
+    func movePipelineStep(pipelineId: String, from: Int, to: Int) {
+        let updated = PipelineStore.moveStep(pipelines, pipelineId: pipelineId, from: from, to: to)
+        guard updated != pipelines else { return }
+        pipelines = updated
+        persistPipelines()
+        statusNotice = "Moved step \(from + 1) → \(to + 1)"
+    }
+
+    private func awaitInteractiveRegionRect() async -> CGRect? {
+        let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
+        let activeTheme = theme
+        return await withCheckedContinuation { continuation in
+            var didResume = false
+            self.overlays.showRegionCaptureOverlay(theme: activeTheme, screenSnapshot: snapshot) { action in
+                guard !didResume else { return }
+                didResume = true
+                switch action {
+                case .capture(let rect), .ocr(let rect), .pin(let rect), .gif(let rect), .scrolling(let rect):
+                    continuation.resume(returning: rect)
+                default:
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
     func runPipeline(_ pipe: PipelineDefinition) {
-        let lowerSteps = pipe.steps.map { $0.lowercased() }
-        var notes: [String] = []
-        if lowerSteps.contains(where: { $0.contains("capture") }) {
-            let mode = lowerSteps.contains(where: { $0.contains("window") }) ? "window" : "region"
-            triggerCapture(mode: mode, skipCountdown: true)
-            notes.append("capture(\(mode))")
+        guard !pipe.steps.isEmpty else {
+            statusNotice = "Pipeline '\(pipe.name)' has no steps to run"
+            return
         }
-        if lowerSteps.contains(where: { $0.contains("redact") }) {
-            autoRedactStudioSecrets()
-            notes.append("redact")
+        let template = filenameTemplate
+        let formatLabel = defaultImageFormat
+        let scaleLabel = defaultRetinaScale
+        let includeShadow = includeWindowShadow
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let targetProvider = PipelineStepCatalog.resolveDestinationProvider(for: pipe, defaultProvider: defaultProvider)
+        let service = uploadService
+        let vaultRef = vault
+        let frameConfig = beautifier
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let total = pipe.steps.count
+            var artifactURL: URL? = self.vaultEntries.first?.filePath.map { URL(fileURLWithPath: $0) }
+            var artifactWidth = self.vaultEntries.first?.width ?? 0
+            var artifactHeight = self.vaultEntries.first?.height ?? 0
+            var artifactBytes = self.vaultEntries.first?.byteCount ?? 0
+            var extractedText = self.vaultEntries.first?.ocrText ?? ""
+            var savedEntry: VaultEntry?
+            var shareLink: String?
+            var capturedNewArtifact = false
+            var hasExplicitSave = pipe.steps.contains { $0.lowercased().contains("save") || $0.lowercased().contains("vault") }
+            var completedSteps: [String] = []
+
+            for (idx, step) in pipe.steps.enumerated() {
+                let lower = step.lowercased()
+                self.statusNotice = "[\(idx + 1)/\(total)] \(pipe.name): \(step)…"
+
+                if lower.contains("capture") {
+                    guard let vault = vaultRef else {
+                        self.statusNotice = "Pipeline '\(pipe.name)' failed: Local Vault unavailable"
+                        return
+                    }
+                    let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-pipe-\(UUID().uuidString).png")
+                    if lower.contains("window") || lower.contains("display") {
+                        let mode = lower.contains("window") ? "window" : "display"
+                        do {
+                            let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
+                                try CaptureEngine.runScreenCapture(outputURL: tempURL, mode: mode, includeWindowShadow: includeShadow)
+                                return try CaptureDefaultsProcessor.finalizeCapture(
+                                    tempPNGURL: tempURL,
+                                    targetDirectory: vault.rootDirectory,
+                                    filenameTemplate: template,
+                                    appSlug: mode,
+                                    formatLabel: formatLabel,
+                                    retinaScaleLabel: scaleLabel,
+                                    sourceBackingScale: backingScale
+                                )
+                            }.value
+                            artifactURL = finalized.finalURL
+                            artifactWidth = finalized.width
+                            artifactHeight = finalized.height
+                            artifactBytes = finalized.data.count
+                            extractedText = ""
+                            capturedNewArtifact = true
+                            completedSteps.append("capture(\(mode))")
+                        } catch {
+                            try? FileManager.default.removeItem(at: tempURL)
+                            self.statusNotice = "Pipeline '\(pipe.name)' stopped at '\(step)': \(error.localizedDescription)"
+                            return
+                        }
+                    } else {
+                        guard let rect = await self.awaitInteractiveRegionRect() else {
+                            self.statusNotice = "Pipeline '\(pipe.name)' cancelled at step \(idx + 1)"
+                            return
+                        }
+                        do {
+                            let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
+                                try CaptureEngine.captureRegionToFile(rect: rect, outputURL: tempURL, includeWindowShadow: includeShadow)
+                                return try CaptureDefaultsProcessor.finalizeCapture(
+                                    tempPNGURL: tempURL,
+                                    targetDirectory: vault.rootDirectory,
+                                    filenameTemplate: template,
+                                    appSlug: "region",
+                                    formatLabel: formatLabel,
+                                    retinaScaleLabel: scaleLabel,
+                                    sourceBackingScale: backingScale
+                                )
+                            }.value
+                            artifactURL = finalized.finalURL
+                            artifactWidth = finalized.width
+                            artifactHeight = finalized.height
+                            artifactBytes = finalized.data.count
+                            extractedText = ""
+                            capturedNewArtifact = true
+                            completedSteps.append("capture(region)")
+                        } catch {
+                            try? FileManager.default.removeItem(at: tempURL)
+                            self.statusNotice = "Pipeline '\(pipe.name)' stopped at '\(step)': \(error.localizedDescription)"
+                            return
+                        }
+                    }
+                } else if lower.contains("ocr") {
+                    if let url = artifactURL {
+                        let ocr = await Task.detached(priority: .userInitiated) {
+                            (try? CaptureEngine.extractText(fromImageURL: url)) ?? ""
+                        }.value
+                        extractedText = PiiScanner.scan(text: ocr).redactedText
+                        completedSteps.append("ocr(\(extractedText.count)ch)")
+                    } else {
+                        completedSteps.append("ocr(skipped)")
+                    }
+                } else if lower.contains("redact") {
+                    if let url = artifactURL {
+                        let redactionCount = await Task.detached(priority: .userInitiated) { () -> Int in
+                            guard let cg = ImageStudioRenderer.loadCGImage(fromPath: url.path),
+                                  let regions = try? CaptureEngine.detectPiiRegions(inCGImage: cg),
+                                  !regions.isEmpty else {
+                                return 0
+                            }
+                            let anns = regions.map { r in
+                                VectorAnnotation(
+                                    kind: .blurRedact,
+                                    x: max(0, r.x - 0.01),
+                                    y: max(0, r.y - 0.01),
+                                    width: min(1, r.width + 0.02),
+                                    height: min(1, r.height + 0.02),
+                                    text: r.maskedPreview
+                                )
+                            }
+                            let plainCfg = BeautifierConfig(padding: 0, cornerRadius: 0, windowChrome: false, dropShadow: 0, aspectRatio: nil)
+                            if let rendered = ImageStudioRenderer.render(source: cg, annotations: anns, config: plainCfg),
+                               let encoded = ImageStudioRenderer.encode(rendered, format: .png) {
+                                try? encoded.write(to: url, options: .atomic)
+                            }
+                            return regions.count
+                        }.value
+                        if !extractedText.isEmpty {
+                            extractedText = PiiScanner.scan(text: extractedText).redactedText
+                        }
+                        if redactionCount > 0 {
+                            artifactBytes = (try? Data(contentsOf: url).count) ?? artifactBytes
+                        }
+                        completedSteps.append("redact(\(redactionCount))")
+                    } else {
+                        self.autoRedactStudioSecrets()
+                        completedSteps.append("redact(studio)")
+                    }
+                } else if lower.contains("frame") || lower.contains("beautify") {
+                    if let url = artifactURL {
+                        let updatedSize = await Task.detached(priority: .userInitiated) { () -> (Int, Int, Int)? in
+                            guard let cg = ImageStudioRenderer.loadCGImage(fromPath: url.path),
+                                  let rendered = ImageStudioRenderer.render(source: cg, annotations: [], config: frameConfig),
+                                  let encoded = ImageStudioRenderer.encode(rendered, format: .png) else {
+                                return nil
+                            }
+                            try? encoded.write(to: url, options: .atomic)
+                            return (rendered.width, rendered.height, encoded.count)
+                        }.value
+                        if let (w, h, bytes) = updatedSize {
+                            artifactWidth = w
+                            artifactHeight = h
+                            artifactBytes = bytes
+                        }
+                        completedSteps.append("frame")
+                    } else {
+                        completedSteps.append("frame(skipped)")
+                    }
+                } else if lower.contains("save") || lower.contains("vault") {
+                    if let url = artifactURL, let vault = vaultRef {
+                        do {
+                            let finalOCR = extractedText
+                            let w = max(1, artifactWidth)
+                            let h = max(1, artifactHeight)
+                            let bytes = artifactBytes
+                            let entry = try await Task.detached(priority: .userInitiated) { () throws -> VaultEntry in
+                                let size = (try? Data(contentsOf: url).count) ?? 0
+                                return try vault.recordEntry(
+                                    fileName: url.lastPathComponent,
+                                    filePath: url.path,
+                                    mediaType: .image,
+                                    width: w,
+                                    height: h,
+                                    byteCount: max(size, bytes),
+                                    appName: "FerroCapture",
+                                    ocrText: finalOCR,
+                                    providerId: .local
+                                )
+                            }.value
+                            savedEntry = entry
+                            hasExplicitSave = true
+                            self.vaultEntries = vault.allEntries()
+                            self.activeStudioImagePath = entry.filePath
+                            self.onTrayStateChanged?()
+                            completedSteps.append("vault")
+                        } catch {
+                            self.statusNotice = "Pipeline '\(pipe.name)' failed saving to vault: \(error.localizedDescription)"
+                            return
+                        }
+                    } else {
+                        completedSteps.append("vault(skipped)")
+                    }
+                } else if lower.contains("copy text") {
+                    let textToCopy = extractedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !textToCopy.isEmpty {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(textToCopy, forType: .string)
+                        completedSteps.append("copyText")
+                    } else {
+                        completedSteps.append("copyText(empty)")
+                    }
+                } else if lower.contains("upload") {
+                    if capturedNewArtifact && !hasExplicitSave, let url = artifactURL, let vault = vaultRef {
+                        if let entry = try? vault.recordEntry(
+                            fileName: url.lastPathComponent,
+                            filePath: url.path,
+                            mediaType: .image,
+                            width: max(1, artifactWidth),
+                            height: max(1, artifactHeight),
+                            byteCount: artifactBytes,
+                            appName: "FerroCapture",
+                            ocrText: extractedText,
+                            providerId: .local
+                        ) {
+                            savedEntry = entry
+                            hasExplicitSave = true
+                            self.vaultEntries = vault.allEntries()
+                            self.activeStudioImagePath = entry.filePath
+                        }
+                    }
+                    if let uploadEntry = savedEntry ?? self.vaultEntries.first,
+                       let url = artifactURL ?? uploadEntry.filePath.map({ URL(fileURLWithPath: $0) }) {
+                        let data = try? Data(contentsOf: url)
+                        let sha = CaptureEngine.sha256Hex(of: data ?? Data("\(targetProvider.rawValue):\(uploadEntry.fileName)".utf8))
+                        let env = UploadEnvelope(
+                            correlationId: UUID().uuidString,
+                            vaultEntryId: uploadEntry.id,
+                            providerId: targetProvider,
+                            fileName: uploadEntry.fileName,
+                            sha256: sha,
+                            byteCount: data?.count ?? uploadEntry.byteCount
+                        )
+                        let outcome = await service.upload(envelope: env, fileURL: url, isOnline: true)
+                        self.pendingUploadsCount = service.queuedCount()
+                        shareLink = outcome.shareLink
+                        completedSteps.append("upload(\(targetProvider.rawValue))")
+                    } else {
+                        completedSteps.append("upload(noArtifact)")
+                    }
+                } else if lower.contains("copy share") || lower.contains("copy link") {
+                    if let link = shareLink ?? savedEntry?.filePath ?? artifactURL?.path {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(link, forType: .string)
+                        completedSteps.append("copyLink")
+                    } else {
+                        completedSteps.append("copyLink(none)")
+                    }
+                } else {
+                    completedSteps.append(step)
+                }
+            }
+
+            if capturedNewArtifact && !hasExplicitSave, let url = artifactURL, let vault = vaultRef {
+                if let entry = try? vault.recordEntry(
+                    fileName: url.lastPathComponent,
+                    filePath: url.path,
+                    mediaType: .image,
+                    width: max(1, artifactWidth),
+                    height: max(1, artifactHeight),
+                    byteCount: artifactBytes,
+                    appName: "FerroCapture",
+                    ocrText: extractedText,
+                    providerId: .local
+                ) {
+                    self.vaultEntries = vault.allEntries()
+                    self.activeStudioImagePath = entry.filePath
+                    self.onTrayStateChanged?()
+                }
+            }
+            self.statusNotice = "Completed '\(pipe.name)' [\(completedSteps.joined(separator: " → "))]"
         }
-        if lowerSteps.contains(where: { $0.contains("ocr") }) {
-            notes.append("ocr")
-        }
-        if lowerSteps.contains(where: { $0.contains("upload") }), let latest = vaultEntries.first {
-            let target: StorageProviderId = lowerSteps.contains(where: { $0.contains("onedrive") }) ? .oneDrive
-                : (lowerSteps.contains(where: { $0.contains("drive") }) ? .googleDrive : defaultProvider)
-            uploadVaultEntry(latest, to: target)
-            notes.append("upload(\(target.rawValue))")
-        }
-        statusNotice = "Ran pipeline '\(pipe.name)' [\(notes.joined(separator: " → "))]"
     }
 
     func addCustomPipeline() {
-        let num = pipelines.count + 1
+        var nextNum = pipelines.count + 1
+        while pipelines.contains(where: { $0.id == "custom-\(nextNum)" }) {
+            nextNum += 1
+        }
         let pipe = PipelineDefinition(
-            id: "custom-\(num)",
-            name: "Docs Safe Capture \(num)",
+            id: "custom-\(nextNum)",
+            name: "Custom Chain \(nextNum)",
             enabled: true,
             steps: ["Capture Window", "Auto-Redact Secrets", "Dark Frame 40px", "Save Local Vault"],
-            shortcut: "⇧⌘\(min(9, num))"
+            shortcut: "⇧⌘\(min(9, nextNum))",
+            destinationProviderId: defaultProvider == .local ? nil : defaultProvider.rawValue
         )
         pipelines.append(pipe)
         persistPipelines()
@@ -2804,22 +3177,7 @@ final class FerroCaptureAppModel {
 
     func reloadAuditLog() {
         let dir = vault?.rootDirectory ?? StorageProviderCatalog.defaultStateDirectory()
-        let url = dir.appendingPathComponent("audit.jsonl")
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-            auditLog = Self.seedAuditEntries
-            return
-        }
-        let decoder = JSONDecoder()
-        let lines = data.split(separator: 0x0A)
-        var parsed: [AuditLogEntry] = []
-        parsed.reserveCapacity(min(50, lines.count))
-        for rawLine in lines.reversed() {
-            if parsed.count >= 50 { break }
-            if let entry = try? decoder.decode(AuditLogEntry.self, from: Data(rawLine)) {
-                parsed.append(entry)
-            }
-        }
-        auditLog = parsed.isEmpty ? Self.seedAuditEntries : parsed
+        auditLog = AuditLogReader.load(from: dir, limit: 50)
     }
 
     func copyMcpConfig() {

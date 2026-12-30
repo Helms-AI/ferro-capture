@@ -1,5 +1,7 @@
 import AppKit
+import AVFoundation
 import FerroCaptureKit
+import ImageIO
 import SwiftUI
 
 struct CaptureHubScreen: View {
@@ -172,6 +174,7 @@ struct CaptureHubScreen: View {
 struct VaultScreen: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroCaptureAppModel
+    @State private var pendingDeleteEntry: VaultEntry?
 
     var body: some View {
         let entries = model.filteredVaultEntries()
@@ -286,6 +289,30 @@ struct VaultScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .confirmationDialog(
+            pendingDeleteEntry.map { "Delete \"\($0.fileName)\"?" } ?? "Delete Capture?",
+            isPresented: Binding(
+                get: { pendingDeleteEntry != nil },
+                set: { if !$0 { pendingDeleteEntry = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let target = pendingDeleteEntry {
+                Button("Delete & Move to Trash", role: .destructive) {
+                    model.deleteVaultEntry(target, deleteFile: true)
+                    pendingDeleteEntry = nil
+                }
+                Button("Remove from Vault Only") {
+                    model.deleteVaultEntry(target, deleteFile: false)
+                    pendingDeleteEntry = nil
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingDeleteEntry = nil
+            }
+        } message: {
+            Text("Choose whether to move the file on disk to Trash or only remove it from the Vault index.")
+        }
     }
 
     private func vaultCard(_ entry: VaultEntry) -> some View {
@@ -350,6 +377,11 @@ struct VaultScreen: View {
                         model.copyVaultEntryLink(entry)
                     }
                     VaultUploadButton(entry: entry, model: model)
+                    VaultMoreMenuButton(
+                        entry: entry,
+                        onReveal: { model.revealVaultEntry(entry) },
+                        onRequestDelete: { pendingDeleteEntry = entry }
+                    )
                 }
                 .padding(.top, 2)
             }
@@ -362,48 +394,12 @@ struct VaultScreen: View {
 
     @ViewBuilder
     private func vaultThumbnail(_ entry: VaultEntry, isPlayable: Bool) -> some View {
-        if let path = entry.filePath,
-           entry.mediaType == .image || entry.mediaType == .gif,
-           let img = NSImage(contentsOfFile: path) {
-            ZStack {
-                Image(nsImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if isPlayable {
-                    Circle()
-                        .fill(Color.black.opacity(0.62))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
-                        .frame(width: 34, height: 34)
-                        .overlay(Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.white))
-                }
-            }
-        } else {
-            ZStack {
-                LinearGradient(
-                    colors: thumbnailGradient(for: entry.mediaType),
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                VStack(alignment: .leading, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.18)).frame(width: 110, height: 5)
-                    RoundedRectangle(cornerRadius: 2).fill(theme.accent.opacity(0.55)).frame(width: 155, height: 4)
-                    HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.12), lineWidth: 1).frame(height: 28)
-                        RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.12), lineWidth: 1).frame(height: 28)
-                    }
-                    Spacer()
-                }
-                .padding(14)
-                if isPlayable {
-                    Circle()
-                        .fill(Color.black.opacity(0.62))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
-                        .frame(width: 34, height: 34)
-                        .overlay(Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.white))
-                }
-            }
-        }
+        AsyncVaultThumbnailView(
+            entry: entry,
+            isPlayable: isPlayable,
+            gradientColors: thumbnailGradient(for: entry.mediaType),
+            accentColor: theme.accent
+        )
     }
 
     private func thumbnailGradient(for mediaType: MediaType) -> [Color] {
@@ -428,61 +424,423 @@ struct PipelinesScreen: View {
                         Text("Post-Capture Pipelines")
                             .font(theme.displayFont(15))
                             .foregroundStyle(theme.textPrimary)
-                        Text("ShareX-style composable rule chains runnable from hotkeys, tray menu, CLI, or MCP.")
+                        Text("Composable rule chains runnable from hotkeys, tray menu, CLI, or MCP.")
                             .font(.system(size: 12))
                             .foregroundStyle(theme.textMuted)
                     }
                     Spacer()
-                    FerroCategoryTag(label: "EIP Pipes & Filters")
-                    FerroActionButton(title: "+ New Pipeline", height: 28) {
+                    FerroCategoryTag(label: "Rule Chains")
+                    FerroActionButton(title: "+ New Pipeline", height: 28, isPrimary: true) {
                         model.addCustomPipeline()
                     }
                 }
 
-                ForEach(model.pipelines) { pipe in
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            Text(pipe.name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                            FerroStatusLabel(text: pipe.enabled ? "Enabled" : "Paused", color: pipe.enabled ? theme.success : theme.textMuted)
-                            Spacer()
-                            Text(pipe.shortcut)
-                                .font(theme.monoFont(11))
-                                .foregroundStyle(theme.textSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                            FerroActionButton(title: "Run Now", height: 26, horizontalPadding: 10) {
-                                model.runPipeline(pipe)
-                            }
-                            FerroToggleSwitch(isOn: pipe.enabled) {
-                                model.togglePipelineEnabled(pipe.id)
-                            }
-                        }
-                        HStack(spacing: 8) {
-                            ForEach(Array(pipe.steps.enumerated()), id: \.offset) { idx, step in
-                                if idx > 0 {
-                                    Text("→").foregroundStyle(theme.textMuted)
-                                }
-                                Text("\(idx + 1). \(step)")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(theme.textPrimary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
-                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(idx == 0 ? theme.accent : theme.borderSubtle, lineWidth: 1))
-                            }
-                        }
+                if model.pipelines.isEmpty {
+                    VStack(spacing: 10) {
+                        Text("No Pipelines Configured")
+                            .font(theme.displayFont(15))
+                            .foregroundStyle(theme.textPrimary)
+                        Text("Create a pipeline to chain capture, OCR, secret redaction, local save, and upload actions.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textSecondary)
                     }
-                    .padding(16)
+                    .frame(maxWidth: .infinity)
+                    .padding(32)
                     .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                     .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                } else {
+                    ForEach(model.pipelines) { pipe in
+                        PipelineBuilderCard(pipe: pipe, model: model)
+                    }
                 }
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct PipelineBuilderCard: View {
+    @Environment(\.uiTheme) private var theme
+    let pipe: PipelineDefinition
+    @Bindable var model: FerroCaptureAppModel
+
+    @State private var nameDraft: String
+    @State private var selectedNewStep: String = PipelineStepCatalog.availableSteps.first ?? "Offline Vision OCR"
+
+    init(pipe: PipelineDefinition, model: FerroCaptureAppModel) {
+        self.pipe = pipe
+        self.model = model
+        self._nameDraft = State(initialValue: pipe.name)
+    }
+
+    var body: some View {
+        let uploadProviders = model.providers.filter { $0.id != .local }
+        let selectedProvider = PipelineStepCatalog.resolveDestinationProvider(
+            for: pipe,
+            defaultProvider: model.defaultProvider
+        )
+        let providerBinding = Binding<StorageProviderId>(
+            get: { uploadProviders.contains(where: { $0.id == selectedProvider }) ? selectedProvider : (uploadProviders.first?.id ?? .oneDrive) },
+            set: { model.setPipelineDestination(id: pipe.id, providerId: $0) }
+        )
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                TextField("Pipeline name…", text: $nameDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: 260, minHeight: 28, maxHeight: 28)
+                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .onSubmit {
+                        model.renamePipeline(id: pipe.id, name: nameDraft)
+                    }
+                    .onChange(of: pipe.name) { _, newValue in
+                        if nameDraft != newValue { nameDraft = newValue }
+                    }
+
+                if nameDraft.trimmingCharacters(in: .whitespacesAndNewlines) != pipe.name {
+                    FerroActionButton(title: "Save Name", height: 24, horizontalPadding: 8) {
+                        model.renamePipeline(id: pipe.id, name: nameDraft)
+                    }
+                }
+
+                FerroStatusLabel(
+                    text: pipe.enabled ? "Enabled" : "Paused",
+                    color: pipe.enabled ? theme.success : theme.textMuted
+                )
+
+                Spacer()
+
+                Text(pipe.shortcut)
+                    .font(theme.monoFont(11))
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+
+                FerroActionButton(title: "Run Now", height: 26, horizontalPadding: 10) {
+                    model.runPipeline(pipe)
+                }
+
+                FerroActionButton(title: "Delete", height: 26, horizontalPadding: 8) {
+                    model.deletePipeline(id: pipe.id)
+                }
+
+                FerroToggleSwitch(isOn: pipe.enabled) {
+                    model.togglePipelineEnabled(pipe.id)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(pipe.steps.enumerated()), id: \.offset) { idx, step in
+                        if idx > 0 {
+                            Text("→").foregroundStyle(theme.textMuted)
+                        }
+                        HStack(spacing: 6) {
+                            Text("\(idx + 1). \(step)")
+                                .font(.system(size: 12))
+                                .foregroundStyle(theme.textPrimary)
+                                .lineLimit(1)
+
+                            HStack(spacing: 2) {
+                                Button {
+                                    model.movePipelineStep(pipelineId: pipe.id, from: idx, to: idx - 1)
+                                } label: {
+                                    Text("←")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(idx > 0 ? theme.textSecondary : theme.textMuted.opacity(0.4))
+                                        .frame(width: 18, height: 18)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(idx == 0)
+                                .help("Move step left")
+
+                                Button {
+                                    model.movePipelineStep(pipelineId: pipe.id, from: idx, to: idx + 1)
+                                } label: {
+                                    Text("→")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(idx < pipe.steps.count - 1 ? theme.textSecondary : theme.textMuted.opacity(0.4))
+                                        .frame(width: 18, height: 18)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(idx >= pipe.steps.count - 1)
+                                .help("Move step right")
+
+                                Button {
+                                    model.removePipelineStep(pipelineId: pipe.id, index: idx)
+                                } label: {
+                                    Text("×")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(theme.textMuted)
+                                        .frame(width: 18, height: 18)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Remove step")
+                            }
+                        }
+                        .padding(.leading, 10)
+                        .padding(.trailing, 5)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(idx == 0 ? theme.accent : theme.borderSubtle, lineWidth: 1))
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Text("Add Step")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.textSecondary)
+
+                FerroDropdown(
+                    selection: $selectedNewStep,
+                    options: PipelineStepCatalog.availableSteps,
+                    label: { $0 },
+                    minWidth: 188,
+                    height: 26
+                )
+
+                FerroActionButton(title: "Add", height: 26, horizontalPadding: 10) {
+                    let stepToAdd: String
+                    if selectedNewStep == "Upload to Provider" {
+                        let pName = model.providers.first { $0.id == providerBinding.wrappedValue }?.displayName ?? providerBinding.wrappedValue.rawValue
+                        stepToAdd = PipelineStepCatalog.uploadStepLabel(for: pName)
+                    } else {
+                        stepToAdd = selectedNewStep
+                    }
+                    model.addPipelineStep(pipelineId: pipe.id, step: stepToAdd)
+                }
+
+                Spacer()
+
+                if !uploadProviders.isEmpty {
+                    Text("Upload Target")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.textSecondary)
+
+                    FerroDropdown(
+                        selection: providerBinding,
+                        options: uploadProviders.map(\.id),
+                        label: { id in model.providers.first { $0.id == id }?.displayName ?? id.rawValue },
+                        minWidth: 148,
+                        height: 26
+                    )
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+    }
+}
+
+final class VaultThumbnailCache: @unchecked Sendable {
+    static let shared = VaultThumbnailCache()
+
+    private final class CGImageBox: @unchecked Sendable {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    private let lock = NSLock()
+    private let cache: NSCache<NSString, CGImageBox> = {
+        let c = NSCache<NSString, CGImageBox>()
+        c.countLimit = 128
+        return c
+    }()
+
+    private init() {}
+
+    func image(forPath path: String) -> CGImage? {
+        lock.withLock {
+            cache.object(forKey: path as NSString)?.image
+        }
+    }
+
+    func set(_ image: CGImage, forPath path: String) {
+        lock.withLock {
+            cache.setObject(CGImageBox(image), forKey: path as NSString)
+        }
+    }
+
+    func remove(forPath path: String) {
+        lock.withLock {
+            cache.removeObject(forKey: path as NSString)
+        }
+    }
+
+    nonisolated static func generateThumbnail(atPath path: String, mediaType: MediaType, maxPixelSize: Int = 512) async -> CGImage? {
+        if let cached = shared.image(forPath: path) {
+            return cached
+        }
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        let cg: CGImage?
+        switch mediaType {
+        case .video:
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: maxPixelSize, height: maxPixelSize)
+            if #available(macOS 15.0, *) {
+                cg = (try? await generator.image(at: .zero))?.image
+            } else {
+                cg = try? generator.copyCGImage(at: .zero, actualTime: nil)
+            }
+        case .image, .gif, .ocr:
+            cg = await Task.detached(priority: .utility) { () -> CGImage? in
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                ]
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            }.value
+        }
+        if let cg {
+            shared.set(cg, forPath: path)
+        }
+        return cg
+    }
+}
+
+private struct AsyncVaultThumbnailView: View {
+    let entry: VaultEntry
+    let isPlayable: Bool
+    let gradientColors: [Color]
+    let accentColor: Color
+
+    @State private var loadedCGImage: CGImage?
+
+    var body: some View {
+        ZStack {
+            if let cg = loadedCGImage {
+                Image(decorative: cg, scale: 1.0)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                LinearGradient(
+                    colors: gradientColors,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                VStack(alignment: .leading, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.18)).frame(width: 110, height: 5)
+                    RoundedRectangle(cornerRadius: 2).fill(accentColor.opacity(0.55)).frame(width: 155, height: 4)
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.12), lineWidth: 1).frame(height: 28)
+                        RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.12), lineWidth: 1).frame(height: 28)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+            }
+            if isPlayable {
+                Circle()
+                    .fill(Color.black.opacity(0.62))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
+                    .frame(width: 34, height: 34)
+                    .overlay(Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.white))
+            }
+        }
+        .task(id: entry.filePath ?? entry.id) {
+            guard let path = entry.filePath else {
+                loadedCGImage = nil
+                return
+            }
+            if let cached = VaultThumbnailCache.shared.image(forPath: path) {
+                loadedCGImage = cached
+                return
+            }
+            let generated = await VaultThumbnailCache.generateThumbnail(atPath: path, mediaType: entry.mediaType)
+            if !Task.isCancelled {
+                loadedCGImage = generated
+            }
+        }
+    }
+}
+
+private struct VaultMoreMenuButton: View {
+    @Environment(\.uiTheme) private var theme
+    let entry: VaultEntry
+    let onReveal: () -> Void
+    let onRequestDelete: () -> Void
+    @State private var isOpen = false
+
+    var body: some View {
+        Button {
+            isOpen.toggle()
+        } label: {
+            Text("⋯")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.textPrimary)
+                .frame(width: 24, height: 24)
+                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
+                .overlay(
+                    RoundedRectangle(cornerRadius: theme.radiusSm)
+                        .strokeBorder(isOpen ? theme.borderStrong : theme.borderSubtle, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("More actions for \(entry.fileName)")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                Button {
+                    isOpen = false
+                    onReveal()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.textSecondary)
+                        Text("Reveal in Finder")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textPrimary)
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 156, minHeight: 26, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Rectangle().fill(theme.borderSubtle).frame(height: 1).padding(.vertical, 2)
+
+                Button {
+                    isOpen = false
+                    onRequestDelete()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.danger)
+                        Text("Delete…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.danger)
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 156, minHeight: 26, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(6)
+            .background(theme.surface)
+        }
     }
 }
 

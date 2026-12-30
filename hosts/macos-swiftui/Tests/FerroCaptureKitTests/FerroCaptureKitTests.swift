@@ -1767,4 +1767,160 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertGreaterThan(changedPixels, 500, "Text annotation pill must render visible pixels")
         XCTAssertGreaterThan(brightTextPixels, 20, "Text annotation must render legible white glyph pixels")
     }
+
+    // MARK: - Slice 09: Vault Delete, Pipeline Builder CRUD & Empty Audit Log
+
+    func testLocalVaultStoreRemoveEntryDbOnlyAndDeleteFile() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-vault-delete-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        let vault = try LocalVaultStore(rootDirectory: tmpDir)
+        let fileA = tmpDir.appendingPathComponent("keep-on-disk.png")
+        let fileB = tmpDir.appendingPathComponent("delete-from-disk.png")
+        try Data("png-a".utf8).write(to: fileA)
+        try Data("png-b".utf8).write(to: fileB)
+
+        let entryA = try vault.recordEntry(
+            fileName: fileA.lastPathComponent,
+            filePath: fileA.path,
+            mediaType: .image,
+            width: 100,
+            height: 80,
+            byteCount: 5,
+            appName: "Finder",
+            ocrText: "keep"
+        )
+        let entryB = try vault.recordEntry(
+            fileName: fileB.lastPathComponent,
+            filePath: fileB.path,
+            mediaType: .image,
+            width: 120,
+            height: 90,
+            byteCount: 5,
+            appName: "Safari",
+            ocrText: "remove"
+        )
+
+        // Removing an unknown id returns false
+        XCTAssertFalse(try vault.removeEntry(withId: "does-not-exist", deleteFile: false))
+
+        // DB-only removal keeps fileA on disk
+        XCTAssertTrue(try vault.removeEntry(withId: entryA.id, deleteFile: false))
+        XCTAssertNil(vault.entry(withId: entryA.id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileA.path), "DB-only removal must leave file on disk")
+
+        // Full removal deletes fileB from disk
+        XCTAssertTrue(try vault.removeEntry(withId: entryB.id, deleteFile: true, permanent: true))
+        XCTAssertNil(vault.entry(withId: entryB.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileB.path), "Delete with deleteFile=true must remove file")
+
+        // Reloading from disk reflects empty index
+        let reloaded = try LocalVaultStore(rootDirectory: tmpDir)
+        XCTAssertTrue(reloaded.allEntries().isEmpty)
+    }
+
+    func testPipelineBuilderCrudAndPersistenceRoundTrip() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-pipeline-builder-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        // Missing file falls back to defaults
+        XCTAssertEqual(PipelineStore.load(from: tmpDir), PipelineDefinition.defaultPipelines)
+
+        var list = PipelineDefinition.defaultPipelines
+        let firstId = list[0].id
+        let secondId = list[1].id
+
+        // Rename (ignores blank)
+        list = PipelineStore.rename(list, id: firstId, name: "   ")
+        XCTAssertEqual(list[0].name, "Share Safe Capture")
+        list = PipelineStore.rename(list, id: firstId, name: "  PR Safe Screenshot  ")
+        XCTAssertEqual(list[0].name, "PR Safe Screenshot")
+
+        // Toggle enabled
+        list = PipelineStore.toggleEnabled(list, id: firstId)
+        XCTAssertFalse(list[0].enabled)
+
+        // Set destination provider
+        list = PipelineStore.setDestination(
+            list,
+            id: firstId,
+            providerId: .googleDrive,
+            providerDisplayName: "Google Drive"
+        )
+        XCTAssertEqual(list[0].destinationProviderId, StorageProviderId.googleDrive.rawValue)
+        XCTAssertEqual(
+            PipelineStepCatalog.resolveDestinationProvider(for: list[0], defaultProvider: .local),
+            .googleDrive
+        )
+        XCTAssertTrue(list[0].steps.contains("Upload to Google Drive"))
+
+        // Add / Move / Remove steps
+        let beforeCount = list[0].steps.count
+        list = PipelineStore.addStep(list, pipelineId: firstId, step: "   ")
+        XCTAssertEqual(list[0].steps.count, beforeCount)
+        list = PipelineStore.addStep(list, pipelineId: firstId, step: "Dark Frame 40px")
+        XCTAssertEqual(list[0].steps.count, beforeCount + 1)
+        XCTAssertEqual(list[0].steps.last, "Dark Frame 40px")
+
+        let lastIndex = list[0].steps.count - 1
+        list = PipelineStore.moveStep(list, pipelineId: firstId, from: lastIndex, to: 1)
+        XCTAssertEqual(list[0].steps[1], "Dark Frame 40px")
+
+        list = PipelineStore.moveStep(list, pipelineId: firstId, from: -1, to: 0)
+        list = PipelineStore.moveStep(list, pipelineId: firstId, from: 0, to: 99)
+        XCTAssertEqual(list[0].steps.count, beforeCount + 1)
+
+        list = PipelineStore.removeStep(list, pipelineId: firstId, index: 99)
+        XCTAssertEqual(list[0].steps.count, beforeCount + 1)
+        list = PipelineStore.removeStep(list, pipelineId: firstId, index: 1)
+        XCTAssertEqual(list[0].steps.count, beforeCount)
+        XCTAssertFalse(list[0].steps.contains("Dark Frame 40px"))
+
+        // Delete second pipeline
+        list = PipelineStore.delete(list, id: secondId)
+        XCTAssertEqual(list.count, 1)
+        XCTAssertFalse(list.contains { $0.id == secondId })
+
+        // Atomic JSON round-trip
+        try PipelineStore.save(list, to: tmpDir)
+        let loaded = PipelineStore.load(from: tmpDir)
+        XCTAssertEqual(loaded, list)
+    }
+
+    func testAuditLogReaderReturnsEmptyArrayWhenMissingOrEmpty() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-audit-empty-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        // Missing file -> []
+        XCTAssertTrue(AuditLogReader.load(from: tmpDir).isEmpty)
+
+        // Empty file -> []
+        let auditURL = tmpDir.appendingPathComponent("audit.jsonl")
+        try Data().write(to: auditURL)
+        XCTAssertTrue(AuditLogReader.load(from: tmpDir).isEmpty)
+
+        // Corrupt / whitespace only -> []
+        try Data("   \nnot-json\n".utf8).write(to: auditURL)
+        XCTAssertTrue(AuditLogReader.load(from: tmpDir).isEmpty)
+
+        // Valid JSONL rows return newest-first up to limit
+        let e1 = AuditLogEntry(id: "1", timeLabel: "10:00:01", harness: "CLI", tool: "capture_region", target: "a.png", status: "OK")
+        let e2 = AuditLogEntry(id: "2", timeLabel: "10:00:02", harness: "MCP", tool: "ocr_extract", target: "b.png", status: "Allowed")
+        let enc = JSONEncoder()
+        let line1 = try String(decoding: enc.encode(e1), as: UTF8.self)
+        let line2 = try String(decoding: enc.encode(e2), as: UTF8.self)
+        try Data((line1 + "\n" + line2 + "\n").utf8).write(to: auditURL)
+
+        let rows = AuditLogReader.load(from: tmpDir, limit: 10)
+        XCTAssertEqual(rows.map(\.id), ["2", "1"])
+
+        let limited = AuditLogReader.load(from: tmpDir, limit: 1)
+        XCTAssertEqual(limited.map(\.id), ["2"])
+    }
 }
