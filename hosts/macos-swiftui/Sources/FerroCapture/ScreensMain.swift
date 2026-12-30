@@ -102,17 +102,29 @@ struct CaptureHubScreen: View {
             Spacer(minLength: 0)
 
             // Docked Hardware Readiness Bar
-            HStack(spacing: 18) {
-                HStack(spacing: 8) {
-                    Text("System Audio").font(.system(size: 12)).foregroundStyle(theme.textPrimary)
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    Text("System Audio")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     FerroToggleSwitch(isOn: model.systemAudioOn) { model.systemAudioOn.toggle() }
                 }
-                HStack(spacing: 8) {
-                    Text("Microphone").font(.system(size: 12)).foregroundStyle(theme.textPrimary)
+                HStack(spacing: 6) {
+                    Text("Microphone")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     FerroToggleSwitch(isOn: model.micOn) { model.toggleMicrophone() }
                 }
-                HStack(spacing: 8) {
-                    Text("Webcam Bubble").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                HStack(spacing: 6) {
+                    Text("Webcam")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     FerroDropdown(
                         selection: Binding(
                             get: { model.webcamMode },
@@ -120,12 +132,16 @@ struct CaptureHubScreen: View {
                         ),
                         options: ["Circle", "Rounded", "Off"],
                         label: { $0 },
-                        minWidth: 100,
+                        minWidth: 84,
                         height: 28
                     )
                 }
-                HStack(spacing: 8) {
-                    Text("Replay Ring").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                HStack(spacing: 6) {
+                    Text("Replay")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     FerroDropdown(
                         selection: Binding(
                             get: { model.replaySeconds },
@@ -133,26 +149,31 @@ struct CaptureHubScreen: View {
                         ),
                         options: [30, 60, 120, 0],
                         label: { $0 == 0 ? "Off" : "\($0) s" },
-                        minWidth: 74,
+                        minWidth: 64,
                         height: 28
                     )
                 }
-                HStack(spacing: 8) {
-                    Text("Countdown").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                HStack(spacing: 6) {
+                    Text("Countdown")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     FerroDropdown(
                         selection: $model.countdownSeconds,
                         options: [0, 3, 5, 10],
                         label: { $0 == 0 ? "Off" : "\($0) s" },
-                        minWidth: 68,
+                        minWidth: 64,
                         height: 28
                     )
                 }
-                Spacer()
-                HStack(spacing: 8) {
-                    Text("Hide desktop icons:").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
-                    Text(model.hideDesktopIcons ? "On" : "Off")
-                        .font(theme.monoFont(11))
-                        .foregroundStyle(model.hideDesktopIcons ? theme.textPrimary : theme.textMuted)
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    Text("Hide desktop icons")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     FerroToggleSwitch(isOn: model.hideDesktopIcons) { model.toggleHideDesktopIcons() }
                 }
             }
@@ -484,6 +505,55 @@ struct PipelinesScreen: View {
     }
 }
 
+private struct PipelineStepFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + horizontalSpacing + size.width > maxWidth {
+                totalWidth = max(totalWidth, currentX)
+                currentX = size.width
+                currentY += rowHeight + verticalSpacing
+                rowHeight = size.height
+            } else {
+                currentX = currentX == 0 ? size.width : currentX + horizontalSpacing + size.width
+                rowHeight = max(rowHeight, size.height)
+            }
+        }
+        totalWidth = max(totalWidth, currentX)
+        return CGSize(width: maxWidth.isFinite ? maxWidth : totalWidth, height: currentY + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var currentX: CGFloat = bounds.minX
+        var currentY: CGFloat = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + horizontalSpacing + size.width > bounds.maxX {
+                currentX = bounds.minX
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            if currentX > bounds.minX {
+                currentX += horizontalSpacing
+            }
+            subview.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
+            currentX += size.width
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 private struct PipelineBuilderCard: View {
     @Environment(\.uiTheme) private var theme
     let pipe: PipelineDefinition
@@ -541,7 +611,14 @@ private struct PipelineBuilderCard: View {
 
                 let isRecording = model.recordingPipelineHotkeyId == pipe.id
                 let isEmptyShortcut = pipe.shortcut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                HStack(spacing: 4) {
+                let regState = model.pipelineHotkeyStates[pipe.id]
+                HStack(spacing: 5) {
+                    if pipe.enabled, let regState, regState.isConflict, !isRecording {
+                        Text(regState.shortLabel)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.danger)
+                            .lineLimit(1)
+                    }
                     Button {
                         if isRecording {
                             model.cancelHotkeyCapture()
@@ -555,7 +632,7 @@ private struct PipelineBuilderCard: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(isRecording ? theme.accent.opacity(0.16) : theme.canvas))
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(isRecording ? theme.accent : theme.borderSubtle, lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(isRecording ? theme.accent : (pipe.enabled && regState?.isConflict == true ? theme.danger : theme.borderSubtle), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .help("Click to rebind shortcut · Delete clears · Esc cancels")
@@ -589,9 +666,9 @@ private struct PipelineBuilderCard: View {
                 }
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(pipe.steps.enumerated()), id: \.offset) { idx, step in
+            PipelineStepFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                ForEach(Array(pipe.steps.enumerated()), id: \.offset) { idx, step in
+                    HStack(spacing: 8) {
                         if idx > 0 {
                             Text("→").foregroundStyle(theme.textMuted)
                         }

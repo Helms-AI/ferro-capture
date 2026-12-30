@@ -210,4 +210,20 @@ final class HotkeySystemTests: XCTestCase {
             22
         )
     }
+
+    func testNextAvailableShortcutSkipsCustomPipelineAndBuiltInChords() {
+        let registry = HotkeyRegistry(preset: .ferro)
+        let pipelines = [
+            PipelineDefinition(id: "ai-pipe-408f0d", name: "AI Custom", enabled: true, steps: ["Capture Window"], shortcut: "⇧⌘2"),
+            PipelineDefinition(id: "share-safe-capture", name: "Share Safe", enabled: true, steps: ["Capture Region"], shortcut: "⇧⌘1"),
+        ]
+        // "⇧⌘2" is taken by AI Custom, "⇧⌘3" is taken by .captureDisplay -> must pick "⇧⌘6"
+        let picked = PipelineStore.nextAvailableShortcut(pipelines: pipelines, registry: registry)
+        XCTAssertEqual(picked, "⇧⌘6")
+
+        let updated = pipelines + [
+            PipelineDefinition(id: "quick-ocr-clipboard", name: "Quick OCR", enabled: true, steps: ["Capture Region"], shortcut: picked)
+        ]
+        XCTAssertTrue(registry.detectPipelineConflicts(pipelines: updated).isEmpty)
+    }
 }
