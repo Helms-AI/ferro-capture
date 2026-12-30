@@ -1,0 +1,157 @@
+import Foundation
+import XCTest
+@testable import FerroCaptureKit
+
+final class HotkeySystemTests: XCTestCase {
+
+    // MARK: - Canonical Normalization & Conflict Detection
+
+    func testCanonicalShortcutNormalizesModifierOrderAndDetectsEquivalentConflicts() {
+        XCTAssertEqual(HotkeyRegistry.canonicalShortcut("⌘⌥P"), "⌥⌘P")
+        XCTAssertEqual(HotkeyRegistry.canonicalShortcut("⌥⌘P"), "⌥⌘P")
+        XCTAssertEqual(HotkeyRegistry.canonicalShortcut("  ⌘⇧⌥⌃K  "), "⌃⌥⇧⌘K")
+        XCTAssertNil(HotkeyRegistry.canonicalShortcut(""))
+        XCTAssertNil(HotkeyRegistry.canonicalShortcut("   "))
+        XCTAssertEqual(HotkeyRegistry.canonicalShortcut("Ctrl+Print"), "Ctrl+Print")
+
+        var registry = HotkeyRegistry(preset: .ferro)
+        XCTAssertEqual(registry.binding(for: .pinClipboard)?.displayString, "⌘⌥P")
+
+        // Setting another action to the reversed modifier order must conflict with .pinClipboard.
+        let predicted = registry.conflicts(ifSetting: .captureWindow, to: "⌥⌘P")
+        XCTAssertEqual(predicted, [.pinClipboard])
+
+        registry.updateBinding(action: .captureWindow, shortcut: "⌥⌘P")
+        let conflicts = registry.detectConflicts()
+        XCTAssertEqual(conflicts.count, 1)
+        XCTAssertEqual(conflicts.first?.shortcut, "⌥⌘P")
+        XCTAssertEqual(Set(conflicts.first?.actions ?? []), [.captureWindow, .pinClipboard])
+    }
+
+    // MARK: - Unbinding / Clearing & Persistence Round-Trip
+
+    func testClearBindingUnbindsExcludesConflictsOmitsFromTrayAndPersists() {
+        var registry = HotkeyRegistry(preset: .ferro)
+        registry.clearBinding(action: .decodeQr)
+
+        XCTAssertEqual(registry.shortcut(for: .decodeQr), "")
+        XCTAssertTrue(registry.detectConflicts().isEmpty)
+        XCTAssertTrue(registry.conflicts(ifSetting: .captureWindow, to: "").isEmpty)
+
+        // Tray menu omits shortcut subtitle when cleared
+        let sections = registry.buildTrayMenu(
+            defaultProviderName: "Local Folder",
+            replaySeconds: 60,
+            isRecording: false,
+            hideDesktopIcons: false,
+            recentCount: 0
+        )
+        let decodeItem = sections.flatMap(\.items).first { $0.id == "decode_qr" }
+        XCTAssertNotNil(decodeItem)
+        XCTAssertNil(decodeItem?.shortcut)
+
+        // Persistence round-trip via restore(from:) preserves cleared binding instead of resetting to default
+        let profile = PersistedHotkeyProfile(preset: registry.preset, bindings: registry.bindings)
+        var restored = HotkeyRegistry(preset: .ferro)
+        restored.restore(from: profile)
+        XCTAssertEqual(restored.shortcut(for: .decodeQr), "")
+        XCTAssertEqual(restored.shortcut(for: .captureRegion), "⇧⌘4")
+    }
+
+    // MARK: - App-Local & macOS System Shortcut Classification
+
+    func testAppLocalOnlyShortcutClassification() {
+        XCTAssertTrue(HotkeyRegistry.isAppLocalOnlyShortcut("⌘,"))
+        XCTAssertTrue(HotkeyRegistry.isAppLocalOnlyShortcut("⌘Q"))
+        XCTAssertTrue(HotkeyRegistry.isAppLocalOnlyShortcut("⌘W"))
+        XCTAssertTrue(HotkeyRegistry.isAppLocalOnlyShortcut("⌘H"))
+        XCTAssertTrue(HotkeyRegistry.isAppLocalOnlyShortcut("⌘M"))
+
+        XCTAssertFalse(HotkeyRegistry.isAppLocalOnlyShortcut("⌥⌘,"))
+        XCTAssertFalse(HotkeyRegistry.isAppLocalOnlyShortcut("⇧⌘Q"))
+        XCTAssertFalse(HotkeyRegistry.isAppLocalOnlyShortcut("⇧⌘H"))
+        XCTAssertFalse(HotkeyRegistry.isAppLocalOnlyShortcut("⇧⌘4"))
+        XCTAssertFalse(HotkeyRegistry.isAppLocalOnlyShortcut("F6"))
+        XCTAssertFalse(HotkeyRegistry.isAppLocalOnlyShortcut(""))
+    }
+
+    func testKnownMacOSSystemShortcutNote() {
+        XCTAssertEqual(HotkeyRegistry.knownMacOSSystemShortcutNote(for: "⇧⌘4"), "macOS Screenshot")
+        XCTAssertEqual(HotkeyRegistry.knownMacOSSystemShortcutNote(for: "⌘⇧4"), "macOS Screenshot")
+        XCTAssertEqual(HotkeyRegistry.knownMacOSSystemShortcutNote(for: "⇧⌘3"), "macOS Screenshot")
+        XCTAssertEqual(HotkeyRegistry.knownMacOSSystemShortcutNote(for: "⇧⌘5"), "macOS Screenshot")
+        XCTAssertEqual(HotkeyRegistry.knownMacOSSystemShortcutNote(for: "⌃⇧⌘3"), "macOS Screenshot")
+        XCTAssertEqual(HotkeyRegistry.knownMacOSSystemShortcutNote(for: "⌃⇧⌘4"), "macOS Screenshot")
+        XCTAssertEqual(HotkeyRegistry.knownMacOSSystemShortcutNote(for: "⇧⌘Q"), "macOS Log Out")
+
+        XCTAssertNil(HotkeyRegistry.knownMacOSSystemShortcutNote(for: "⇧⌘W"))
+        XCTAssertNil(HotkeyRegistry.knownMacOSSystemShortcutNote(for: "⌥⌘F"))
+        XCTAssertNil(HotkeyRegistry.knownMacOSSystemShortcutNote(for: ""))
+    }
+
+    // MARK: - Registration State Contract
+
+    func testHotkeyRegistrationStateFlagsAndLabels() {
+        XCTAssertTrue(HotkeyRegistrationState.registered.isRegistered)
+        XCTAssertFalse(HotkeyRegistrationState.registered.isConflict)
+        XCTAssertEqual(HotkeyRegistrationState.registered.shortLabel, "Active")
+
+        XCTAssertFalse(HotkeyRegistrationState.appLocal.isRegistered)
+        XCTAssertFalse(HotkeyRegistrationState.appLocal.isConflict)
+        XCTAssertEqual(HotkeyRegistrationState.appLocal.shortLabel, "App-only")
+
+        XCTAssertEqual(HotkeyRegistrationState.unbound.shortLabel, "Not set")
+        XCTAssertTrue(HotkeyRegistrationState.duplicateConflict.isConflict)
+        XCTAssertEqual(HotkeyRegistrationState.duplicateConflict.shortLabel, "Duplicate")
+        XCTAssertTrue(HotkeyRegistrationState.osConflict(-9868).isConflict)
+        XCTAssertEqual(HotkeyRegistrationState.osConflict(-9868).shortLabel, "OS conflict")
+        XCTAssertEqual(HotkeyRegistrationState.unsupportedPlatform.shortLabel, "Non-macOS")
+    }
+
+    // MARK: - Cross-Entity Pipeline Conflicts & Store Helpers
+
+    func testDefaultPipelinesHaveZeroConflictsWithDefaultRegistry() {
+        let registry = HotkeyRegistry(preset: .ferro)
+        let conflicts = registry.detectPipelineConflicts(pipelines: PipelineDefinition.defaultPipelines)
+        XCTAssertTrue(conflicts.isEmpty, "Expected zero default pipeline conflicts, got: \(conflicts)")
+    }
+
+    func testDetectPipelineConflictsFlagsBuiltInAndDuplicatePipelineChordsAndIgnoresDisabled() {
+        let registry = HotkeyRegistry(preset: .ferro)
+        let pipelines = [
+            PipelineDefinition(id: "p1", name: "Collides With Window", enabled: true, steps: ["Capture Region"], shortcut: "⇧⌘W"),
+            PipelineDefinition(id: "p2", name: "Dup A", enabled: true, steps: ["Capture Region"], shortcut: "⇧⌘2"),
+            PipelineDefinition(id: "p3", name: "Dup B", enabled: true, steps: ["Capture Region"], shortcut: "⌘⇧2"),
+            PipelineDefinition(id: "p4", name: "Disabled", enabled: false, steps: ["Capture Region"], shortcut: "⇧⌘W"),
+        ]
+        let conflicts = registry.detectPipelineConflicts(pipelines: pipelines)
+        XCTAssertEqual(conflicts.count, 2)
+
+        let dupConflict = conflicts.first { $0.shortcut == "⇧⌘2" }
+        XCTAssertNotNil(dupConflict)
+        XCTAssertEqual(Set(dupConflict?.pipelineIds ?? []), ["p2", "p3"])
+        XCTAssertTrue(dupConflict?.actions.isEmpty == true)
+
+        let builtInConflict = conflicts.first { $0.shortcut == "⇧⌘W" }
+        XCTAssertNotNil(builtInConflict)
+        XCTAssertEqual(builtInConflict?.pipelineIds, ["p1"])
+        XCTAssertEqual(builtInConflict?.actions, [.captureWindow])
+    }
+
+    func testPipelineStoreUpdateShortcutAndNextAvailableShortcut() {
+        let initial = PipelineDefinition.defaultPipelines
+        let updated = PipelineStore.updateShortcut(initial, id: "quick-ocr-clipboard", shortcut: "  ⌥⌘9  ")
+        XCTAssertEqual(updated.first { $0.id == "quick-ocr-clipboard" }?.shortcut, "⌥⌘9")
+
+        let cleared = PipelineStore.updateShortcut(updated, id: "quick-ocr-clipboard", shortcut: "   ")
+        XCTAssertEqual(cleared.first { $0.id == "quick-ocr-clipboard" }?.shortcut, "")
+
+        let registry = HotkeyRegistry(preset: .ferro)
+        let next = PipelineStore.nextAvailableShortcut(pipelines: initial, registry: registry)
+        XCTAssertFalse(next.isEmpty)
+        let withNext = initial + [
+            PipelineDefinition(id: "custom-next", name: "Next", enabled: true, steps: ["Capture Region"], shortcut: next)
+        ]
+        XCTAssertTrue(registry.detectPipelineConflicts(pipelines: withNext).isEmpty)
+    }
+}

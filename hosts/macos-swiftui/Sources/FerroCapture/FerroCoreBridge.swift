@@ -133,6 +133,10 @@ final class FerroCaptureAppModel {
     var hotkeys: HotkeyRegistry = HotkeyRegistry(preset: .ferro)
     var hotkeySearchQuery: String = ""
     var recordingHotkeyAction: HotkeyAction?
+    var recordingPipelineHotkeyId: String?
+    var lastCapturedRegionRect: CGRect?
+    var hotkeyRegistrationStates: [HotkeyAction: HotkeyRegistrationState] = [:]
+    var pipelineHotkeyStates: [String: HotkeyRegistrationState] = [:]
 
     // Vault, Storage & Pipelines
     var vault: LocalVaultStore?
@@ -1144,6 +1148,7 @@ final class FerroCaptureAppModel {
     func captureRegionRect(_ rect: CGRect, runOcr: Bool, pinResult: Bool) {
         guard ensurePermissions(for: .stillCapture, actionTitle: runOcr ? "Direct OCR & QR" : "Region Capture") else { return }
         guard let vault else { return }
+        lastCapturedRegionRect = rect
         let template = filenameTemplate
         let formatLabel = defaultImageFormat
         let scaleLabel = defaultRetinaScale
@@ -1277,8 +1282,27 @@ final class FerroCaptureAppModel {
         }
     }
 
+    func triggerAskAiRegionCapture() {
+        guard ensurePermissions(for: .stillCapture, actionTitle: "Ask AI About Region") else { return }
+        openInteractiveRegionCapture(initialRect: nil) { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .capture(let rect), .ocr(let rect), .pin(let rect):
+                self.captureRegionRect(rect, runOcr: true, pinResult: false)
+                self.navigate("ai_studio")
+                self.bringMainWindowForward()
+                self.statusNotice = "Attached region capture to AI Studio"
+            case .cancel:
+                self.statusNotice = "AI region capture cancelled"
+            default:
+                self.handleRegionOverlayAction(action)
+            }
+        }
+    }
+
     func startScrollingCapture(rect: CGRect) {
         guard ensurePermissions(for: .scrollCapture, actionTitle: "Scrolling 2D Capture") else { return }
+        lastCapturedRegionRect = rect
         scrollAutoTask?.cancel()
         scrollAutoTask = nil
         isScrollAutoRunning = false
@@ -1515,6 +1539,7 @@ final class FerroCaptureAppModel {
     func captureRegionGif(rect: CGRect) {
         guard ensurePermissions(for: .gifCapture, actionTitle: "GIF / Animated WebP") else { return }
         guard let vault else { return }
+        lastCapturedRegionRect = rect
         let preset: GifPreset = {
             if videoSizeTarget.contains("Slack") { return .slack }
             if videoSizeTarget.contains("Discord") { return .discord }
@@ -1715,6 +1740,9 @@ final class FerroCaptureAppModel {
 
     private func beginRecordingTarget(_ target: CaptureTarget?) {
         guard ensurePermissions(for: .videoRecord(includeMic: micOn), actionTitle: "Video Recording") else { return }
+        if case .region(let rect, _) = target {
+            lastCapturedRegionRect = rect
+        }
         isRecording = true
         recordingElapsedSec = 0
         if videoClickRipples {
@@ -1808,10 +1836,7 @@ final class FerroCaptureAppModel {
               let saved = try? JSONDecoder().decode(PersistedHotkeyProfile.self, from: data) else {
             return
         }
-        hotkeys.applyPreset(saved.preset)
-        for b in saved.bindings {
-            hotkeys.updateBinding(action: b.action, shortcut: b.displayString)
-        }
+        hotkeys.restore(from: saved)
     }
 
     private func persistHotkeys() {
@@ -1822,12 +1847,32 @@ final class FerroCaptureAppModel {
         }
     }
 
+    func syncHotkeyRegistrationStates() {
+        hotkeyRegistrationStates = GlobalHotkeyManager.shared.registrationStates
+        pipelineHotkeyStates = GlobalHotkeyManager.shared.pipelineRegistrationStates
+    }
+
+    func reregisterGlobalHotkeys() {
+        GlobalHotkeyManager.shared.register(registry: hotkeys, pipelines: pipelines)
+        syncHotkeyRegistrationStates()
+    }
+
+    func openMacKeyboardShortcutsSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func beginHotkeyCapture(for action: HotkeyAction) {
+        recordingPipelineHotkeyId = nil
         recordingHotkeyAction = action
-        statusNotice = "Press keys for \(action.title) · Esc cancels"
+        statusNotice = "Press keys for \(action.title) · Delete clears · Esc cancels"
         GlobalHotkeyManager.shared.beginKeyCapture(
             onCapture: { [weak self] shortcut in
                 self?.updateHotkey(action, to: shortcut)
+            },
+            onClear: { [weak self] in
+                self?.clearHotkey(action)
             },
             onCancel: { [weak self] in
                 self?.cancelHotkeyCapture()
@@ -1838,28 +1883,115 @@ final class FerroCaptureAppModel {
     func cancelHotkeyCapture() {
         GlobalHotkeyManager.shared.cancelKeyCapture()
         recordingHotkeyAction = nil
+        recordingPipelineHotkeyId = nil
+        syncHotkeyRegistrationStates()
         statusNotice = "Hotkey rebind cancelled"
     }
 
     func applyHotkeyPreset(_ preset: HotkeyPreset) {
         hotkeys.applyPreset(preset)
         recordingHotkeyAction = nil
-        GlobalHotkeyManager.shared.register(registry: hotkeys)
+        recordingPipelineHotkeyId = nil
+        let safeShareShortcut = hotkeys.shortcut(for: .runPipelineSafeShare)
+        if pipelines.contains(where: { $0.id == "share-safe-capture" }) {
+            pipelines = PipelineStore.updateShortcut(pipelines, id: "share-safe-capture", shortcut: safeShareShortcut)
+            persistPipelines()
+        }
+        reregisterGlobalHotkeys()
         persistHotkeys()
         sendCoreCommand(#"{"op":"select","id":"pk_hotkey_preset","value":"\#(preset.rawValue)"}"#)
         onTrayStateChanged?()
     }
 
     func updateHotkey(_ action: HotkeyAction, to shortcut: String) {
-        let conflicts = hotkeys.conflicts(ifSetting: action, to: shortcut)
-        hotkeys.updateBinding(action: action, shortcut: shortcut)
+        let trimmed = shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            clearHotkey(action)
+            return
+        }
+        let builtInConflicts = hotkeys.conflicts(ifSetting: action, to: trimmed)
+        hotkeys.updateBinding(action: action, shortcut: trimmed)
+        if action == .runPipelineSafeShare, pipelines.contains(where: { $0.id == "share-safe-capture" }) {
+            pipelines = PipelineStore.updateShortcut(pipelines, id: "share-safe-capture", shortcut: trimmed)
+            persistPipelines()
+        }
+        let pipeConflicts = hotkeys.detectPipelineConflicts(pipelines: pipelines)
         recordingHotkeyAction = nil
-        GlobalHotkeyManager.shared.register(registry: hotkeys)
+        recordingPipelineHotkeyId = nil
+        reregisterGlobalHotkeys()
         persistHotkeys()
-        statusNotice = conflicts.isEmpty
-            ? "Rebound \(action.title) to \(shortcut)"
-            : "Rebound \(action.title) to \(shortcut) (\(conflicts.count) conflict(s))"
+        let totalConflicts = builtInConflicts.count + pipeConflicts.filter {
+            HotkeyRegistry.canonicalShortcut($0.shortcut) == HotkeyRegistry.canonicalShortcut(trimmed)
+        }.count
+        statusNotice = totalConflicts == 0
+            ? "Rebound \(action.title) to \(trimmed)"
+            : "Rebound \(action.title) to \(trimmed) (\(totalConflicts) conflict(s))"
         onTrayStateChanged?()
+    }
+
+    func clearHotkey(_ action: HotkeyAction) {
+        hotkeys.clearBinding(action: action)
+        if action == .runPipelineSafeShare, pipelines.contains(where: { $0.id == "share-safe-capture" }) {
+            pipelines = PipelineStore.updateShortcut(pipelines, id: "share-safe-capture", shortcut: "")
+            persistPipelines()
+        }
+        recordingHotkeyAction = nil
+        recordingPipelineHotkeyId = nil
+        reregisterGlobalHotkeys()
+        persistHotkeys()
+        statusNotice = "Cleared shortcut for \(action.title)"
+        onTrayStateChanged?()
+    }
+
+    func beginPipelineHotkeyCapture(for pipelineId: String) {
+        let pipeName = pipelines.first { $0.id == pipelineId }?.name ?? "Pipeline"
+        recordingHotkeyAction = nil
+        recordingPipelineHotkeyId = pipelineId
+        statusNotice = "Press keys for \(pipeName) · Delete clears · Esc cancels"
+        GlobalHotkeyManager.shared.beginKeyCapture(
+            onCapture: { [weak self] shortcut in
+                self?.updatePipelineShortcut(id: pipelineId, to: shortcut)
+            },
+            onClear: { [weak self] in
+                self?.clearPipelineShortcut(id: pipelineId)
+            },
+            onCancel: { [weak self] in
+                self?.cancelHotkeyCapture()
+            }
+        )
+    }
+
+    func updatePipelineShortcut(id: String, to shortcut: String) {
+        let trimmed = shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+        pipelines = PipelineStore.updateShortcut(pipelines, id: id, shortcut: trimmed)
+        persistPipelines()
+        if id == "share-safe-capture" {
+            if trimmed.isEmpty {
+                hotkeys.clearBinding(action: .runPipelineSafeShare)
+            } else {
+                hotkeys.updateBinding(action: .runPipelineSafeShare, shortcut: trimmed)
+            }
+            persistHotkeys()
+        }
+        recordingHotkeyAction = nil
+        recordingPipelineHotkeyId = nil
+        reregisterGlobalHotkeys()
+        let pipeName = pipelines.first { $0.id == id }?.name ?? "pipeline"
+        if trimmed.isEmpty {
+            statusNotice = "Cleared shortcut for \(pipeName)"
+        } else {
+            let conflicts = hotkeys.detectPipelineConflicts(pipelines: pipelines).filter {
+                HotkeyRegistry.canonicalShortcut($0.shortcut) == HotkeyRegistry.canonicalShortcut(trimmed)
+            }
+            statusNotice = conflicts.isEmpty
+                ? "Bound \(pipeName) to \(trimmed)"
+                : "Bound \(pipeName) to \(trimmed) (\(conflicts.count) conflict(s))"
+        }
+        onTrayStateChanged?()
+    }
+
+    func clearPipelineShortcut(id: String) {
+        updatePipelineShortcut(id: id, to: "")
     }
 
     func resetHotkeysToDefault() {
@@ -1870,7 +2002,8 @@ final class FerroCaptureAppModel {
 
     func saveHotkeyProfile() {
         persistHotkeys()
-        statusNotice = "Saved hotkey profile (\(hotkeys.preset.displayName), \(hotkeys.detectConflicts().count) conflicts)"
+        let totalConflicts = hotkeys.detectConflicts().count + hotkeys.detectPipelineConflicts(pipelines: pipelines).count
+        statusNotice = "Saved hotkey profile (\(hotkeys.preset.displayName), \(totalConflicts) conflicts)"
     }
 
     // MARK: - AI Studio (`FerroCaptureAcp` + Ollama Streaming + Proposals)
@@ -2413,6 +2546,7 @@ final class FerroCaptureAppModel {
     func togglePipelineEnabled(_ id: String) {
         pipelines = PipelineStore.toggleEnabled(pipelines, id: id)
         persistPipelines()
+        reregisterGlobalHotkeys()
     }
 
     func renamePipeline(id: String, name: String) {
@@ -2434,6 +2568,7 @@ final class FerroCaptureAppModel {
         let removedName = pipelines.first { $0.id == id }?.name ?? "pipeline"
         pipelines = PipelineStore.delete(pipelines, id: id)
         persistPipelines()
+        reregisterGlobalHotkeys()
         statusNotice = "Deleted pipeline '\(removedName)'"
     }
 
@@ -2773,11 +2908,12 @@ final class FerroCaptureAppModel {
             name: "Custom Chain \(nextNum)",
             enabled: true,
             steps: ["Capture Window", "Auto-Redact Secrets", "Dark Frame 40px", "Save Local Vault"],
-            shortcut: "⇧⌘\(min(9, nextNum))",
+            shortcut: PipelineStore.nextAvailableShortcut(pipelines: pipelines, registry: hotkeys),
             destinationProviderId: defaultProvider == .local ? nil : defaultProvider.rawValue
         )
         pipelines.append(pipe)
         persistPipelines()
+        reregisterGlobalHotkeys()
         statusNotice = "Added pipeline \(pipe.name)"
     }
 
@@ -3872,9 +4008,4 @@ final class FerroCaptureAppModel {
         guard let fh = coreStdin, let data = (jsonLine + "\n").data(using: .utf8) else { return }
         try? fh.write(contentsOf: data)
     }
-}
-
-private struct PersistedHotkeyProfile: Codable {
-    let preset: HotkeyPreset
-    let bindings: [HotkeyBinding]
 }

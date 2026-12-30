@@ -72,6 +72,82 @@ struct FerroCaptureApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1260, height: 780)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    model.navigate("settings_hotkeys")
+                    model.bringMainWindowForward()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+            CommandGroup(replacing: .newItem) {
+                Button("New Region Capture") {
+                    model.triggerCapture(mode: "region")
+                }
+                .keyboardShortcut("n", modifiers: .command)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo Annotation") {
+                    model.undoAnnotation()
+                }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!model.canUndo || model.activeScreen != "studio_image")
+
+                Button("Redo Annotation") {
+                    model.redoAnnotation()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!model.canRedo || model.activeScreen != "studio_image")
+            }
+            CommandGroup(after: .saveItem) {
+                Button("Export Active Studio") {
+                    if model.activeScreen == "studio_image" {
+                        model.exportImageStudio()
+                    } else if model.activeScreen == "studio_video" {
+                        model.exportVideoStudio()
+                    }
+                }
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(
+                    (model.activeScreen == "studio_image" && model.activeStudioImagePath == nil) ||
+                    (model.activeScreen == "studio_video" && model.activeVideoURL == nil) ||
+                    (model.activeScreen != "studio_image" && model.activeScreen != "studio_video")
+                )
+            }
+            CommandMenu("Navigate") {
+                Button("Capture") {
+                    model.navigate("capture_hub")
+                }
+                .keyboardShortcut("1", modifiers: .command)
+
+                Button("Studio") {
+                    model.navigate("studio_image")
+                }
+                .keyboardShortcut("2", modifiers: .command)
+
+                Button("Vault") {
+                    model.navigate("vault")
+                }
+                .keyboardShortcut("3", modifiers: .command)
+
+                Button("Pipelines") {
+                    model.navigate("pipelines")
+                }
+                .keyboardShortcut("4", modifiers: .command)
+
+                Divider()
+
+                Button("AI Studio") {
+                    model.navigate("ai_studio")
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+
+                Button("Privacy & Security") {
+                    model.navigate("settings_security")
+                }
+                .keyboardShortcut(",", modifiers: [.command, .option])
+            }
+        }
     }
 }
 
