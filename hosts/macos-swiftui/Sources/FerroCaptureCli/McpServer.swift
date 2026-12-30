@@ -37,7 +37,7 @@ public final class McpServer: @unchecked Sendable {
         case "initialize":
             let result: [String: Any] = [
                 "protocolVersion": "2024-11-05",
-                "serverInfo": ["name": "ferro-capture", "version": "0.2.0"],
+                "serverInfo": ["name": "ferro-capture", "version": "0.2.1"],
                 "capabilities": ["tools": [String: Any]()],
             ]
             return makeResult(id: reqId, result: result)
