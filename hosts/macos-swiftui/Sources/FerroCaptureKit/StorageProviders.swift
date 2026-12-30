@@ -740,6 +740,7 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
     private let environment: [String: String]
     private let lock = OSAllocatedUnfairLock()
     private var activeServers: [StorageProviderId: OAuthLoopbackServer] = [:]
+    private var cachedFolderIds: [StorageProviderId: String] = [:]
 
     public init(
         secretStore: SecretStore = KeychainSecretStore(),
@@ -1282,9 +1283,20 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
 
     public func disconnect(providerId: StorageProviderId) {
         cancelSignIn(for: providerId)
+        lock.withLock {
+            _ = cachedFolderIds.removeValue(forKey: providerId)
+        }
         secretStore.delete(forAccount: Self.tokenAccount(for: providerId))
         secretStore.delete(forAccount: Self.credentialAccount(for: providerId))
         try? connectionStore.remove(providerId: providerId)
+    }
+
+    func cachedFolderId(for providerId: StorageProviderId) -> String? {
+        lock.withLock { cachedFolderIds[providerId] }
+    }
+
+    func cacheFolderId(_ folderId: String, for providerId: StorageProviderId) {
+        lock.withLock { cachedFolderIds[providerId] = folderId }
     }
 
     // MARK: - Live Provider Health Checks
@@ -1664,10 +1676,21 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         try await orchestrator.refreshTokenIfNeeded(for: providerId)
     }
 
+    private static let oneDriveSinglePutLimitBytes = 4 * 1024 * 1024
+    /// 3.2 MiB (10 × 320 KiB), matching Microsoft Graph resumable upload alignment requirements.
+    private static let oneDriveChunkSizeBytes = 3_276_800
+    private static let defaultFolderName = "FerroCapture"
+
     private func uploadGoogleDrive(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
         let token = try await requireToken()
+        let folderId = await resolveGoogleDriveFolderId(token: token)
         let boundary = "ferro-\(UUID().uuidString)"
-        let meta = #"{"name":"\#(escapeJSON(envelope.fileName))"}"#
+        let meta: String
+        if let folderId, !folderId.isEmpty {
+            meta = #"{"name":"\#(escapeJSON(envelope.fileName))","parents":["\#(escapeJSON(folderId))"]}"#
+        } else {
+            meta = #"{"name":"\#(escapeJSON(envelope.fileName))"}"#
+        }
         var body = Data()
         body.append(Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n\(meta)\r\n".utf8))
         body.append(Data("--\(boundary)\r\nContent-Type: \(mimeType(for: envelope.fileName))\r\n\r\n".utf8))
@@ -1690,6 +1713,59 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
             remotePath: "google-drive://\(parsed?.id ?? envelope.fileName)",
             shareLink: parsed?.webViewLink
         )
+    }
+
+    private func resolveGoogleDriveFolderId(token: OAuthTokenBundle) async -> String? {
+        if let cached = orchestrator.cachedFolderId(for: .googleDrive) {
+            return cached
+        }
+        var comps = URLComponents(string: "https://www.googleapis.com/drive/v3/files")
+        let query = "mimeType = 'application/vnd.google-apps.folder' and name = '\(Self.defaultFolderName)' and trashed = false"
+        comps?.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "fields", value: "files(id,name)"),
+            URLQueryItem(name: "spaces", value: "drive"),
+        ]
+        guard let listURL = comps?.url else { return nil }
+        var listReq = URLRequest(url: listURL)
+        listReq.httpMethod = "GET"
+        listReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        do {
+            let (listData, listResp) = try await http.send(listReq)
+            guard (200...299).contains(listResp.statusCode) else { return nil }
+            struct DriveFileList: Decodable {
+                struct Entry: Decodable { let id: String? }
+                let files: [Entry]?
+            }
+            if let existingId = (try? JSONDecoder().decode(DriveFileList.self, from: listData))?.files?.first?.id,
+               !existingId.isEmpty {
+                orchestrator.cacheFolderId(existingId, for: .googleDrive)
+                return existingId
+            }
+        } catch {
+            return nil
+        }
+
+        var createReq = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files?fields=id")!)
+        createReq.httpMethod = "POST"
+        createReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        createReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        createReq.httpBody = Data(
+            #"{"name":"\#(Self.defaultFolderName)","mimeType":"application/vnd.google-apps.folder"}"#.utf8
+        )
+        do {
+            let (createData, createResp) = try await http.send(createReq)
+            guard (200...299).contains(createResp.statusCode) else { return nil }
+            struct CreatedFolder: Decodable { let id: String? }
+            if let newId = (try? JSONDecoder().decode(CreatedFolder.self, from: createData))?.id,
+               !newId.isEmpty {
+                orchestrator.cacheFolderId(newId, for: .googleDrive)
+                return newId
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 
     private func uploadGooglePhotos(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
@@ -1740,6 +1816,14 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
     private func uploadOneDrive(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
         let token = try await requireToken()
         let encodedName = envelope.fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? envelope.fileName
+        if data.count > Self.oneDriveSinglePutLimitBytes {
+            return try await uploadOneDriveChunked(
+                envelope: envelope,
+                encodedName: encodedName,
+                data: data,
+                token: token
+            )
+        }
         let url = URL(string: "https://graph.microsoft.com/v1.0/me/drive/special/approot:/\(encodedName):/content")!
         var req = URLRequest(url: url)
         req.httpMethod = "PUT"
@@ -1759,6 +1843,59 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         )
     }
 
+    private func uploadOneDriveChunked(
+        envelope: UploadEnvelope,
+        encodedName: String,
+        data: Data,
+        token: OAuthTokenBundle
+    ) async throws -> AdapterUploadOutcome {
+        let sessionURL = URL(string: "https://graph.microsoft.com/v1.0/me/drive/special/approot:/\(encodedName):/createUploadSession")!
+        var sessionReq = URLRequest(url: sessionURL)
+        sessionReq.httpMethod = "POST"
+        sessionReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        sessionReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        sessionReq.httpBody = Data(
+            #"{"item":{"@microsoft.graph.conflictBehavior":"rename","name":"\#(escapeJSON(envelope.fileName))"}}"#.utf8
+        )
+
+        let (sessionData, sessionResp) = try await http.send(sessionReq)
+        guard (200...299).contains(sessionResp.statusCode) else {
+            throw StorageError.uploadFailed(sessionResp.statusCode, "OneDrive failed to create upload session.")
+        }
+        struct UploadSessionResp: Decodable { let uploadUrl: String? }
+        guard let uploadUrlString = (try? JSONDecoder().decode(UploadSessionResp.self, from: sessionData))?.uploadUrl,
+              let uploadURL = URL(string: uploadUrlString) else {
+            throw StorageError.uploadFailed(sessionResp.statusCode, "OneDrive upload session response missing uploadUrl.")
+        }
+
+        let total = data.count
+        var offset = 0
+        var finalData = Data()
+        while offset < total {
+            let end = min(offset + Self.oneDriveChunkSizeBytes, total)
+            let chunk = data.subdata(in: offset..<end)
+            var chunkReq = URLRequest(url: uploadURL)
+            chunkReq.httpMethod = "PUT"
+            chunkReq.setValue("\(chunk.count)", forHTTPHeaderField: "Content-Length")
+            chunkReq.setValue("bytes \(offset)-\(end - 1)/\(total)", forHTTPHeaderField: "Content-Range")
+            chunkReq.httpBody = chunk
+
+            let (chunkData, chunkResp) = try await http.send(chunkReq)
+            guard (200...299).contains(chunkResp.statusCode) else {
+                throw StorageError.uploadFailed(chunkResp.statusCode, "OneDrive chunk upload failed at byte offset \(offset).")
+            }
+            finalData = chunkData
+            offset = end
+        }
+
+        struct GraphItem: Decodable { let id: String?; let webUrl: String? }
+        let parsed = try? JSONDecoder().decode(GraphItem.self, from: finalData)
+        return AdapterUploadOutcome(
+            remotePath: "/Apps/FerroCapture/\(envelope.fileName)",
+            shareLink: parsed?.webUrl
+        )
+    }
+
     private func uploadDropbox(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
         let token = try await requireToken()
         let dbPath = "/Apps/FerroCapture/\(envelope.fileName)"
@@ -1769,17 +1906,97 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         req.setValue(#"{"path":"\#(escapeJSON(dbPath))","mode":"add","autorename":true}"#, forHTTPHeaderField: "Dropbox-API-Arg")
         req.httpBody = data
 
-        let (_, resp) = try await http.send(req)
+        let (respData, resp) = try await http.send(req)
         guard (200...299).contains(resp.statusCode) else {
             throw StorageError.uploadFailed(resp.statusCode, "Dropbox rejected upload.")
         }
-        return AdapterUploadOutcome(remotePath: dbPath, shareLink: nil)
+        struct DropboxFileMeta: Decodable {
+            let pathDisplay: String?
+            let pathLower: String?
+            enum CodingKeys: String, CodingKey {
+                case pathDisplay = "path_display"
+                case pathLower = "path_lower"
+            }
+        }
+        let uploadedMeta = try? JSONDecoder().decode(DropboxFileMeta.self, from: respData)
+        let actualPath = uploadedMeta?.pathDisplay ?? uploadedMeta?.pathLower ?? dbPath
+        let shareLink = await createDropboxShareLink(path: actualPath, token: token)
+        return AdapterUploadOutcome(remotePath: actualPath, shareLink: shareLink)
+    }
+
+    private func createDropboxShareLink(path: String, token: OAuthTokenBundle) async -> String? {
+        var req = URLRequest(url: URL(string: "https://api.dropboxapi.com/2/sharing/create_shared_link_with_settings")!)
+        req.httpMethod = "POST"
+        req.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data(
+            #"{"path":"\#(escapeJSON(path))","settings":{"requested_visibility":"public"}}"#.utf8
+        )
+        do {
+            let (respData, resp) = try await http.send(req)
+            if (200...299).contains(resp.statusCode) {
+                struct SharedLinkResp: Decodable { let url: String? }
+                if let url = (try? JSONDecoder().decode(SharedLinkResp.self, from: respData))?.url,
+                   !url.isEmpty {
+                    return url
+                }
+                return nil
+            }
+            if resp.statusCode == 409 {
+                struct ConflictResp: Decodable {
+                    struct ErrorDetail: Decodable {
+                        struct AlreadyExists: Decodable {
+                            struct Meta: Decodable { let url: String? }
+                            let metadata: Meta?
+                        }
+                        let sharedLinkAlreadyExists: AlreadyExists?
+                        enum CodingKeys: String, CodingKey {
+                            case sharedLinkAlreadyExists = "shared_link_already_exists"
+                        }
+                    }
+                    let error: ErrorDetail?
+                }
+                if let existing = (try? JSONDecoder().decode(ConflictResp.self, from: respData))?
+                    .error?.sharedLinkAlreadyExists?.metadata?.url,
+                   !existing.isEmpty {
+                    return existing
+                }
+                return await listExistingDropboxShareLink(path: path, token: token)
+            }
+        } catch {
+            return nil
+        }
+        return nil
+    }
+
+    private func listExistingDropboxShareLink(path: String, token: OAuthTokenBundle) async -> String? {
+        var req = URLRequest(url: URL(string: "https://api.dropboxapi.com/2/sharing/list_shared_links")!)
+        req.httpMethod = "POST"
+        req.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data(#"{"path":"\#(escapeJSON(path))","direct_only":true}"#.utf8)
+        do {
+            let (respData, resp) = try await http.send(req)
+            guard (200...299).contains(resp.statusCode) else { return nil }
+            struct ListLinksResp: Decodable {
+                struct LinkEntry: Decodable { let url: String? }
+                let links: [LinkEntry]?
+            }
+            if let url = (try? JSONDecoder().decode(ListLinksResp.self, from: respData))?.links?.first?.url,
+               !url.isEmpty {
+                return url
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 
     private func uploadBox(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
         let token = try await requireToken()
+        let folderId = await resolveBoxFolderId(token: token)
         let boundary = "ferro-\(UUID().uuidString)"
-        let attrs = #"{"name":"\#(escapeJSON(envelope.fileName))","parent":{"id":"0"}}"#
+        let attrs = #"{"name":"\#(escapeJSON(envelope.fileName))","parent":{"id":"\#(escapeJSON(folderId))"}}"#
         var body = Data()
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"attributes\"\r\n\r\n\(attrs)\r\n".utf8))
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(envelope.fileName)\"\r\nContent-Type: \(mimeType(for: envelope.fileName))\r\n\r\n".utf8))
@@ -1792,11 +2009,117 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
 
-        let (_, resp) = try await http.send(req)
+        let (respData, resp) = try await http.send(req)
         guard (200...299).contains(resp.statusCode) else {
             throw StorageError.uploadFailed(resp.statusCode, "Box rejected upload.")
         }
-        return AdapterUploadOutcome(remotePath: "/FerroCapture/\(envelope.fileName)", shareLink: nil)
+        struct BoxUploadResp: Decodable {
+            struct Entry: Decodable { let id: String? }
+            let entries: [Entry]?
+        }
+        let fileId = (try? JSONDecoder().decode(BoxUploadResp.self, from: respData))?.entries?.first?.id
+        let shareLink: String?
+        if let fileId, !fileId.isEmpty {
+            shareLink = await createBoxShareLink(fileId: fileId, token: token)
+        } else {
+            shareLink = nil
+        }
+        return AdapterUploadOutcome(remotePath: "/FerroCapture/\(envelope.fileName)", shareLink: shareLink)
+    }
+
+    private func resolveBoxFolderId(token: OAuthTokenBundle) async -> String {
+        if let cached = orchestrator.cachedFolderId(for: .box) {
+            return cached
+        }
+        let listURL = URL(string: "https://api.box.com/2.0/folders/0/items?fields=id,name,type&limit=100")!
+        var listReq = URLRequest(url: listURL)
+        listReq.httpMethod = "GET"
+        listReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        do {
+            let (listData, listResp) = try await http.send(listReq)
+            guard (200...299).contains(listResp.statusCode) else { return "0" }
+            struct BoxItemsResp: Decodable {
+                struct Entry: Decodable {
+                    let id: String?
+                    let name: String?
+                    let type: String?
+                }
+                let entries: [Entry]?
+            }
+            if let existing = (try? JSONDecoder().decode(BoxItemsResp.self, from: listData))?
+                .entries?.first(where: { $0.type == "folder" && $0.name == Self.defaultFolderName })?.id,
+               !existing.isEmpty {
+                orchestrator.cacheFolderId(existing, for: .box)
+                return existing
+            }
+        } catch {
+            return "0"
+        }
+
+        var createReq = URLRequest(url: URL(string: "https://api.box.com/2.0/folders")!)
+        createReq.httpMethod = "POST"
+        createReq.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        createReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        createReq.httpBody = Data(#"{"name":"\#(Self.defaultFolderName)","parent":{"id":"0"}}"#.utf8)
+        do {
+            let (createData, createResp) = try await http.send(createReq)
+            if (200...299).contains(createResp.statusCode) {
+                struct BoxFolderResp: Decodable { let id: String? }
+                if let newId = (try? JSONDecoder().decode(BoxFolderResp.self, from: createData))?.id,
+                   !newId.isEmpty {
+                    orchestrator.cacheFolderId(newId, for: .box)
+                    return newId
+                }
+            } else if createResp.statusCode == 409 {
+                struct BoxConflictResp: Decodable {
+                    struct ContextInfo: Decodable {
+                        struct Conflict: Decodable { let id: String? }
+                        let conflicts: [Conflict]?
+                    }
+                    let contextInfo: ContextInfo?
+                    enum CodingKeys: String, CodingKey {
+                        case contextInfo = "context_info"
+                    }
+                }
+                if let conflictId = (try? JSONDecoder().decode(BoxConflictResp.self, from: createData))?
+                    .contextInfo?.conflicts?.first?.id,
+                   !conflictId.isEmpty {
+                    orchestrator.cacheFolderId(conflictId, for: .box)
+                    return conflictId
+                }
+            }
+        } catch {
+            return "0"
+        }
+        return "0"
+    }
+
+    private func createBoxShareLink(fileId: String, token: OAuthTokenBundle) async -> String? {
+        let encodedId = fileId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileId
+        guard let url = URL(string: "https://api.box.com/2.0/files/\(encodedId)") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.setValue("\(token.tokenType) \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data(#"{"shared_link":{"access":"open"}}"#.utf8)
+        do {
+            let (respData, resp) = try await http.send(req)
+            guard (200...299).contains(resp.statusCode) else { return nil }
+            struct BoxShareResp: Decodable {
+                struct SharedLink: Decodable { let url: String? }
+                let sharedLink: SharedLink?
+                enum CodingKeys: String, CodingKey {
+                    case sharedLink = "shared_link"
+                }
+            }
+            if let shareURL = (try? JSONDecoder().decode(BoxShareResp.self, from: respData))?.sharedLink?.url,
+               !shareURL.isEmpty {
+                return shareURL
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 
     private func uploadNextcloud(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
@@ -1806,14 +2129,23 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
               let base = URL(string: endpoint) else {
             throw StorageError.missingCredentials("Configure Nextcloud server URL and app password first.")
         }
-        let target = base
+        let basic = Data("\(creds.identity):\(creds.secret)".utf8).base64EncodedString()
+        let folderURL = base
             .appendingPathComponent("remote.php/dav/files")
             .appendingPathComponent(creds.identity)
-            .appendingPathComponent("FerroCapture")
-            .appendingPathComponent(envelope.fileName)
+            .appendingPathComponent(Self.defaultFolderName, isDirectory: true)
+
+        var mkcolReq = URLRequest(url: folderURL)
+        mkcolReq.httpMethod = "MKCOL"
+        mkcolReq.setValue("Basic \(basic)", forHTTPHeaderField: "Authorization")
+        let (_, mkcolResp) = try await http.send(mkcolReq)
+        guard mkcolResp.statusCode == 201 || mkcolResp.statusCode == 405 || (200...299).contains(mkcolResp.statusCode) else {
+            throw StorageError.uploadFailed(mkcolResp.statusCode, "Nextcloud WebDAV MKCOL failed.")
+        }
+
+        let target = folderURL.appendingPathComponent(envelope.fileName)
         var req = URLRequest(url: target)
         req.httpMethod = "PUT"
-        let basic = Data("\(creds.identity):\(creds.secret)".utf8).base64EncodedString()
         req.setValue("Basic \(basic)", forHTTPHeaderField: "Authorization")
         req.setValue(mimeType(for: envelope.fileName), forHTTPHeaderField: "Content-Type")
         req.httpBody = data
@@ -1822,7 +2154,53 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         guard (200...299).contains(resp.statusCode) else {
             throw StorageError.uploadFailed(resp.statusCode, "Nextcloud WebDAV PUT failed.")
         }
-        return AdapterUploadOutcome(remotePath: target.absoluteString, shareLink: target.absoluteString)
+        let ocsLink = await createNextcloudOcsShareLink(
+            base: base,
+            remoteFilePath: "/\(Self.defaultFolderName)/\(envelope.fileName)",
+            basicAuth: basic
+        )
+        return AdapterUploadOutcome(remotePath: target.absoluteString, shareLink: ocsLink ?? target.absoluteString)
+    }
+
+    private func createNextcloudOcsShareLink(
+        base: URL,
+        remoteFilePath: String,
+        basicAuth: String
+    ) async -> String? {
+        var comps = URLComponents(
+            url: base.appendingPathComponent("ocs/v2.php/apps/files_sharing/api/v1/shares"),
+            resolvingAgainstBaseURL: false
+        )
+        comps?.queryItems = [URLQueryItem(name: "format", value: "json")]
+        guard let ocsURL = comps?.url else { return nil }
+
+        var req = URLRequest(url: ocsURL)
+        req.httpMethod = "POST"
+        req.setValue("Basic \(basicAuth)", forHTTPHeaderField: "Authorization")
+        req.setValue("true", forHTTPHeaderField: "OCS-APIRequest")
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encodedPath = remoteFilePath.addingPercentEncoding(withAllowedCharacters: allowed) ?? remoteFilePath
+        req.httpBody = Data("path=\(encodedPath)&shareType=3".utf8)
+        do {
+            let (respData, resp) = try await http.send(req)
+            guard (200...299).contains(resp.statusCode) else { return nil }
+            struct OcsShareResp: Decodable {
+                struct Ocs: Decodable {
+                    struct DataPayload: Decodable { let url: String? }
+                    let data: DataPayload?
+                }
+                let ocs: Ocs?
+            }
+            if let shareURL = (try? JSONDecoder().decode(OcsShareResp.self, from: respData))?.ocs?.data?.url,
+               !shareURL.isEmpty {
+                return shareURL
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 
     private func uploadS3(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
