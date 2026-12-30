@@ -298,15 +298,15 @@ struct VaultScreen: View {
                     .clipped()
 
                 LinearGradient(
-                    colors: [.clear, .black.opacity(0.62)],
+                    colors: [.clear, .black.opacity(0.76), .black.opacity(0.94)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 36)
+                .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
 
                 Text("\(dims) · \(sizeText)")
                     .font(theme.monoFont(10.5))
-                    .foregroundStyle(.white.opacity(0.86))
+                    .foregroundStyle(.white.opacity(0.94))
                     .padding(.horizontal, 10)
                     .padding(.bottom, 7)
             }

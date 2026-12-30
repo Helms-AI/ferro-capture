@@ -334,4 +334,303 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertTrue(pipe.steps.contains("Upload to OneDrive"))
         XCTAssertTrue(pipe.steps.contains("Copy Share Link"))
     }
+
+    // MARK: - Expanded Live-Flow Coverage
+
+    func testHotkeyRebindConflictsAndShortcutRoundTrip() throws {
+        var registry = HotkeyRegistry()
+        XCTAssertEqual(registry.bindings.count, 23)
+
+        let parsed = try XCTUnwrap(HotkeyRegistry.parseShortcut("⇧⌘4"))
+        let formatted = HotkeyRegistry.formatShortcut(modifiers: parsed.modifiers, keyToken: parsed.keyToken)
+        XCTAssertEqual(formatted, "⇧⌘4")
+
+        let prospectiveConflicts = registry.conflicts(ifSetting: .captureWindow, to: "⇧⌘4")
+        XCTAssertTrue(prospectiveConflicts.contains(.captureRegion))
+
+        registry.updateBinding(action: .captureWindow, shortcut: "⌃⌥W")
+        XCTAssertEqual(registry.bindings.count, 23)
+        XCTAssertEqual(registry.binding(for: .captureWindow)?.displayString, "⌃⌥W")
+        XCTAssertTrue(registry.detectConflicts().isEmpty)
+
+        // Reset back to default preset cleanly
+        registry.applyPreset(.ferro)
+        XCTAssertEqual(registry.bindings.count, 23)
+        XCTAssertTrue(registry.detectConflicts().isEmpty)
+    }
+
+    func testImageStudioRenderAllAnnotationsCropScaleAndFormats() throws {
+        let preview = try XCTUnwrap(ImageStudioRenderer.makePreviewCardImage(width: 640, height: 360))
+        let allKinds: [VectorAnnotation] = [
+            VectorAnnotation(kind: .arrow, x: 0.1, y: 0.2, width: 0.2, height: 0.15),
+            VectorAnnotation(kind: .stepBadge, x: 0.05, y: 0.08, width: 0.06, height: 0.08, text: "1"),
+            VectorAnnotation(kind: .rectangle, x: 0.3, y: 0.25, width: 0.2, height: 0.18),
+            VectorAnnotation(kind: .text, x: 0.3, y: 0.5, width: 0.22, height: 0.08, text: "Key field"),
+            VectorAnnotation(kind: .blurRedact, x: 0.5, y: 0.4, width: 0.3, height: 0.09),
+            VectorAnnotation(kind: .spotlight, x: 0.2, y: 0.2, width: 0.5, height: 0.5),
+            VectorAnnotation(kind: .crop, x: 0.05, y: 0.05, width: 0.9, height: 0.9),
+            VectorAnnotation(kind: .demoSanitize, x: 0.1, y: 0.7, width: 0.28, height: 0.08, text: "demo@example.test"),
+        ]
+
+        let rendered2x = try XCTUnwrap(ImageStudioRenderer.render(
+            source: preview,
+            annotations: allKinds,
+            config: BeautifierConfig(padding: 20, cornerRadius: 10, shadowOpacity: 0.5, windowChrome: true),
+            cropNormalized: CGRect(x: 0.0, y: 0.0, width: 0.5, height: 0.5),
+            scale: 2.0
+        ))
+        // Cropped source: 320x180 -> 2x: 640x360; padding 20*2*2=80; chrome 28*2=56
+        XCTAssertEqual(rendered2x.width, 720)
+        XCTAssertEqual(rendered2x.height, 496)
+
+        let png = try XCTUnwrap(ImageStudioRenderer.encodeWithMetadata(rendered2x, format: .png))
+        XCTAssertEqual(png.fileExtension, "png")
+        XCTAssertFalse(png.isFallback)
+        XCTAssertGreaterThan(png.data.count, 1000)
+
+        let jpeg = try XCTUnwrap(ImageStudioRenderer.encodeWithMetadata(rendered2x, format: .jpeg))
+        XCTAssertEqual(jpeg.fileExtension, "jpg")
+        XCTAssertFalse(jpeg.isFallback)
+        // JPEG magic bytes FF D8
+        XCTAssertEqual(jpeg.data.prefix(2), Data([0xFF, 0xD8]))
+
+        let webp = try XCTUnwrap(ImageStudioRenderer.encodeWithMetadata(rendered2x, format: .webp))
+        XCTAssertTrue(["webp", "heic", "jpg"].contains(webp.fileExtension))
+        XCTAssertGreaterThan(webp.data.count, 500)
+
+        let pdf = try XCTUnwrap(ImageStudioRenderer.encodeWithMetadata(rendered2x, format: .pdf))
+        XCTAssertEqual(pdf.fileExtension, "pdf")
+        XCTAssertEqual(String(decoding: pdf.data.prefix(5), as: UTF8.self), "%PDF-")
+    }
+
+    func testOAuthOrchestratorKeychainZeroSecretLeakAndHealth() async throws {
+        final class MockHTTP: HTTPTransport, @unchecked Sendable {
+            let handler: @Sendable (URLRequest) -> (Data, HTTPURLResponse)
+            init(handler: @escaping @Sendable (URLRequest) -> (Data, HTTPURLResponse)) { self.handler = handler }
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { handler(request) }
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-oauth-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let secrets = InMemorySecretStore()
+        let connections = ProviderConnectionStore(stateDirectory: tmpDir)
+        let http = MockHTTP { req in
+            let body: String
+            if req.url?.host == "oauth2.googleapis.com" {
+                body = #"{"access_token":"ya29.secret_tok","refresh_token":"1//refresh_tok","token_type":"Bearer","expires_in":3600}"#
+            } else {
+                body = #"{"user":{"displayName":"Test User"}}"#
+            }
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(body.utf8), resp)
+        }
+        let orch = OAuthPkceOrchestrator(
+            secretStore: secrets,
+            connectionStore: connections,
+            http: http,
+            browserOpener: { _ in true }
+        )
+
+        // Unsigned OAuth provider reports requiresSignIn
+        let preHealth = await orch.testProviderHealth(providerId: .googleDrive, localVaultDirectory: tmpDir, vaultItemCount: 2)
+        XCTAssertFalse(preHealth.isHealthy)
+        XCTAssertTrue(preHealth.requiresSignIn)
+
+        // Local vault reports healthy
+        let localHealth = await orch.testProviderHealth(providerId: .local, localVaultDirectory: tmpDir, vaultItemCount: 2)
+        XCTAssertTrue(localHealth.isHealthy)
+        XCTAssertTrue(localHealth.detail.contains("2 items"))
+
+        // PKCE token exchange + save + verify SecretStore holds token
+        let tokenURL = try XCTUnwrap(URL(string: "https://oauth2.googleapis.com/token"))
+        let bundle = try await orch.exchangeCodeForToken(
+            tokenURL: tokenURL,
+            clientId: "cid",
+            code: "code123",
+            redirectURI: "http://127.0.0.1:49000/callback",
+            codeVerifier: PkceChallenge.generate().verifier
+        )
+        XCTAssertEqual(bundle.accessToken, "ya29.secret_tok")
+        try orch.saveTokenBundle(bundle, for: .googleDrive)
+        XCTAssertTrue(orch.connectedProviderIds().contains(.googleDrive))
+
+        let postHealth = await orch.testProviderHealth(providerId: .googleDrive, localVaultDirectory: tmpDir, vaultItemCount: 2)
+        XCTAssertTrue(postHealth.isHealthy)
+
+        // Custom credentials never leak secret into provider-connections.json
+        let s3Secret = "SUPER_SECRET_KEY_VALUE_98765"
+        _ = try orch.saveCustomCredentials(
+            providerId: .s3,
+            endpointURL: "https://r2.example.dev",
+            destinationOrBucket: "captures",
+            region: "auto",
+            cdnBaseURL: "https://cdn.example.dev",
+            identity: "AKIA_TEST_KEY",
+            secret: s3Secret
+        )
+        let connJSON = try String(contentsOf: tmpDir.appendingPathComponent("provider-connections.json"), encoding: .utf8)
+        XCTAssertFalse(connJSON.contains(s3Secret), "Secrets must NEVER be written to provider-connections.json")
+        XCTAssertEqual(orch.readCustomCredentials(for: .s3)?.secret, s3Secret)
+
+        orch.disconnect(providerId: .s3)
+        XCTAssertNil(orch.readCustomCredentials(for: .s3))
+    }
+
+    func testStorageUploadServiceLocalGooglePhotosAndPersistentDlq() async throws {
+        final class MockUploadHTTP: HTTPTransport, @unchecked Sendable {
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let url = request.url!
+                let body: String
+                if url.path.contains("/uploads") {
+                    body = "upload-token-123"
+                } else {
+                    body = #"{"newMediaItemResults":[{"mediaItem":{"id":"m1"}}]}"#
+                }
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data(body.utf8), resp)
+            }
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-upload-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        let srcFile = tmpDir.appendingPathComponent("shot.png")
+        try Data("fake-png-bytes".utf8).write(to: srcFile)
+
+        let secrets = InMemorySecretStore()
+        let connections = ProviderConnectionStore(stateDirectory: tmpDir)
+        let orch = OAuthPkceOrchestrator(
+            secretStore: secrets,
+            connectionStore: connections,
+            http: MockUploadHTTP(),
+            browserOpener: { _ in true }
+        )
+        try orch.saveTokenBundle(OAuthTokenBundle(accessToken: "gp-tok"), for: .googlePhotos)
+
+        let svc = StorageUploadService(orchestrator: orch, stateDirectory: tmpDir, http: MockUploadHTTP())
+
+        // Offline enqueue persists to upload-queue.json
+        let offlineEnv = UploadEnvelope(
+            correlationId: "c-off",
+            vaultEntryId: "v-off",
+            providerId: .dropbox,
+            fileName: "offline.png",
+            sha256: "sha-off",
+            byteCount: 14
+        )
+        let queued = await svc.upload(envelope: offlineEnv, fileURL: srcFile, isOnline: false)
+        XCTAssertEqual(queued.receipt.status, .queuedOffline)
+        XCTAssertEqual(svc.queuedCount(), 1)
+
+        let reloaded = IdempotentUploadRouter.load(from: tmpDir.appendingPathComponent("upload-queue.json"))
+        XCTAssertEqual(reloaded.dlq.count, 1)
+        XCTAssertEqual(reloaded.dlq.first?.sha256, "sha-off")
+
+        // Google Photos upload returns nil shareLink (2025 API policy)
+        let gpEnv = UploadEnvelope(
+            correlationId: "c-gp",
+            vaultEntryId: "v-gp",
+            providerId: .googlePhotos,
+            fileName: "shot.png",
+            sha256: "sha-gp",
+            byteCount: 14
+        )
+        let gpOut = await svc.upload(envelope: gpEnv, fileURL: srcFile, isOnline: true)
+        XCTAssertEqual(gpOut.receipt.status, .uploaded)
+        XCTAssertNil(gpOut.shareLink)
+        XCTAssertNil(gpOut.errorMessage)
+
+        // Duplicate upload deduplicates cleanly
+        let dupOut = await svc.upload(envelope: gpEnv, fileURL: srcFile, isOnline: true)
+        XCTAssertEqual(dupOut.receipt.status, .deduplicated)
+
+        // Retry offline DLQ
+        let retried = svc.retryPendingQueue(isOnline: true)
+        XCTAssertEqual(retried.count, 1)
+        XCTAssertEqual(retried.first?.status, .uploaded)
+        XCTAssertEqual(svc.queuedCount(), 0)
+    }
+
+    func testOAuthRefreshTokenIfNeededPersistsNewBundle() async throws {
+        final class RefreshMockHTTP: HTTPTransport, @unchecked Sendable {
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let bodyStr = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                XCTAssertTrue(bodyStr.contains("grant_type=refresh_token"))
+                XCTAssertTrue(bodyStr.contains("refresh_token=orig-refresh"))
+                let json = #"{"access_token":"refreshed-tok-99","token_type":"Bearer","expires_in":3600}"#
+                let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data(json.utf8), resp)
+            }
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-refresh-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let secrets = InMemorySecretStore()
+        let orch = OAuthPkceOrchestrator(
+            secretStore: secrets,
+            connectionStore: ProviderConnectionStore(stateDirectory: tmpDir),
+            http: RefreshMockHTTP(),
+            browserOpener: { _ in true }
+        )
+
+        let now = Date(timeIntervalSince1970: 1_798_560_000)
+        let expiredISO = FastTimestamp.iso8601UTC(now.addingTimeInterval(30)) // within 60s skew
+        XCTAssertNotNil(FastTimestamp.parseISO8601UTC(expiredISO))
+        let expiringBundle = OAuthTokenBundle(
+            accessToken: "old-tok",
+            refreshToken: "orig-refresh",
+            tokenType: "Bearer",
+            expiresAtISO: expiredISO
+        )
+        XCTAssertTrue(orch.isTokenExpiring(expiringBundle, withinSeconds: 60, now: now))
+        try orch.saveTokenBundle(expiringBundle, for: .googleDrive)
+
+        let refreshed = try await orch.refreshTokenIfNeeded(for: .googleDrive, skewSeconds: 60, now: now)
+        XCTAssertEqual(refreshed.accessToken, "refreshed-tok-99")
+        XCTAssertEqual(refreshed.refreshToken, "orig-refresh", "Must retain existing refresh_token if omitted by server")
+        XCTAssertFalse(orch.isTokenExpiring(refreshed, withinSeconds: 60, now: now))
+        XCTAssertEqual(orch.readTokenBundle(for: .googleDrive)?.accessToken, "refreshed-tok-99")
+    }
+
+    func testVisionImageDimensionsAndPiiRegionDetection() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-vision-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        // Render a crisp image containing an API key and email so Vision can read it
+        let src = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 900, height: 220, hex: "#0f172a"))
+        let anns = [
+            VectorAnnotation(kind: .text, x: 0.05, y: 0.30, width: 0.85, height: 0.35, text: "sk-live-1234567890abcdef", hexColor: "#0f172a"),
+        ]
+        let rendered = try XCTUnwrap(ImageStudioRenderer.render(
+            source: src,
+            annotations: anns,
+            config: BeautifierConfig(padding: 0, cornerRadius: 0, shadowOpacity: 0, windowChrome: false)
+        ))
+        let pngData = try XCTUnwrap(ImageStudioRenderer.encode(rendered, format: .png))
+        let imgURL = tmpDir.appendingPathComponent("secret.png")
+        try pngData.write(to: imgURL)
+
+        let dims = try XCTUnwrap(CaptureEngine.imageDimensions(at: imgURL))
+        XCTAssertEqual(dims.width, rendered.width)
+        XCTAssertEqual(dims.height, rendered.height)
+
+        let regions = try CaptureEngine.detectPiiRegions(inCGImage: rendered)
+        XCTAssertFalse(regions.isEmpty, "Vision must detect rendered sk-live secret bounding box")
+        if let first = regions.first {
+            XCTAssertGreaterThanOrEqual(first.x, 0.0)
+            XCTAssertLessThanOrEqual(first.x + first.width, 1.001)
+            XCTAssertGreaterThanOrEqual(first.y, 0.0)
+            XCTAssertLessThanOrEqual(first.y + first.height, 1.001)
+            XCTAssertGreaterThan(first.width, 0.05)
+            XCTAssertGreaterThan(first.height, 0.02)
+        }
+    }
 }

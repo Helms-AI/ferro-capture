@@ -68,8 +68,24 @@ public struct CliEnvelope: Sendable {
     }
 
     private func jsonEsc(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+        var out = ""
+        out.reserveCapacity(s.utf8.count)
+        for scalar in s.unicodeScalars {
+            switch scalar {
+            case "\\": out.append("\\\\")
+            case "\"": out.append("\\\"")
+            case "\n": out.append("\\n")
+            case "\r": out.append("\\r")
+            case "\t": out.append("\\t")
+            default:
+                if scalar.value < 0x20 {
+                    out.append(String(format: "\\u%04x", scalar.value))
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        return out
     }
 }
 
@@ -94,7 +110,7 @@ public final class McpPolicyGuard: @unchecked Sendable {
                 fixCommand: "ferro-capture storage-upload --help --json"
             )
         }
-        let wantsAv = command == "record-start" && (args["mic"] == "true" || args["camera"] == "true" || args["webcam"] == "true")
+        let wantsAv = command == "record-start" && (Self.isTruthy(args["mic"]) || Self.isTruthy(args["camera"]) || Self.isTruthy(args["webcam"]))
         if wantsAv && !policy.allowAv {
             return CliErrorDetail(
                 code: "POLICY_AV_DISABLED",
@@ -104,6 +120,13 @@ public final class McpPolicyGuard: @unchecked Sendable {
             )
         }
         return nil
+    }
+
+    private static func isTruthy(_ value: String?) -> Bool {
+        guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return false
+        }
+        return v == "true" || v == "1" || v == "yes"
     }
 
     public func appendAudit(harness: String, tool: String, target: String, status: String, isWarning: Bool) {

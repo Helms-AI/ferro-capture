@@ -84,7 +84,12 @@ enum FerroCaptureCliMain {
         }
 
         do {
-            let dispatcher = try CommandDispatcher(policy: policy)
+            let vaultRoot = flags["vault-root"].map { URL(fileURLWithPath: $0) }
+            let dispatcher = try CommandDispatcher(vaultRoot: vaultRoot, policy: policy)
+            if cmd == "__record-worker" {
+                let code = dispatcher.runRecordWorker(args: flags)
+                exit(code)
+            }
             if cmd == "mcp" {
                 let server = McpServer(dispatcher: dispatcher)
                 server.runLoop()

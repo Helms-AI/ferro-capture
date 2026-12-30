@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon
 import FerroCaptureKit
 import SwiftUI
@@ -15,6 +16,14 @@ public enum RegionOverlayAction: Sendable, Equatable {
     case ocr(rect: CGRect)
     case pin(rect: CGRect)
     case colorCopied(formatted: String, formats: ColorFormats)
+    case cancel
+}
+
+/// Typed action emitted by the floating interactive Scrolling 2D Capture HUD.
+public enum ScrollingHudAction: Sendable, Equatable {
+    case captureFrame
+    case toggleAutoScroll(enabled: Bool)
+    case finishAndStitch
     case cancel
 }
 
@@ -122,9 +131,32 @@ final class OverlayWindowManager {
     private var shelfPanel: NSPanel?
     private var regionPanel: NSPanel?
     private var regionKeyMonitor: Any?
+    private var scrollingPanel: NSPanel?
+    private var scrollingState: ScrollingHudState?
+    private var webcamPanel: NSPanel?
+    private var webcamSessionBox: CaptureSessionBox?
+    private let webcamQueue = DispatchQueue(label: "ai.ferrocapture.webcam", qos: .userInitiated)
+    private var presenterPanel: NSPanel?
+    private var presenterKeyMonitor: Any?
+    private var presenterTimer: Timer?
+    private var rulerPanel: NSPanel?
+    private var rulerKeyMonitor: Any?
+    private var ripplePanel: NSPanel?
+    private var rippleDismissTask: Task<Void, Never>?
+    private var keystrokePanel: NSPanel?
+    private var keystrokeDismissTask: Task<Void, Never>?
+
+    private final class CaptureSessionBox: @unchecked Sendable {
+        let session: AVCaptureSession
+        init(_ session: AVCaptureSession) { self.session = session }
+    }
 
     var isRegionOverlayVisible: Bool {
         regionPanel?.isVisible == true
+    }
+
+    var isScrollingHudVisible: Bool {
+        scrollingPanel?.isVisible == true
     }
 
     var activePinCount: Int {
@@ -397,6 +429,429 @@ final class OverlayWindowManager {
 
     func dismissQuickShelf() {
         shelfPanel?.orderOut(nil)
+    }
+
+    // MARK: - Floating Interactive Scrolling Capture HUD
+
+    func showScrollingCaptureHud(
+        rect: CGRect,
+        theme: UiThemeStyle,
+        onAction: @escaping @MainActor (ScrollingHudAction) -> Void
+    ) {
+        dismissScrollingCaptureHud()
+        let hudState = ScrollingHudState(
+            regionLabel: "\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))",
+            frameCount: 0,
+            statusText: "Scroll content, then capture frames",
+            isAutoScrolling: false,
+            isBusy: false
+        )
+        scrollingState = hudState
+
+        let hudW: CGFloat = 590
+        let hudH: CGFloat = 56
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(rect) }) ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let originX = min(visible.maxX - hudW - 16, max(visible.minX + 16, visible.midX - hudW * 0.5))
+        let originY = visible.minY + 28
+
+        let panel = NSPanel(
+            contentRect: NSRect(x: originX, y: originY, width: hudW, height: hudH),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.isReleasedWhenClosed = false
+        panel.contentView = NSHostingView(
+            rootView: ScrollingCaptureHudView(state: hudState, onAction: onAction)
+                .environment(\.uiTheme, theme)
+        )
+        scrollingPanel = panel
+        panel.orderFront(nil)
+    }
+
+    func updateScrollingCaptureHud(
+        frameCount: Int,
+        statusText: String,
+        isAutoScrolling: Bool,
+        isBusy: Bool = false
+    ) {
+        scrollingState?.frameCount = frameCount
+        scrollingState?.statusText = statusText
+        scrollingState?.isAutoScrolling = isAutoScrolling
+        scrollingState?.isBusy = isBusy
+    }
+
+    func dismissScrollingCaptureHud() {
+        if let panel = scrollingPanel {
+            panel.orderOut(nil)
+            panel.close()
+            scrollingPanel = nil
+        }
+        scrollingState = nil
+    }
+
+    // MARK: - Real Webcam PiP Bubble (`AVCaptureSession` + Corner Snap)
+
+    /// Opens a floating non-activating webcam preview bubble (`"Circle"` or `"Rounded"`).
+    /// Passing `"Off"` or lacking camera permission cleanly dismisses without prompting repeatedly.
+    func showWebcamBubble(shape: String, theme: UiThemeStyle) {
+        let normalized = shape.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard normalized == "circle" || normalized == "rounded" else {
+            dismissWebcamBubble()
+            return
+        }
+        let isCircle = (normalized == "circle")
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        switch status {
+        case .authorized:
+            presentWebcamPanel(isCircle: isCircle, theme: theme)
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if granted {
+                        self.presentWebcamPanel(isCircle: isCircle, theme: theme)
+                    } else {
+                        self.dismissWebcamBubble()
+                    }
+                }
+            }
+        case .denied, .restricted:
+            dismissWebcamBubble()
+        @unknown default:
+            dismissWebcamBubble()
+        }
+    }
+
+    private func presentWebcamPanel(isCircle: Bool, theme: UiThemeStyle) {
+        dismissWebcamBubble()
+        guard let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device) else {
+            return
+        }
+        let session = AVCaptureSession()
+        session.beginConfiguration()
+        if session.canSetSessionPreset(.medium) {
+            session.sessionPreset = .medium
+        }
+        if session.canAddInput(input) {
+            session.addInput(input)
+        } else {
+            session.commitConfiguration()
+            return
+        }
+        session.commitConfiguration()
+
+        let box = CaptureSessionBox(session)
+        webcamSessionBox = box
+
+        let w: CGFloat = isCircle ? 148 : 176
+        let h: CGFloat = isCircle ? 148 : 124
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let rect = NSRect(x: visible.maxX - w - 24, y: visible.minY + 24, width: w, height: h)
+
+        let panel = NSPanel(
+            contentRect: rect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isReleasedWhenClosed = false
+
+        let previewView = WebcamBubbleHostView(frame: NSRect(origin: .zero, size: rect.size), isCircle: isCircle, session: session, borderColor: NSColor(theme.borderStrong))
+        panel.contentView = previewView
+        webcamPanel = panel
+        panel.orderFront(nil)
+
+        webcamQueue.async {
+            box.session.startRunning()
+        }
+    }
+
+    func dismissWebcamBubble() {
+        if let box = webcamSessionBox {
+            webcamSessionBox = nil
+            webcamQueue.async {
+                if box.session.isRunning {
+                    box.session.stopRunning()
+                }
+            }
+        }
+        if let panel = webcamPanel {
+            panel.orderOut(nil)
+            panel.close()
+            webcamPanel = nil
+        }
+    }
+
+    // MARK: - Presenter Draw & Laser Pointer Overlay
+
+    func showPresenterOverlay(theme: UiThemeStyle, onDismiss: @escaping @MainActor () -> Void = {}) {
+        dismissPresenterOverlay()
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let screen else {
+            onDismiss()
+            return
+        }
+
+        let state = PresenterOverlayState()
+        let panel = KeyableOverlayPanel(
+            contentRect: screen.frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.setFrame(screen.frame, display: true)
+        panel.level = .screenSaver
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.acceptsMouseMovedEvents = true
+        panel.ignoresMouseEvents = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.isReleasedWhenClosed = false
+
+        let closeAction: @MainActor () -> Void = { [weak self] in
+            self?.dismissPresenterOverlay()
+            onDismiss()
+        }
+
+        panel.contentView = NSHostingView(
+            rootView: PresenterOverlayView(state: state, onDismiss: closeAction)
+                .environment(\.uiTheme, theme)
+        )
+        presenterPanel = panel
+
+        presenterKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak state] event in
+            switch Int(event.keyCode) {
+            case kVK_Escape:
+                closeAction()
+                return nil
+            case kVK_ANSI_C:
+                state?.clearAll()
+                return nil
+            case kVK_ANSI_L:
+                state?.isLaserMode = true
+                return nil
+            case kVK_ANSI_D:
+                state?.isLaserMode = false
+                return nil
+            default:
+                return event
+            }
+        }
+
+        presenterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak state] _ in
+            Task { @MainActor in
+                state?.pruneExpiredLaserPoints()
+            }
+        }
+
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func dismissPresenterOverlay() {
+        presenterTimer?.invalidate()
+        presenterTimer = nil
+        if let monitor = presenterKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            presenterKeyMonitor = nil
+        }
+        if let panel = presenterPanel {
+            panel.orderOut(nil)
+            panel.close()
+            presenterPanel = nil
+        }
+    }
+
+    // MARK: - Recording Click Ripple & Keystroke HUD (Click-Through)
+
+    func showClickRipple(at screenPoint: CGPoint, theme: UiThemeStyle) {
+        rippleDismissTask?.cancel()
+        let size: CGFloat = 84
+        let rect = NSRect(x: screenPoint.x - size * 0.5, y: screenPoint.y - size * 0.5, width: size, height: size)
+        let panel = ripplePanel ?? {
+            let p = NSPanel(
+                contentRect: rect,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            p.level = .screenSaver
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = false
+            p.ignoresMouseEvents = true
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            p.isReleasedWhenClosed = false
+            ripplePanel = p
+            return p
+        }()
+        panel.setFrame(rect, display: true)
+        panel.contentView = NSHostingView(
+            rootView: ClickRippleView(id: UUID())
+                .environment(\.uiTheme, theme)
+        )
+        panel.orderFront(nil)
+        rippleDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(480))
+            guard !Task.isCancelled else { return }
+            self?.ripplePanel?.orderOut(nil)
+        }
+    }
+
+    func showKeystrokeHud(keys: String, theme: UiThemeStyle) {
+        let trimmed = keys.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        keystrokeDismissTask?.cancel()
+
+        let hudW: CGFloat = max(140, min(460, CGFloat(trimmed.count) * 14 + 68))
+        let hudH: CGFloat = 46
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let rect = NSRect(x: visible.midX - hudW * 0.5, y: visible.minY + 42, width: hudW, height: hudH)
+
+        let panel = keystrokePanel ?? {
+            let p = NSPanel(
+                contentRect: rect,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            p.level = .floating
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = true
+            p.ignoresMouseEvents = true
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            p.isReleasedWhenClosed = false
+            keystrokePanel = p
+            return p
+        }()
+        panel.setFrame(rect, display: true)
+        panel.contentView = NSHostingView(
+            rootView: KeystrokeHudView(keys: trimmed)
+                .environment(\.uiTheme, theme)
+        )
+        panel.orderFront(nil)
+        keystrokeDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1600))
+            guard !Task.isCancelled else { return }
+            self?.keystrokePanel?.orderOut(nil)
+        }
+    }
+
+    func dismissRecordingHuds() {
+        rippleDismissTask?.cancel()
+        rippleDismissTask = nil
+        ripplePanel?.orderOut(nil)
+        keystrokeDismissTask?.cancel()
+        keystrokeDismissTask = nil
+        keystrokePanel?.orderOut(nil)
+    }
+
+    // MARK: - Interactive Pixel Distance Ruler Overlay
+
+    func showPixelRulerOverlay(
+        theme: UiThemeStyle,
+        onCopyColor: @escaping @MainActor (ColorFormats) -> Void,
+        onDismiss: @escaping @MainActor () -> Void = {}
+    ) {
+        dismissPixelRulerOverlay()
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let screen else {
+            onDismiss()
+            return
+        }
+        let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+            .map { CGDirectDisplayID($0.uint32Value) } ?? CGMainDisplayID()
+
+        let state = PixelRulerState(screenSize: screen.frame.size)
+        let panel = KeyableOverlayPanel(
+            contentRect: screen.frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.setFrame(screen.frame, display: true)
+        panel.level = .screenSaver
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.acceptsMouseMovedEvents = true
+        panel.ignoresMouseEvents = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.isReleasedWhenClosed = false
+
+        let closeAction: @MainActor () -> Void = { [weak self] in
+            self?.dismissPixelRulerOverlay()
+            onDismiss()
+        }
+
+        panel.contentView = NSHostingView(
+            rootView: PixelRulerOverlayView(state: state, onCopyColor: onCopyColor, onDismiss: closeAction)
+                .environment(\.uiTheme, theme)
+        )
+        rulerPanel = panel
+
+        rulerKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak state] event in
+            guard let state else { return event }
+            switch Int(event.keyCode) {
+            case kVK_Escape:
+                closeAction()
+                return nil
+            case kVK_Tab:
+                state.colorFormat = state.colorFormat.next()
+                return nil
+            case kVK_ANSI_C:
+                let colors = state.copyCurrentColor()
+                onCopyColor(colors)
+                return nil
+            default:
+                return event
+            }
+        }
+
+        Task { @MainActor [weak self, weak state] in
+            let snap = try? await CaptureEngine.captureDisplaySnapshot(displayID: displayID)
+            if let snap, let buf = SnapshotPixelBuffer(cgImage: snap) {
+                state?.snapshot = buf
+                state?.refreshSample()
+            }
+            guard let panel = self?.rulerPanel else { return }
+            panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    func dismissPixelRulerOverlay() {
+        if let monitor = rulerKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            rulerKeyMonitor = nil
+        }
+        if let panel = rulerPanel {
+            panel.orderOut(nil)
+            panel.close()
+            rulerPanel = nil
+        }
     }
 
     func sampleScreenColor(completion: @escaping @MainActor (ColorFormats?) -> Void) {
@@ -1222,5 +1677,488 @@ private struct QuickShelfView: View {
             return NSItemProvider(object: thumbnail)
         }
         return NSItemProvider(object: fileName as NSString)
+    }
+}
+
+// MARK: - Scrolling Capture Floating HUD
+
+@Observable
+@MainActor
+private final class ScrollingHudState {
+    var regionLabel: String
+    var frameCount: Int
+    var statusText: String
+    var isAutoScrolling: Bool
+    var isBusy: Bool
+
+    init(regionLabel: String, frameCount: Int, statusText: String, isAutoScrolling: Bool, isBusy: Bool) {
+        self.regionLabel = regionLabel
+        self.frameCount = frameCount
+        self.statusText = statusText
+        self.isAutoScrolling = isAutoScrolling
+        self.isBusy = isBusy
+    }
+}
+
+private struct ScrollingCaptureHudView: View {
+    @Environment(\.uiTheme) private var theme
+    let state: ScrollingHudState
+    let onAction: @MainActor (ScrollingHudAction) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(state.isAutoScrolling ? theme.accent : theme.success)
+                .frame(width: 8, height: 8)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Scrolling · \(state.frameCount) \(state.frameCount == 1 ? "frame" : "frames")")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                    .lineLimit(1)
+                Text(state.statusText)
+                    .font(theme.monoFont(10))
+                    .foregroundStyle(theme.textMuted)
+                    .lineLimit(1)
+            }
+            .frame(minWidth: 128, alignment: .leading)
+
+            Spacer(minLength: 4)
+
+            hudButton("Capture Frame", isPrimary: false, isActive: false) {
+                onAction(.captureFrame)
+            }
+            .disabled(state.isBusy)
+
+            hudButton(state.isAutoScrolling ? "Stop Auto" : "Auto-Scroll", isPrimary: false, isActive: state.isAutoScrolling) {
+                onAction(.toggleAutoScroll(enabled: !state.isAutoScrolling))
+            }
+
+            hudButton("Finish & Stitch", isPrimary: true, isActive: false) {
+                onAction(.finishAndStitch)
+            }
+            .disabled(state.isBusy || state.frameCount == 0)
+            .opacity(state.frameCount == 0 ? 0.55 : 1.0)
+
+            hudButton("Cancel", isPrimary: false, isActive: false) {
+                onAction(.cancel)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 52)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.97)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+    }
+
+    private func hudButton(_ title: String, isPrimary: Bool, isActive: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: isPrimary || isActive ? .semibold : .medium))
+                .foregroundStyle(isPrimary ? theme.accentFg : (isActive ? theme.accent : theme.textPrimary))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: theme.radiusSm)
+                        .fill(isPrimary ? theme.accent : (isActive ? theme.accent.opacity(0.14) : theme.elevated))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: theme.radiusSm)
+                        .strokeBorder(isPrimary || isActive ? theme.accent : theme.borderSubtle, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Webcam Bubble Preview Host View (Corner Snap on Drag End)
+
+private final class WebcamBubbleHostView: NSView {
+    private let previewLayer: AVCaptureVideoPreviewLayer
+    private let isCircle: Bool
+
+    init(frame frameRect: NSRect, isCircle: Bool, session: AVCaptureSession, borderColor: NSColor) {
+        self.isCircle = isCircle
+        self.previewLayer = AVCaptureVideoPreviewLayer(session: session)
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.borderWidth = 2
+        layer?.borderColor = borderColor.cgColor
+        layer?.backgroundColor = NSColor(srgbRed: 0.08, green: 0.1, blue: 0.14, alpha: 1).cgColor
+        previewLayer.videoGravity = .resizeAspectFill
+        layer?.addSublayer(previewLayer)
+        updateCornerMask()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func layout() {
+        super.layout()
+        previewLayer.frame = bounds
+        updateCornerMask()
+    }
+
+    private func updateCornerMask() {
+        layer?.cornerRadius = isCircle ? min(bounds.width, bounds.height) * 0.5 : 14
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        guard let window, let screen = window.screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let frame = window.frame
+        let pad: CGFloat = 24
+        let targetX: CGFloat = frame.midX < visible.midX ? (visible.minX + pad) : (visible.maxX - frame.width - pad)
+        let targetY: CGFloat = frame.midY < visible.midY ? (visible.minY + pad) : (visible.maxY - frame.height - pad)
+        let snapped = NSRect(origin: NSPoint(x: targetX, y: targetY), size: frame.size)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().setFrame(snapped, display: true)
+        }
+    }
+}
+
+// MARK: - Presenter Draw & Laser Pointer Overlay
+
+@Observable
+@MainActor
+private final class PresenterOverlayState {
+    struct LaserPoint {
+        let point: CGPoint
+        let timestamp: Date
+    }
+
+    var isLaserMode: Bool = true
+    var laserPoints: [LaserPoint] = []
+    var inkStrokes: [[CGPoint]] = []
+    var currentStroke: [CGPoint] = []
+
+    func addLaserPoint(_ point: CGPoint) {
+        laserPoints.append(LaserPoint(point: point, timestamp: Date()))
+        if laserPoints.count > 120 {
+            laserPoints.removeFirst(laserPoints.count - 120)
+        }
+    }
+
+    func pruneExpiredLaserPoints() {
+        guard !laserPoints.isEmpty else { return }
+        let cutoff = Date().addingTimeInterval(-0.65)
+        laserPoints.removeAll { $0.timestamp < cutoff }
+    }
+
+    func clearAll() {
+        laserPoints.removeAll()
+        inkStrokes.removeAll()
+        currentStroke.removeAll()
+    }
+}
+
+private struct PresenterOverlayView: View {
+    @Environment(\.uiTheme) private var theme
+    let state: PresenterOverlayState
+    let onDismiss: @MainActor () -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Canvas { context, _ in
+                // Persistent freehand ink strokes
+                for stroke in state.inkStrokes where stroke.count > 1 {
+                    var path = Path()
+                    path.move(to: stroke[0])
+                    for pt in stroke.dropFirst() { path.addLine(to: pt) }
+                    context.stroke(path, with: .color(theme.accent), style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+                }
+                if state.currentStroke.count > 1 {
+                    var path = Path()
+                    path.move(to: state.currentStroke[0])
+                    for pt in state.currentStroke.dropFirst() { path.addLine(to: pt) }
+                    context.stroke(path, with: .color(theme.accent), style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+                }
+
+                // Fading crimson laser trail
+                let now = Date()
+                if state.laserPoints.count > 1 {
+                    for i in 1..<state.laserPoints.count {
+                        let p0 = state.laserPoints[i - 1]
+                        let p1 = state.laserPoints[i]
+                        let age = now.timeIntervalSince(p1.timestamp)
+                        let alpha = max(0, min(1, 1.0 - age / 0.65))
+                        guard alpha > 0.02 else { continue }
+                        var seg = Path()
+                        seg.move(to: p0.point)
+                        seg.addLine(to: p1.point)
+                        context.stroke(seg, with: .color(theme.accent.opacity(alpha)), style: StrokeStyle(lineWidth: 2.0 + 4.5 * alpha, lineCap: .round))
+                    }
+                }
+                if let head = state.laserPoints.last {
+                    let dotRect = CGRect(x: head.point.x - 6, y: head.point.y - 6, width: 12, height: 12)
+                    context.fill(Path(ellipseIn: dotRect), with: .color(theme.accent))
+                    context.stroke(Path(ellipseIn: dotRect), with: .color(.white.opacity(0.9)), lineWidth: 1.5)
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if state.isLaserMode, case .active(let pt) = phase {
+                    state.addLaserPoint(pt)
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if state.isLaserMode {
+                            state.addLaserPoint(value.location)
+                        } else {
+                            state.currentStroke.append(value.location)
+                        }
+                    }
+                    .onEnded { _ in
+                        if !state.isLaserMode && state.currentStroke.count > 1 {
+                            state.inkStrokes.append(state.currentStroke)
+                        }
+                        state.currentStroke.removeAll()
+                    }
+            )
+
+            // Minimal floating pill toolbar
+            HStack(spacing: 6) {
+                presenterBtn("Laser (L)", active: state.isLaserMode) { state.isLaserMode = true }
+                presenterBtn("Draw (D)", active: !state.isLaserMode) { state.isLaserMode = false }
+                presenterBtn("Clear (C)", active: false) { state.clearAll() }
+                Rectangle().fill(theme.borderSubtle).frame(width: 1, height: 18)
+                presenterBtn("Done (Esc)", active: false, action: onDismiss)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.95)))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+            .padding(.top, 20)
+        }
+        .ignoresSafeArea()
+    }
+
+    private func presenterBtn(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? theme.accent : theme.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(active ? theme.accent.opacity(0.16) : theme.elevated))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(active ? theme.accent : theme.borderSubtle, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Click Ripple & Keystroke HUD Views
+
+private struct ClickRippleView: View {
+    @Environment(\.uiTheme) private var theme
+    let id: UUID
+    @State private var expanded: Bool = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(theme.accent.opacity(expanded ? 0.0 : 0.92), lineWidth: expanded ? 1.5 : 3.5)
+                .frame(width: expanded ? 72 : 16, height: expanded ? 72 : 16)
+            Circle()
+                .fill(theme.accent.opacity(expanded ? 0.0 : 0.25))
+                .frame(width: expanded ? 56 : 12, height: expanded ? 56 : 12)
+        }
+        .frame(width: 84, height: 84)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.42)) {
+                expanded = true
+            }
+        }
+    }
+}
+
+private struct KeystrokeHudView: View {
+    @Environment(\.uiTheme) private var theme
+    let keys: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(keys.split(separator: " ").enumerated()), id: \.offset) { _, token in
+                Text(String(token))
+                    .font(theme.monoFont(14))
+                    .foregroundStyle(theme.textPrimary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.94)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .shadow(color: .black.opacity(0.42), radius: 12, y: 4)
+    }
+}
+
+// MARK: - Interactive Pixel Distance Ruler
+
+@Observable
+@MainActor
+private final class PixelRulerState {
+    let screenSize: CGSize
+    var snapshot: SnapshotPixelBuffer?
+    var cursorLocation: CGPoint
+    var startPoint: CGPoint?
+    var endPoint: CGPoint?
+    var colorFormat: ColorCopyFormat = .hex
+    var sampledColors: ColorFormats = ColorSpaceConverter.convert(r: 0.11, g: 0.13, b: 0.18)
+    var copiedNotice: String?
+
+    init(screenSize: CGSize) {
+        self.screenSize = screenSize
+        self.cursorLocation = CGPoint(x: screenSize.width * 0.5, y: screenSize.height * 0.5)
+    }
+
+    func refreshSample() {
+        guard let snapshot, screenSize.width > 0, screenSize.height > 0 else { return }
+        let nx = min(1, max(0, cursorLocation.x / screenSize.width))
+        let ny = min(1, max(0, cursorLocation.y / screenSize.height))
+        sampledColors = snapshot.sampleColor(normalizedX: nx, normalizedY: ny)
+    }
+
+    func copyCurrentColor() -> ColorFormats {
+        let formatted = colorFormat.format(sampledColors)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(formatted, forType: .string)
+        copiedNotice = "Copied \(formatted)"
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            if self?.copiedNotice == "Copied \(formatted)" {
+                self?.copiedNotice = nil
+            }
+        }
+        return sampledColors
+    }
+}
+
+private struct PixelRulerOverlayView: View {
+    @Environment(\.uiTheme) private var theme
+    let state: PixelRulerState
+    let onCopyColor: @MainActor (ColorFormats) -> Void
+    let onDismiss: @MainActor () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.08)
+
+            Canvas { context, size in
+                // Crosshair at cursor
+                let c = state.cursorLocation
+                var cross = Path()
+                cross.move(to: CGPoint(x: c.x, y: 0))
+                cross.addLine(to: CGPoint(x: c.x, y: size.height))
+                cross.move(to: CGPoint(x: 0, y: c.y))
+                cross.addLine(to: CGPoint(x: size.width, y: c.y))
+                context.stroke(cross, with: .color(theme.accent.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+
+                if let p0 = state.startPoint, let p1 = state.endPoint {
+                    // Right-angle legs (Δx / Δy)
+                    let corner = CGPoint(x: p1.x, y: p0.y)
+                    var legs = Path()
+                    legs.move(to: p0)
+                    legs.addLine(to: corner)
+                    legs.addLine(to: p1)
+                    context.stroke(legs, with: .color(theme.textSecondary.opacity(0.85)), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+
+                    // Direct Euclidean vector line
+                    var line = Path()
+                    line.move(to: p0)
+                    line.addLine(to: p1)
+                    context.stroke(line, with: .color(theme.accent), lineWidth: 2.0)
+
+                    for pt in [p0, p1] {
+                        let dot = CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)
+                        context.fill(Path(ellipseIn: dot), with: .color(theme.textPrimary))
+                        context.stroke(Path(ellipseIn: dot), with: .color(theme.accent), lineWidth: 1.5)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active(let pt) = phase {
+                    state.cursorLocation = pt
+                    state.refreshSample()
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        state.startPoint = value.startLocation
+                        state.endPoint = value.location
+                        state.cursorLocation = value.location
+                        state.refreshSample()
+                    }
+            )
+
+            // Top readout pill
+            HStack(spacing: 12) {
+                if let p0 = state.startPoint, let p1 = state.endPoint {
+                    let dx = abs(p1.x - p0.x)
+                    let dy = abs(p1.y - p0.y)
+                    let dist = hypot(dx, dy)
+                    Text(String(format: "Δx: %.0f px  ·  Δy: %.0f px  ·  dist: %.1f px", dx, dy, dist))
+                        .font(theme.monoFont(11.5))
+                        .foregroundStyle(theme.textPrimary)
+                } else {
+                    Text("Drag between two points to measure pixels")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.textPrimary)
+                }
+
+                Rectangle().fill(theme.borderSubtle).frame(width: 1, height: 16)
+
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color(ferroHex: state.sampledColors.hex))
+                        .frame(width: 10, height: 10)
+                        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(theme.textPrimary.opacity(0.6), lineWidth: 0.8))
+                    Text(state.copiedNotice ?? "\(state.colorFormat.format(state.sampledColors))  ·  C copy  ·  Tab cycle")
+                        .font(theme.monoFont(11))
+                        .foregroundStyle(state.copiedNotice != nil ? theme.success : theme.textSecondary)
+                }
+
+                Button("Copy") {
+                    onCopyColor(state.copyCurrentColor())
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.textPrimary)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
+
+                Button("Done (Esc)", action: onDismiss)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.textSecondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.95)))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+            .padding(.top, 20)
+            .frame(maxWidth: .infinity)
+        }
+        .ignoresSafeArea()
     }
 }

@@ -29,6 +29,43 @@ public enum FastTimestamp {
         return "\(pad2(c.hour ?? 0)):\(pad2(c.minute ?? 0)):\(pad2(c.second ?? 0))"
     }
 
+    /// Pure integer parser for `YYYY-MM-DDTHH:MM:SSZ` (zero `DateFormatter`).
+    public static func parseISO8601UTC(_ value: String) -> Date? {
+        let bytes = Array(value.utf8)
+        guard bytes.count >= 20,
+              bytes[4] == 0x2D, bytes[7] == 0x2D,
+              bytes[10] == 0x54, bytes[13] == 0x3A, bytes[16] == 0x3A else {
+            return nil
+        }
+        func num(_ start: Int, _ len: Int) -> Int? {
+            var out = 0
+            for i in start..<(start + len) {
+                let b = bytes[i]
+                guard b >= 0x30 && b <= 0x39 else { return nil }
+                out = out * 10 + Int(b - 0x30)
+            }
+            return out
+        }
+        guard let y = num(0, 4),
+              let mo = num(5, 2),
+              let d = num(8, 2),
+              let h = num(11, 2),
+              let mi = num(14, 2),
+              let s = num(17, 2) else {
+            return nil
+        }
+        var comps = DateComponents()
+        comps.calendar = utcCalendar
+        comps.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        comps.year = y
+        comps.month = mo
+        comps.day = d
+        comps.hour = h
+        comps.minute = mi
+        comps.second = s
+        return utcCalendar.date(from: comps)
+    }
+
     @inline(__always)
     private static func pad2(_ v: Int) -> String {
         v < 10 ? "0\(v)" : "\(v)"
@@ -600,6 +637,92 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
         try secretStore.save(secret: str, forAccount: Self.tokenAccount(for: providerId))
     }
 
+    /// Returns true if `bundle.expiresAtISO` is expired or within `skewSeconds` of `now`.
+    public func isTokenExpiring(_ bundle: OAuthTokenBundle, withinSeconds skewSeconds: TimeInterval = 60, now: Date = Date()) -> Bool {
+        guard let iso = bundle.expiresAtISO,
+              let expiry = FastTimestamp.parseISO8601UTC(iso) else {
+            return false
+        }
+        return expiry <= now.addingTimeInterval(skewSeconds)
+    }
+
+    /// Automatically refreshes an OAuth 2.0 token via `grant_type=refresh_token` if expired
+    /// or within `skewSeconds` of expiry, persisting the updated bundle in `SecretStore`.
+    public func refreshTokenIfNeeded(
+        for providerId: StorageProviderId,
+        customClientId: String? = nil,
+        skewSeconds: TimeInterval = 60,
+        now: Date = Date()
+    ) async throws -> OAuthTokenBundle {
+        guard let existing = readTokenBundle(for: providerId) else {
+            throw StorageError.missingCredentials("Not signed in to \(providerId.rawValue). Click Sign In for OAuth 2.0 PKCE.")
+        }
+        guard isTokenExpiring(existing, withinSeconds: skewSeconds, now: now) else {
+            return existing
+        }
+        guard let refreshToken = existing.refreshToken, !refreshToken.isEmpty else {
+            throw StorageError.tokenExchangeFailed(401, "Stored token expired and no refresh token is available — please sign in again.")
+        }
+        guard let provider = StorageProviderCatalog.provider(for: providerId),
+              let tokenURLStr = StorageProviderCatalog.tokenEndpoint(for: providerId),
+              let tokenURL = URL(string: tokenURLStr) else {
+            throw StorageError.missingTokenEndpoint(providerId.rawValue)
+        }
+        let savedCustom = connectionStore.connection(for: providerId)?.customClientId
+        let clientId = StorageProviderCatalog.resolvedClientId(
+            for: provider,
+            customClientId: customClientId ?? savedCustom
+        )
+        guard !clientId.isEmpty else {
+            throw StorageError.missingCredentials("Missing OAuth client ID for \(provider.displayName).")
+        }
+
+        var req = URLRequest(url: tokenURL)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let pairs: [(String, String)] = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refreshToken),
+            ("client_id", clientId),
+        ]
+        req.httpBody = formEncode(pairs).data(using: .utf8)
+
+        let (data, httpResp) = try await http.send(req)
+        guard (200...299).contains(httpResp.statusCode) else {
+            throw StorageError.tokenExchangeFailed(httpResp.statusCode, "Provider rejected token refresh.")
+        }
+        let decoded = try JSONDecoder().decode(OAuthTokenHTTPResponse.self, from: data)
+        let expiresISO = decoded.expiresIn.map { FastTimestamp.iso8601UTC(now.addingTimeInterval(TimeInterval($0))) }
+        let refreshed = OAuthTokenBundle(
+            accessToken: decoded.accessToken,
+            refreshToken: decoded.refreshToken ?? refreshToken,
+            tokenType: decoded.tokenType ?? existing.tokenType,
+            scope: decoded.scope ?? existing.scope,
+            expiresAtISO: expiresISO
+        )
+        try saveTokenBundle(refreshed, for: providerId)
+
+        if let prev = connectionStore.connection(for: providerId) {
+            let updatedConn = StoredProviderConnection(
+                providerId: prev.providerId,
+                accountLabel: prev.accountLabel,
+                destinationPath: prev.destinationPath,
+                endpointURL: prev.endpointURL,
+                bucketName: prev.bucketName,
+                cdnBaseURL: prev.cdnBaseURL,
+                region: prev.region,
+                customClientId: prev.customClientId,
+                hasRefreshToken: refreshed.refreshToken != nil,
+                expiresAtISO: refreshed.expiresAtISO,
+                connectedAtISO: prev.connectedAtISO
+            )
+            try? connectionStore.save(updatedConn)
+        }
+        return refreshed
+    }
+
     public func connectedProviderIds() -> Set<StorageProviderId> {
         var ids: Set<StorageProviderId> = [.local]
         let icloudURL = StorageProviderCatalog.icloudDriveDirectory().deletingLastPathComponent()
@@ -858,7 +981,7 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
             )
 
         case .googleDrive, .googlePhotos, .oneDrive, .dropbox, .box:
-            guard let token = readTokenBundle(for: providerId) else {
+            guard let existing = readTokenBundle(for: providerId) else {
                 let name = StorageProviderCatalog.provider(for: providerId)?.displayName ?? providerId.rawValue
                 return StorageHealthResult(
                     providerId: providerId,
@@ -869,7 +992,8 @@ public final class OAuthPkceOrchestrator: @unchecked Sendable {
                     detail: "\(name) is not signed in yet. Click Sign In to run OAuth 2.0 PKCE."
                 )
             }
-            return await probeOAuthProvider(providerId: providerId, token: token, elapsedMs: elapsedMs)
+            let activeToken = (try? await refreshTokenIfNeeded(for: providerId)) ?? existing
+            return await probeOAuthProvider(providerId: providerId, token: activeToken, elapsedMs: elapsedMs)
 
         case .nextcloud:
             guard let conn = connectionStore.connection(for: .nextcloud),
@@ -1182,15 +1306,12 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
         }
     }
 
-    private func requireToken() throws -> OAuthTokenBundle {
-        guard let token = orchestrator.readTokenBundle(for: providerId) else {
-            throw StorageError.missingCredentials("Not signed in to \(providerId.rawValue). Click Sign In for OAuth 2.0 PKCE.")
-        }
-        return token
+    private func requireToken() async throws -> OAuthTokenBundle {
+        try await orchestrator.refreshTokenIfNeeded(for: providerId)
     }
 
     private func uploadGoogleDrive(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
         let boundary = "ferro-\(UUID().uuidString)"
         let meta = #"{"name":"\#(escapeJSON(envelope.fileName))"}"#
         var body = Data()
@@ -1218,7 +1339,7 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
     }
 
     private func uploadGooglePhotos(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
         // Step 1: Raw bytes upload (photoslibrary.appendonly scope; supportsShareLink == false)
         var uploadReq = URLRequest(url: URL(string: "https://photoslibrary.googleapis.com/v1/uploads")!)
         uploadReq.httpMethod = "POST"
@@ -1263,7 +1384,7 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
     }
 
     private func uploadOneDrive(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
         let encodedName = envelope.fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? envelope.fileName
         let url = URL(string: "https://graph.microsoft.com/v1.0/me/drive/special/approot:/\(encodedName):/content")!
         var req = URLRequest(url: url)
@@ -1285,7 +1406,7 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
     }
 
     private func uploadDropbox(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
         let dbPath = "/Apps/FerroCapture/\(envelope.fileName)"
         var req = URLRequest(url: URL(string: "https://content.dropboxapi.com/2/files/upload")!)
         req.httpMethod = "POST"
@@ -1302,7 +1423,7 @@ public struct RemoteProviderUploadAdapter: StorageUploadAdapter, Sendable {
     }
 
     private func uploadBox(envelope: UploadEnvelope, data: Data) async throws -> AdapterUploadOutcome {
-        let token = try requireToken()
+        let token = try await requireToken()
         let boundary = "ferro-\(UUID().uuidString)"
         let attrs = #"{"name":"\#(escapeJSON(envelope.fileName))","parent":{"id":"0"}}"#
         var body = Data()

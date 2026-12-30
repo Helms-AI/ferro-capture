@@ -9,7 +9,7 @@ Zero proprietary cloud hosting. Zero memberships. Zero subscriptions. Zero Elect
 | Binary | Role | Edited in This Repo? |
 | :--- | :--- | :---: |
 | **`ferro`** | External Ferro language compiler toolchain (`Helms-AI/ferro`) | **No** (read-only toolchain) |
-| **`ferro-capture-core`** | Compiled pure-Ferro MVU core (`67.0 KB`, `281 ms` build, `78/78` envelopes `audit_ok: true` across all 11 screens & 6 themes; cross-compiled for `linux-aarch64` & `windows-x86_64`) | **Yes** (`src/main.ferro`) |
+| **`ferro-capture-core`** | Compiled pure-Ferro MVU core (`100.1 KB`, `308 ms` build, synced with `ferro-ui@73a6693`; cross-compiled for `linux-aarch64` & `windows-x86_64`) | **Yes** (`src/main.ferro`) |
 | **`ferro-capture`** / **`FerroCapture.app`** | Native SwiftUI 6 desktop app + AI-native CLI & stdio MCP launcher (`plugin/runtime/ferro-capture`) | **Yes** (`hosts/macos-swiftui/`, `plugin/`) |
 
 ## Highlights (`v0.2.0`)
@@ -22,7 +22,7 @@ Zero proprietary cloud hosting. Zero memberships. Zero subscriptions. Zero Elect
 - **Universal Global Hotkeys (`@ferro/hotkeys@1`):** All **23 actions** across 4 categories with live conflict detection and 4 presets (`Ferro Default`, `macOS Native`, `CleanShot`, `ShareX`) — mirrored across macOS, Windows, and Linux hosts.
 - **9 Default-Enabled Storage Providers (`@ferro/storage@1`):** Local Folder, Google Drive (`drive.file`), Google Photos (`photoslibrary.appendonly` + `photoslibrary.readonly.appcreateddata`, `supportsShareLink: false`), Microsoft OneDrive, Dropbox, Box, Apple iCloud Drive / Photos (macOS-only in pickers), Nextcloud / WebDAV, and S3-Compatible BYO — with RFC 7636 PKCE (`S256`), custom OAuth Client ID override, OS secret store abstractions (Keychain / Credential Locker / `libsecret`), and EIP idempotent upload router + DLQ.
 - **4-Transport AI Core (`FerroCaptureAcp`):** Local Ollama `/api/chat` streaming, ACP stdio (`claude-code-acp`, `codex-acp`), streaming CLIs (`claude`, `codex`), and offline deterministic helpers (`Bug Report`, `Stacktrace Pack`, `Design X-Ray`, `SOP Guide`) with `FERRO_PROPOSAL` parsing.
-- **Universal Plugin (`plugin/`) & AI-Native CLI/MCP:** 11 validated JSON manifests (5 plugin manifests in strict `0.2.0` lockstep across Antigravity, Claude Code, Codex, Cursor, and Agent Plugins; 5 MCP configs; `vendor.json`), 1:1 CLI == stdio MCP (`ferro-capture mcp`, `30` commands, `3` workflows), process-level safety gates (`auto_redact_pii` on by default, opt-in `--allow-upload` / `--allow-av`), `O_APPEND` JSONL audit log, `help --json` (RFC 8259), `help --llms` (`1,467 bytes`), and actionable JSON error envelopes.
+- **Universal Plugin (`plugin/`) & AI-Native CLI/MCP:** 11 validated JSON manifests (5 plugin manifests in strict `0.2.0` lockstep across Antigravity, Claude Code, Codex, Cursor, and Agent Plugins; 5 MCP configs; `vendor.json`), 1:1 CLI == stdio MCP (`ferro-capture mcp`, `35` live commands including `record-start`/`record-stop`/`replay-save`/`scroll-stitch`/`studio-export`/`video-silence-trim`, `4` workflows), process-level safety gates (`auto_redact_pii` on by default, opt-in `--allow-upload` / `--allow-av`), `O_APPEND` JSONL audit log, `help --json` (RFC 8259), `help --llms` (`1,753 bytes`), and actionable JSON error envelopes.
 - **Cross-Platform Host Parity (`hosts/windows-winui3/`, `hosts/linux-gtk4-wayland/`):** Complete typed host layers wired to cross-compiled `ferro-capture-core` objects, sharing all 6 `@ferro/theme@1` themes, all 23 hotkeys, full tray menus, and all 9 `@ferro/storage@1` contracts. Native OS builds/runtime tests pending Windows 11 and Linux Wayland hosts.
 
 ## Build, Test & Run
@@ -95,5 +95,5 @@ FERRO_CAPTURE_CORE_BIN=.build/ferro-capture-core \
 - Phase 4 (`v0.2.0`):
   - `ferro-capture-core` (3-target build + `78/78` `audit_ok: true`): **Verified**
   - macOS `dist/FerroCapture.app` + Studios + Replay + Smart GIF + Scroll Stitch + AI Proposals + 9 OAuth Providers + 23 Hotkeys + Tray Menu: **Implemented**
-  - Universal Plugin (`plugin/` — 11 valid JSONs, `0.2.0` lockstep, `30` CLI/MCP commands): **Verified**
+  - Universal Plugin (`plugin/` — 11 valid JSONs, `0.2.0` lockstep, `35` live CLI/MCP commands, `51/51` Swift tests, `9/9` Linux Python tests): **Verified**
   - Windows WinUI 3 (`hosts/windows-winui3/`) & Linux GTK4/Wayland (`hosts/linux-gtk4-wayland/`) parity hosts: **Code Complete (native OS build/runtime pending target host)**

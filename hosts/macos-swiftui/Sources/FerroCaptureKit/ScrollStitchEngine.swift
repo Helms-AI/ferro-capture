@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 
 public enum StitchDirection: String, Codable, Sendable, CaseIterable {
     case vertical
@@ -344,5 +345,100 @@ public enum ScrollStitchEngine {
             hashes[x] = hash
         }
         return hashes
+    }
+}
+
+// MARK: - Incremental Live Scrolling Capture Session
+
+public final class ScrollStitchSession: @unchecked Sendable {
+    private struct State {
+        var frames: [CGImage] = []
+        var lastFrameHash: UInt64?
+        var options: StitchOptions
+    }
+
+    private let lock: OSAllocatedUnfairLock<State>
+
+    public init(options: StitchOptions = StitchOptions()) {
+        self.lock = OSAllocatedUnfairLock(initialState: State(options: options))
+    }
+
+    public var frameCount: Int {
+        lock.withLock { $0.frames.count }
+    }
+
+    public func latestFrame() -> CGImage? {
+        lock.withLock { $0.frames.last }
+    }
+
+    /// Appends a captured frame band, returning `false` when it duplicates the previous frame identically.
+    @discardableResult
+    public func appendFrame(_ frame: CGImage) -> Bool {
+        let hash = quickFrameHash(frame)
+        return lock.withLock { state in
+            if let lastHash = state.lastFrameHash, lastHash == hash {
+                return false
+            }
+            state.frames.append(frame)
+            state.lastFrameHash = hash
+            return true
+        }
+    }
+
+    public func reset() {
+        lock.withLock { state in
+            state.frames.removeAll(keepingCapacity: false)
+            state.lastFrameHash = nil
+        }
+    }
+
+    public func finish(options: StitchOptions? = nil) -> ScrollStitchEngine.StitchResult? {
+        let snapshot = lock.withLock { ($0.frames, options ?? $0.options) }
+        guard !snapshot.0.isEmpty else { return nil }
+        return ScrollStitchEngine.stitch(frames: snapshot.0, options: snapshot.1)
+    }
+
+    private func quickFrameHash(_ image: CGImage) -> UInt64 {
+        let w = image.width
+        let h = image.height
+        let bpr = w * 4
+        var buf = [UInt8](repeating: 0, count: bpr * h)
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: &buf,
+                  width: w,
+                  height: h,
+                  bitsPerComponent: 8,
+                  bytesPerRow: bpr,
+                  space: cs,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return 0
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var hash: UInt64 = 14695981039346656037
+        let stepY = max(1, h / 24)
+        let stepX = max(1, w / 24)
+        var y = 0
+        while y < h {
+            let row = y * bpr
+            var x = 0
+            while x < w {
+                let off = row + x * 4
+                hash ^= UInt64(buf[off])
+                hash &*= 1099511628211
+                hash ^= UInt64(buf[off + 1])
+                hash &*= 1099511628211
+                hash ^= UInt64(buf[off + 2])
+                hash &*= 1099511628211
+                x += stepX
+            }
+            y += stepY
+        }
+        hash ^= UInt64(w)
+        hash &*= 1099511628211
+        hash ^= UInt64(h)
+        hash &*= 1099511628211
+        return hash
     }
 }

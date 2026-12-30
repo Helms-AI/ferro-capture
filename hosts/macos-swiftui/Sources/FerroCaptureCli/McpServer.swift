@@ -70,7 +70,11 @@ public final class McpServer: @unchecked Sendable {
             let rawArgs = (params["arguments"] as? [String: Any]) ?? [:]
             var strArgs: [String: String] = [:]
             for (k, v) in rawArgs {
-                strArgs[k] = String(describing: v)
+                if let num = v as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() {
+                    strArgs[k] = num.boolValue ? "true" : "false"
+                } else {
+                    strArgs[k] = String(describing: v)
+                }
             }
             let envelope = dispatcher.dispatch(command: toolName, args: strArgs, harness: "MCP")
             let result: [String: Any] = [
