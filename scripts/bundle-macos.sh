@@ -2,7 +2,10 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FERRO_COMPILER="${FERRO_BIN:-/Users/ryan/GitHub/helms-ai/ferro/ferro/target/release/ferro}"
+FERRO_COMPILER="${FERRO_BIN:-/Users/ryan/GitHub/helms-ai/ferro/target/release/ferro}"
+if [ -z "${FERRO_BIN:-}" ] && [ ! -x "$FERRO_COMPILER" ] && command -v ferro >/dev/null 2>&1; then
+  FERRO_COMPILER="$(command -v ferro)"
+fi
 PKG="$ROOT/hosts/macos-swiftui"
 APP="$ROOT/dist/FerroCapture.app"
 CONTENTS="$APP/Contents"
