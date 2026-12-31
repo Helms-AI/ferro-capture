@@ -2061,6 +2061,7 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertTrue(defaults.openInEditorAfterCapture)
         XCTAssertTrue(defaults.openVideoInEditorAfterRecording)
         XCTAssertTrue(defaults.showQuickShelfAfterCapture)
+        XCTAssertEqual(defaults.quickShelfAutoDismissSeconds, 6)
         XCTAssertFalse(defaults.autoUploadAfterCapture)
         XCTAssertFalse(defaults.includeCursorInStillCapture)
         XCTAssertFalse(defaults.playCaptureSound)
@@ -2070,6 +2071,7 @@ final class FerroCaptureKitTests: XCTestCase {
         custom.openInEditorAfterCapture = true
         custom.openVideoInEditorAfterRecording = false
         custom.showQuickShelfAfterCapture = false
+        custom.quickShelfAutoDismissSeconds = 10
         custom.autoUploadAfterCapture = true
         custom.includeCursorInStillCapture = true
         custom.playCaptureSound = true
@@ -2080,10 +2082,15 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertTrue(reloaded.openInEditorAfterCapture)
         XCTAssertFalse(reloaded.openVideoInEditorAfterRecording)
         XCTAssertFalse(reloaded.showQuickShelfAfterCapture)
+        XCTAssertEqual(reloaded.quickShelfAutoDismissSeconds, 10)
         XCTAssertTrue(reloaded.autoUploadAfterCapture)
         XCTAssertTrue(reloaded.includeCursorInStillCapture)
         XCTAssertTrue(reloaded.playCaptureSound)
         XCTAssertFalse(reloaded.showCursorInVideo)
+
+        custom.quickShelfAutoDismissSeconds = 0
+        try store.save(custom)
+        XCTAssertEqual(store.load().quickShelfAutoDismissSeconds, 0)
 
         // Legacy JSON missing openVideoInEditorAfterRecording inherits openInEditorAfterCapture
         try Data(#"{"openInEditorAfterCapture":false}"#.utf8).write(to: store.fileURL, options: .atomic)
@@ -2091,6 +2098,7 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertFalse(legacyInheritedFalse.openInEditorAfterCapture)
         XCTAssertFalse(legacyInheritedFalse.openVideoInEditorAfterRecording)
         XCTAssertTrue(legacyInheritedFalse.showQuickShelfAfterCapture)
+        XCTAssertEqual(legacyInheritedFalse.quickShelfAutoDismissSeconds, 6)
         XCTAssertFalse(legacyInheritedFalse.autoUploadAfterCapture)
         XCTAssertFalse(legacyInheritedFalse.includeCursorInStillCapture)
         XCTAssertFalse(legacyInheritedFalse.playCaptureSound)

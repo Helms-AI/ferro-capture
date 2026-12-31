@@ -163,6 +163,10 @@ final class SnapshotPixelBuffer: @unchecked Sendable {
 final class OverlayWindowManager {
     private var pinPanels: [NSPanel] = []
     private var shelfPanel: NSPanel?
+    private var shelfAutoDismissTask: Task<Void, Never>?
+    private var shelfAutoDismissSeconds: Int = QuickShelfPolicy.defaultAutoDismissSeconds
+    private var shelfIsHovered = false
+    private var shelfPopoverOpen = false
     private var regionPanel: NSPanel?
     private var regionKeyMonitor: Any?
     private var regionMouseMonitor: Any?
@@ -234,6 +238,7 @@ final class OverlayWindowManager {
         screenSnapshot: CGImage? = nil,
         onAction: @escaping @MainActor (RegionOverlayAction) -> Void
     ) {
+        dismissQuickShelf()
         dismissRegionCaptureOverlay()
 
         let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
@@ -449,6 +454,7 @@ final class OverlayWindowManager {
         byteCount: Int = 0,
         summary: String? = nil,
         providers: [StorageProviderDescriptor] = [],
+        autoDismissSeconds: Int = QuickShelfPolicy.defaultAutoDismissSeconds,
         theme: UiThemeStyle,
         onCopy: (() -> Void)? = nil,
         onPin: @escaping () -> Void,
@@ -470,17 +476,21 @@ final class OverlayWindowManager {
             return "Drag to share"
         }()
 
-        let screenOrigin = NSScreen.main?.visibleFrame.origin ?? NSPoint(x: 24, y: 48)
-        let panelWidth: CGFloat = 336
-        let panelHeight: CGFloat = 224
+        let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let visibleFrame = targetScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let targetFrame = QuickShelfPolicy.shelfFrame(in: visibleFrame)
+
+        shelfAutoDismissTask?.cancel()
+        shelfAutoDismissTask = nil
+        shelfAutoDismissSeconds = QuickShelfPolicy.normalizedAutoDismissSeconds(autoDismissSeconds)
+        shelfIsHovered = false
+        shelfPopoverOpen = false
+
         let panel = shelfPanel ?? {
             let p = NSPanel(
-                contentRect: NSRect(
-                    x: screenOrigin.x + 24,
-                    y: screenOrigin.y + 24,
-                    width: panelWidth,
-                    height: panelHeight
-                ),
+                contentRect: targetFrame,
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -489,12 +499,13 @@ final class OverlayWindowManager {
             p.isOpaque = false
             p.backgroundColor = .clear
             p.hasShadow = true
+            p.isMovableByWindowBackground = true
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             p.isReleasedWhenClosed = false
             shelfPanel = p
             return p
         }()
-        panel.setContentSize(NSSize(width: panelWidth, height: panelHeight))
+        panel.setFrame(targetFrame, display: true)
         panel.contentView = NSHostingView(
             rootView: QuickShelfView(
                 fileURL: fileURL,
@@ -510,17 +521,91 @@ final class OverlayWindowManager {
                         Self.defaultCopyToPasteboard(fileURL: fileURL, image: resolvedImage, fallbackText: fileName)
                     }
                 },
-                onPin: onPin,
-                onAnnotate: onAnnotate,
-                onUpload: onUpload,
-                onDismiss: { [weak panel] in panel?.orderOut(nil) }
+                onPin: { [weak self] in
+                    self?.dismissQuickShelf()
+                    onPin()
+                },
+                onAnnotate: { [weak self] in
+                    self?.dismissQuickShelf()
+                    onAnnotate()
+                },
+                onUpload: { [weak self] providerId in
+                    self?.dismissQuickShelf()
+                    onUpload?(providerId)
+                },
+                onHoverChanged: { [weak self] hovering in
+                    self?.updateQuickShelfHover(hovering)
+                },
+                onPopoverChanged: { [weak self] open in
+                    self?.updateQuickShelfPopover(open)
+                },
+                onDismiss: { [weak self] in
+                    self?.dismissQuickShelf()
+                }
             ).environment(\.uiTheme, theme)
         )
         panel.orderFront(nil)
+        scheduleQuickShelfAutoDismiss()
     }
 
     func dismissQuickShelf() {
+        shelfAutoDismissTask?.cancel()
+        shelfAutoDismissTask = nil
+        shelfIsHovered = false
+        shelfPopoverOpen = false
         shelfPanel?.orderOut(nil)
+    }
+
+    private func updateQuickShelfHover(_ hovering: Bool) {
+        shelfIsHovered = hovering
+        if QuickShelfPolicy.shouldAutoDismiss(
+            isHovered: shelfIsHovered,
+            isPopoverOpen: shelfPopoverOpen,
+            autoDismissSeconds: shelfAutoDismissSeconds
+        ) {
+            scheduleQuickShelfAutoDismiss()
+        } else {
+            shelfAutoDismissTask?.cancel()
+            shelfAutoDismissTask = nil
+        }
+    }
+
+    private func updateQuickShelfPopover(_ open: Bool) {
+        shelfPopoverOpen = open
+        if QuickShelfPolicy.shouldAutoDismiss(
+            isHovered: shelfIsHovered,
+            isPopoverOpen: shelfPopoverOpen,
+            autoDismissSeconds: shelfAutoDismissSeconds
+        ) {
+            scheduleQuickShelfAutoDismiss()
+        } else {
+            shelfAutoDismissTask?.cancel()
+            shelfAutoDismissTask = nil
+        }
+    }
+
+    private func scheduleQuickShelfAutoDismiss() {
+        shelfAutoDismissTask?.cancel()
+        guard QuickShelfPolicy.shouldAutoDismiss(
+            isHovered: shelfIsHovered,
+            isPopoverOpen: shelfPopoverOpen,
+            autoDismissSeconds: shelfAutoDismissSeconds
+        ) else {
+            shelfAutoDismissTask = nil
+            return
+        }
+        let delaySeconds = shelfAutoDismissSeconds
+        shelfAutoDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard !Task.isCancelled, let self else { return }
+            if QuickShelfPolicy.shouldAutoDismiss(
+                isHovered: self.shelfIsHovered,
+                isPopoverOpen: self.shelfPopoverOpen,
+                autoDismissSeconds: self.shelfAutoDismissSeconds
+            ) {
+                self.dismissQuickShelf()
+            }
+        }
     }
 
     // MARK: - Floating Interactive Scrolling Capture HUD
@@ -1892,6 +1977,8 @@ private struct QuickShelfView: View {
     let onPin: () -> Void
     let onAnnotate: () -> Void
     let onUpload: ((StorageProviderId) -> Void)?
+    let onHoverChanged: (Bool) -> Void
+    let onPopoverChanged: (Bool) -> Void
     let onDismiss: () -> Void
 
     @State private var showUploadMenu: Bool = false
@@ -1899,23 +1986,26 @@ private struct QuickShelfView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Draggable live capture preview card.
+            // Strictly bounded preview card so huge/wide images can never push controls off-panel.
             ZStack(alignment: .topTrailing) {
-                Group {
-                    if let thumbnail {
-                        Image(nsImage: thumbnail)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(maxWidth: .infinity, minHeight: 124, maxHeight: 124)
-                            .clipped()
-                    } else {
-                        fallbackThumbnail
+                Color.clear
+                    .frame(width: QuickShelfPolicy.previewSize.width, height: QuickShelfPolicy.previewSize.height)
+                    .background(theme.canvas)
+                    .overlay {
+                        if let thumbnail {
+                            Image(nsImage: thumbnail)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(
+                                    maxWidth: QuickShelfPolicy.previewSize.width,
+                                    maxHeight: QuickShelfPolicy.previewSize.height
+                                )
+                        } else {
+                            fallbackThumbnail
+                        }
                     }
-                }
-                .frame(maxWidth: .infinity, minHeight: 124, maxHeight: 124)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
                 HStack(spacing: 6) {
                     FerroCategoryTag(label: mediaTag)
@@ -1931,6 +2021,8 @@ private struct QuickShelfView: View {
                 }
                 .padding(8)
             }
+            .frame(width: QuickShelfPolicy.previewSize.width, height: QuickShelfPolicy.previewSize.height)
+            .clipped()
             .onDrag { makeDragProvider() }
 
             // Metadata row: filename + drag/size hint.
@@ -1992,10 +2084,21 @@ private struct QuickShelfView: View {
             }
         }
         .padding(12)
-        .frame(width: 336)
+        .frame(
+            width: QuickShelfPolicy.panelSize.width,
+            height: QuickShelfPolicy.panelSize.height,
+            alignment: .topLeading
+        )
         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
         .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+        .onHover { hovering in
+            onHoverChanged(hovering)
+        }
+        .onChange(of: showUploadMenu) { _, open in
+            onPopoverChanged(open)
+        }
     }
 
     private var fallbackThumbnail: some View {
