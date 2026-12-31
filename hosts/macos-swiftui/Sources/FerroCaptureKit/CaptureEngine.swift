@@ -182,7 +182,11 @@ public enum CaptureEngine {
     }
 
     /// Captures an in-memory Retina snapshot of the specified (or main) display via `ScreenCaptureKit`.
-    public static func captureDisplaySnapshot(displayID: CGDirectDisplayID? = nil) async throws -> CGImage {
+    public static func captureDisplaySnapshot(
+        displayID: CGDirectDisplayID? = nil,
+        includeCursor: Bool = false,
+        excludedWindowNumbers: [CGWindowID] = []
+    ) async throws -> CGImage {
         let targetId = displayID ?? CGMainDisplayID()
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == targetId }) ?? content.displays.first else {
@@ -195,17 +199,23 @@ public enum CaptureEngine {
         let scale = max(1.0, CGDisplayCopyDisplayMode(display.displayID).map {
             $0.width > 0 ? Double($0.pixelWidth) / Double($0.width) : 1.0
         } ?? 1.0)
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let excludedSet = Set(excludedWindowNumbers)
+        let excludedWindows = excludedSet.isEmpty ? [] : content.windows.filter { excludedSet.contains($0.windowID) }
+        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
         let config = SCStreamConfiguration()
         config.width = max(1, Int((Double(display.width) * scale).rounded()))
         config.height = max(1, Int((Double(display.height) * scale).rounded()))
-        config.showsCursor = false
+        config.showsCursor = includeCursor
         config.capturesAudio = false
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
     /// Captures a specific screen-space rectangle directly into a `CGImage` via `ScreenCaptureKit`.
-    public static func captureRegionImage(rect: CGRect) async throws -> CGImage {
+    public static func captureRegionImage(
+        rect: CGRect,
+        includeCursor: Bool = false,
+        excludedWindowNumbers: [CGWindowID] = []
+    ) async throws -> CGImage {
         let std = rect.standardized
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.frame.intersects(std) }) ?? content.displays.first else {
@@ -222,14 +232,58 @@ public enum CaptureEngine {
         let localY = max(0, std.origin.y - display.frame.origin.y)
         let w = max(1, min(Double(display.width) - localX, std.size.width))
         let h = max(1, min(Double(display.height) - localY, std.size.height))
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let excludedSet = Set(excludedWindowNumbers)
+        let excludedWindows = excludedSet.isEmpty ? [] : content.windows.filter { excludedSet.contains($0.windowID) }
+        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
         let config = SCStreamConfiguration()
         config.sourceRect = CGRect(x: localX, y: localY, width: w, height: h)
         config.width = max(1, Int((w * scale).rounded()))
         config.height = max(1, Int((h * scale).rounded()))
-        config.showsCursor = false
+        config.showsCursor = includeCursor
         config.capturesAudio = false
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    /// Captures a single window directly into a `CGImage` via `ScreenCaptureKit`.
+    public static func captureWindowImage(
+        windowID: Int,
+        includeWindowShadow: Bool = true,
+        includeCursor: Bool = false
+    ) async throws -> CGImage {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let targetID = CGWindowID(windowID)
+        guard let scWindow = content.windows.first(where: { $0.windowID == targetID }) else {
+            throw NSError(
+                domain: "FerroCapture.ScreenCapture",
+                code: 404,
+                userInfo: [NSLocalizedDescriptionKey: "Window \(windowID) is no longer available"]
+            )
+        }
+        let matchingDisplay = content.displays.first(where: { $0.frame.intersects(scWindow.frame) }) ?? content.displays.first
+        let scale = matchingDisplay.flatMap { d in
+            CGDisplayCopyDisplayMode(d.displayID).map {
+                $0.width > 0 ? Double($0.pixelWidth) / Double($0.width) : 1.0
+            }
+        } ?? 2.0
+        let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+        let config = SCStreamConfiguration()
+        let widthPoints = max(1.0, Double(scWindow.frame.width))
+        let heightPoints = max(1.0, Double(scWindow.frame.height))
+        config.width = max(1, Int((widthPoints * max(1.0, scale)).rounded()))
+        config.height = max(1, Int((heightPoints * max(1.0, scale)).rounded()))
+        config.showsCursor = includeCursor
+        config.ignoreShadowsSingleWindow = !includeWindowShadow
+        config.capturesAudio = false
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    /// Plays the macOS screenshot shutter sound without spawning `/usr/sbin/screencapture`.
+    @MainActor
+    public static func playShutterSound() {
+        let path = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif"
+        if let sound = NSSound(contentsOfFile: path, byReference: true) {
+            sound.play()
+        }
     }
 
     /// Returns `true` when macOS Finder desktop icons are currently hidden (`CreateDesktop = false`).

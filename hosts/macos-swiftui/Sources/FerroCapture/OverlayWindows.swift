@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 /// Typed action emitted by the interactive full-screen Region Capture overlay.
 public enum RegionOverlayAction: Sendable, Equatable {
     case capture(rect: CGRect)
+    case window(windowID: Int, rect: CGRect)
     case record(rect: CGRect)
     case gif(rect: CGRect)
     case scrolling(rect: CGRect)
@@ -202,6 +203,26 @@ final class OverlayWindowManager {
 
     var activePinCount: Int {
         pinPanels.filter(\.isVisible).count
+    }
+
+    func activeOverlayWindowNumbers() -> [CGWindowID] {
+        let candidates: [NSPanel?] = [
+            regionPanel,
+            scrollingPanel,
+            webcamPanel,
+            presenterPanel,
+            rulerPanel,
+            ripplePanel,
+            keystrokePanel,
+            recordingFramePanel,
+            recordingControlPanel,
+            countdownPanel,
+            shelfPanel,
+        ]
+        return candidates.compactMap { panel in
+            guard let panel, panel.isVisible, panel.windowNumber > 0 else { return nil }
+            return CGWindowID(panel.windowNumber)
+        }
     }
 
     // MARK: - Interactive Full-Screen Region Capture Overlay
@@ -1202,6 +1223,7 @@ private final class RegionOverlayState {
     var machine: RegionSelectionMachine
     var snapshot: SnapshotPixelBuffer?
     var windowSnapEnabled: Bool = false
+    var hoveredWindowID: Int?
     var hoveredWindowLabel: String?
     var colorFormat: ColorCopyFormat = .hex
     var sampledColors: ColorFormats = ColorSpaceConverter.convert(r: 0.11, g: 0.13, b: 0.18)
@@ -1231,6 +1253,10 @@ private final class RegionOverlayState {
             initialCursor: initialCursor,
             initialRect: initialRect
         )
+        if mode == .instantWindow {
+            self.windowSnapEnabled = true
+            self.snapToWindow(at: initialCursor)
+        }
         refreshLoupeSample()
     }
 
@@ -1246,12 +1272,32 @@ private final class RegionOverlayState {
 
     func immediateCompletionAction() -> RegionOverlayAction? {
         guard mode.autoCompletesOnDragEnd, let rect = activeQuartzRect() else { return nil }
-        return mode == .instantRecord ? .record(rect: rect) : .capture(rect: rect)
+        switch mode {
+        case .instantRecord:
+            return .record(rect: rect)
+        case .instantWindow:
+            if let wid = hoveredWindowID {
+                return .window(windowID: wid, rect: rect)
+            }
+            return .capture(rect: rect)
+        case .instantImage, .interactive:
+            return .capture(rect: rect)
+        }
     }
 
     func confirmAction() -> RegionOverlayAction? {
         guard let rect = activeQuartzRect() else { return nil }
-        return mode == .instantRecord ? .record(rect: rect) : .capture(rect: rect)
+        switch mode {
+        case .instantRecord:
+            return .record(rect: rect)
+        case .instantWindow:
+            if let wid = hoveredWindowID {
+                return .window(windowID: wid, rect: rect)
+            }
+            return .capture(rect: rect)
+        case .instantImage, .interactive:
+            return .capture(rect: rect)
+        }
     }
 
     func cursorQuartzPoint() -> CGPoint {
@@ -1266,6 +1312,7 @@ private final class RegionOverlayState {
         if windowSnapEnabled {
             snapToWindow(at: cursorLocation)
         } else {
+            hoveredWindowID = nil
             hoveredWindowLabel = nil
             machine.clearSelection()
         }
@@ -1307,6 +1354,7 @@ private final class RegionOverlayState {
         refreshLoupeSample()
         if case .dragging = machine.phase, wasSelected || windowSnapEnabled {
             windowSnapEnabled = false
+            hoveredWindowID = nil
             hoveredWindowLabel = nil
         }
     }
@@ -1332,6 +1380,7 @@ private final class RegionOverlayState {
             return frame.contains(CGPoint(x: qx, y: qy))
         }
         guard let match else {
+            hoveredWindowID = nil
             hoveredWindowLabel = nil
             return
         }
@@ -1342,6 +1391,7 @@ private final class RegionOverlayState {
             height: CGFloat(match.height)
         )
         machine.setSnappedSelection(localRect)
+        hoveredWindowID = match.id
         hoveredWindowLabel = match.title.isEmpty ? match.ownerName : "\(match.ownerName) · \(match.title)"
     }
 }

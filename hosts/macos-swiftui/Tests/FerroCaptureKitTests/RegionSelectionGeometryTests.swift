@@ -200,16 +200,21 @@ final class RegionSelectionGeometryTests: XCTestCase {
         XCTAssertFalse(RegionOverlayMode.interactive.autoCompletesOnDragEnd)
         XCTAssertTrue(RegionOverlayMode.instantImage.autoCompletesOnDragEnd)
         XCTAssertTrue(RegionOverlayMode.instantRecord.autoCompletesOnDragEnd)
+        XCTAssertTrue(RegionOverlayMode.instantWindow.autoCompletesOnDragEnd)
 
         XCTAssertFalse(RegionOverlayMode.interactive.topHudSubtitle.isEmpty)
         XCTAssertFalse(RegionOverlayMode.instantImage.topHudSubtitle.isEmpty)
         XCTAssertFalse(RegionOverlayMode.instantRecord.topHudSubtitle.isEmpty)
+        XCTAssertFalse(RegionOverlayMode.instantWindow.topHudSubtitle.isEmpty)
 
         XCTAssertFalse(RegionOverlayMode.interactive.aimingHintText.isEmpty)
         XCTAssertFalse(RegionOverlayMode.instantImage.aimingHintText.isEmpty)
         XCTAssertFalse(RegionOverlayMode.instantRecord.aimingHintText.isEmpty)
+        XCTAssertFalse(RegionOverlayMode.instantWindow.aimingHintText.isEmpty)
 
         XCTAssertNotEqual(RegionOverlayMode.instantImage.topHudSubtitle, RegionOverlayMode.instantRecord.topHudSubtitle)
+        XCTAssertNotEqual(RegionOverlayMode.instantWindow.topHudSubtitle, RegionOverlayMode.instantImage.topHudSubtitle)
         XCTAssertNotEqual(RegionOverlayMode.instantImage.aimingHintText, RegionOverlayMode.instantRecord.aimingHintText)
+        XCTAssertNotEqual(RegionOverlayMode.instantWindow.aimingHintText, RegionOverlayMode.instantImage.aimingHintText)
     }
 }

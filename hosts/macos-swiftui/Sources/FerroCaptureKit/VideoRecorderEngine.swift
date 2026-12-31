@@ -1460,7 +1460,10 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
 
     private let lock = OSAllocatedUnfairLock(initialState: SessionState())
     private let captureQueue = DispatchQueue(label: "ai.helms.ferrocapture.video", qos: .userInteractive)
-    public let replayBuffer = RollingReplayBuffer(window: .sec60)
+    public let replayBuffer = RollingReplayBuffer(
+        window: .sec60,
+        maxBytes: CaptureMemoryBudget.default.maxReplayBufferBytes
+    )
     public let cursorTelemetry = CursorTelemetryLog()
     public let cursorRecorder: CursorTelemetryRecorder
 

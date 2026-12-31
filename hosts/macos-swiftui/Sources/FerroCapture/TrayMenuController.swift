@@ -624,6 +624,9 @@ final class TrayMenuController: NSObject {
         case .capture(let rect):
             lastRegionRect = rect
             model.captureRegionRect(rect, runOcr: false, pinResult: false)
+        case .window(let windowID, let rect):
+            lastRegionRect = rect
+            model.captureWindowById(windowID, fallbackRect: rect)
         case .record(let rect):
             lastRegionRect = rect
             model.startRecordingTarget(.region(rect, displayID: nil))

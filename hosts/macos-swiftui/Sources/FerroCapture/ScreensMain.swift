@@ -820,6 +820,12 @@ final class VaultThumbnailCache: @unchecked Sendable {
         }
     }
 
+    func evictAll() {
+        lock.withLock {
+            cache.removeAllObjects()
+        }
+    }
+
     nonisolated static func generateThumbnail(atPath path: String, mediaType: MediaType, maxPixelSize: Int = 512) async -> CGImage? {
         if let cached = shared.image(forPath: path) {
             return cached
