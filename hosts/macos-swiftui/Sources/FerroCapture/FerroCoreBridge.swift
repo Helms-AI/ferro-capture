@@ -1024,19 +1024,19 @@ final class FerroCaptureAppModel {
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
         let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-capture-\(UUID().uuidString).png")
         Task { @MainActor [weak self] in
-            struct CaptureResult: Sendable {
+            struct IndexedResult: Sendable {
                 let entry: VaultEntry
                 let refreshed: [VaultEntry]
-                let finalized: FinalizedCapture
             }
             do {
-                let result = try await Task.detached(priority: .userInitiated) { () throws -> CaptureResult in
+                // Stage A: Fast capture + finalize (< 80ms) so clipboard copy and Studio display are instant.
+                let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
                     try CaptureEngine.runScreenCapture(
                         outputURL: tempURL,
                         mode: mode,
                         includeWindowShadow: includeShadow
                     )
-                    let finalized = try CaptureDefaultsProcessor.finalizeCapture(
+                    return try CaptureDefaultsProcessor.finalizeCapture(
                         tempPNGURL: tempURL,
                         targetDirectory: vault.rootDirectory,
                         filenameTemplate: template,
@@ -1045,6 +1045,28 @@ final class FerroCaptureAppModel {
                         retinaScaleLabel: scaleLabel,
                         sourceBackingScale: backingScale
                     )
+                }.value
+                guard let self else { return }
+                if autoCopy {
+                    self.copyCaptureToClipboard(
+                        url: finalized.finalURL,
+                        data: finalized.data,
+                        fileExtension: finalized.fileExtension
+                    )
+                }
+                if self.openInEditorAfterCapture {
+                    self.openImageInStudio(url: finalized.finalURL)
+                } else {
+                    self.activeStudioImagePath = finalized.finalURL.path
+                }
+                let fallbackNote = finalized.isFallback ? " (encoded as .\(finalized.fileExtension))" : ""
+                let sizeLabel = CaptureEngine.formatByteCount(finalized.data.count)
+                self.statusNotice = autoCopy
+                    ? "Copied to clipboard · \(finalized.finalURL.lastPathComponent) (\(sizeLabel))\(fallbackNote)"
+                    : "Saved \(finalized.finalURL.lastPathComponent) (\(sizeLabel))\(fallbackNote)"
+
+                // Stage B: Background Vision OCR + Vault indexing without blocking clipboard copy or viewer.
+                let indexed = try await Task.detached(priority: .utility) { () throws -> IndexedResult in
                     let ocr = (try? CaptureEngine.extractText(fromImageURL: finalized.finalURL)) ?? ""
                     let clean = PiiScanner.scan(text: ocr).redactedText
                     let entry = try vault.recordEntry(
@@ -1058,26 +1080,10 @@ final class FerroCaptureAppModel {
                         ocrText: clean,
                         providerId: .local
                     )
-                    let refreshed = vault.allEntries()
-                    return CaptureResult(entry: entry, refreshed: refreshed, finalized: finalized)
+                    return IndexedResult(entry: entry, refreshed: vault.allEntries())
                 }.value
-                guard let self else { return }
-                self.vaultEntries = result.refreshed
-                if self.openInEditorAfterCapture {
-                    self.openImageInStudio(url: result.finalized.finalURL)
-                } else {
-                    self.activeStudioImagePath = result.entry.filePath
-                }
-                if autoCopy {
-                    self.copyCaptureToClipboard(
-                        url: result.finalized.finalURL,
-                        data: result.finalized.data,
-                        fileExtension: result.finalized.fileExtension
-                    )
-                }
-                let fallbackNote = result.finalized.isFallback ? " (encoded as .\(result.finalized.fileExtension))" : ""
-                self.statusNotice = "Saved \(result.finalized.finalURL.lastPathComponent) (\(CaptureEngine.formatByteCount(result.finalized.data.count)))\(fallbackNote)"
-                self.presentQuickShelf(for: result.entry)
+                self.vaultEntries = indexed.refreshed
+                self.presentQuickShelf(for: indexed.entry)
                 self.onTrayStateChanged?()
             } catch {
                 try? FileManager.default.removeItem(at: tempURL)
@@ -1167,21 +1173,21 @@ final class FerroCaptureAppModel {
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
         let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-region-\(UUID().uuidString).png")
         Task { @MainActor [weak self] in
-            struct RegionCaptureResult: Sendable {
+            struct RegionIndexedResult: Sendable {
                 let entry: VaultEntry
                 let refreshed: [VaultEntry]
-                let finalized: FinalizedCapture
                 let qr: [String]
                 let clean: String
             }
             do {
-                let result = try await Task.detached(priority: .userInitiated) { () throws -> RegionCaptureResult in
+                // Stage A: Fast region capture + finalize so clipboard copy and Studio display are instant.
+                let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
                     try CaptureEngine.captureRegionToFile(
                         rect: rect,
                         outputURL: tempURL,
                         includeWindowShadow: includeShadow
                     )
-                    let finalized = try CaptureDefaultsProcessor.finalizeCapture(
+                    return try CaptureDefaultsProcessor.finalizeCapture(
                         tempPNGURL: tempURL,
                         targetDirectory: vault.rootDirectory,
                         filenameTemplate: template,
@@ -1190,13 +1196,38 @@ final class FerroCaptureAppModel {
                         retinaScaleLabel: scaleLabel,
                         sourceBackingScale: backingScale
                     )
-                    let ocr = (try? CaptureEngine.extractText(fromImageURL: finalized.finalURL)) ?? ""
-                    let qr = (try? CaptureEngine.decodeQrCodes(fromImageURL: finalized.finalURL)) ?? []
+                }.value
+                guard let self else { return }
+                let outURL = finalized.finalURL
+                if !runOcr && autoCopy {
+                    self.copyCaptureToClipboard(
+                        url: outURL,
+                        data: finalized.data,
+                        fileExtension: finalized.fileExtension
+                    )
+                }
+                if self.openInEditorAfterCapture && !pinResult {
+                    self.openImageInStudio(url: outURL)
+                } else {
+                    self.activeStudioImagePath = outURL.path
+                }
+                if !runOcr {
+                    let fallbackNote = finalized.isFallback ? " (encoded as .\(finalized.fileExtension))" : ""
+                    let sizeLabel = CaptureEngine.formatByteCount(finalized.data.count)
+                    self.statusNotice = autoCopy
+                        ? "Copied to clipboard · \(outURL.lastPathComponent) (\(sizeLabel))\(fallbackNote)"
+                        : "Saved \(outURL.lastPathComponent) (\(sizeLabel))\(fallbackNote)"
+                }
+
+                // Stage B: Background Vision OCR/QR + Vault indexing without delaying clipboard copy or viewer.
+                let indexed = try await Task.detached(priority: .utility) { () throws -> RegionIndexedResult in
+                    let ocr = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
+                    let qr = (try? CaptureEngine.decodeQrCodes(fromImageURL: outURL)) ?? []
                     let combinedText = qr.isEmpty ? ocr : (ocr + "\nQR: " + qr.joined(separator: " | "))
                     let clean = PiiScanner.scan(text: combinedText).redactedText
                     let entry = try vault.recordEntry(
-                        fileName: finalized.finalURL.lastPathComponent,
-                        filePath: finalized.finalURL.path,
+                        fileName: outURL.lastPathComponent,
+                        filePath: outURL.path,
                         mediaType: runOcr && !pinResult ? .ocr : .image,
                         width: finalized.width,
                         height: finalized.height,
@@ -1205,46 +1236,28 @@ final class FerroCaptureAppModel {
                         ocrText: clean,
                         providerId: .local
                     )
-                    let refreshed = vault.allEntries()
-                    return RegionCaptureResult(entry: entry, refreshed: refreshed, finalized: finalized, qr: qr, clean: clean)
+                    return RegionIndexedResult(entry: entry, refreshed: vault.allEntries(), qr: qr, clean: clean)
                 }.value
-                guard let self else { return }
-                self.vaultEntries = result.refreshed
-                let outURL = result.finalized.finalURL
-                if self.openInEditorAfterCapture && !pinResult {
-                    self.openImageInStudio(url: outURL)
-                } else {
-                    self.activeStudioImagePath = result.entry.filePath
-                }
-                if runOcr && !result.clean.isEmpty {
+                self.vaultEntries = indexed.refreshed
+                if runOcr && !indexed.clean.isEmpty {
                     let pb = NSPasteboard.general
                     pb.clearContents()
-                    pb.setString(result.clean, forType: .string)
-                    self.statusNotice = result.qr.isEmpty
+                    pb.setString(indexed.clean, forType: .string)
+                    self.statusNotice = indexed.qr.isEmpty
                         ? "Copied OCR text from \(outURL.lastPathComponent)"
                         : "Decoded QR & copied text from \(outURL.lastPathComponent)"
                 } else if runOcr && !pinResult {
                     self.statusNotice = "No text or QR code detected in \(outURL.lastPathComponent)"
-                } else {
-                    if autoCopy {
-                        self.copyCaptureToClipboard(
-                            url: outURL,
-                            data: result.finalized.data,
-                            fileExtension: result.finalized.fileExtension
-                        )
-                    }
-                    let fallbackNote = result.finalized.isFallback ? " (encoded as .\(result.finalized.fileExtension))" : ""
-                    self.statusNotice = "Saved \(outURL.lastPathComponent) (\(CaptureEngine.formatByteCount(result.finalized.data.count)))\(fallbackNote)"
                 }
                 if pinResult {
                     self.overlays.showPinWindow(
-                        title: result.entry.fileName,
-                        ocrText: result.clean.isEmpty ? "Pinned capture \(result.entry.fileName)" : result.clean,
+                        title: indexed.entry.fileName,
+                        ocrText: indexed.clean.isEmpty ? "Pinned capture \(indexed.entry.fileName)" : indexed.clean,
                         theme: self.theme,
                         image: NSImage(contentsOf: outURL)
                     )
                 } else {
-                    self.presentQuickShelf(for: result.entry)
+                    self.presentQuickShelf(for: indexed.entry)
                 }
                 self.onTrayStateChanged?()
             } catch {
@@ -1416,9 +1429,7 @@ final class FerroCaptureAppModel {
         scrollSession = nil
         scrollTargetRect = nil
         Task { @MainActor [weak self] in
-            struct StitchResult: Sendable {
-                let entry: VaultEntry
-                let refreshed: [VaultEntry]
+            struct StitchFastResult: Sendable {
                 let fileURL: URL
                 let data: Data
                 let width: Int
@@ -1426,55 +1437,60 @@ final class FerroCaptureAppModel {
                 let removedRows: Int
             }
             do {
-                let result = try await Task.detached(priority: .userInitiated) { () throws -> StitchResult? in
-                    guard let stitched = session.finish(),
-                          let encoded = ImageStudioRenderer.encodeWithMetadata(stitched.image, format: .png) else {
+                // Stage A: Stitch + write PNG fast so clipboard copy and Studio display are instant.
+                let stitched = try await Task.detached(priority: .userInitiated) { () throws -> StitchFastResult? in
+                    guard let out = session.finish(),
+                          let encoded = ImageStudioRenderer.encodeWithMetadata(out.image, format: .png) else {
                         return nil
                     }
                     let name = LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "scroll-stitch", ext: "png")
                     let url = vault.rootDirectory.appendingPathComponent(name)
                     try encoded.data.write(to: url, options: .atomic)
-                    let ocr = (try? CaptureEngine.extractText(fromImageURL: url)) ?? ""
-                    let clean = PiiScanner.scan(text: ocr).redactedText
-                    let entry = try vault.recordEntry(
-                        fileName: name,
-                        filePath: url.path,
-                        mediaType: .image,
-                        width: stitched.image.width,
-                        height: stitched.image.height,
-                        byteCount: encoded.data.count,
-                        appName: "FerroCapture Scroll",
-                        ocrText: clean,
-                        providerId: .local
-                    )
-                    let refreshed = vault.allEntries()
-                    return StitchResult(
-                        entry: entry,
-                        refreshed: refreshed,
+                    return StitchFastResult(
                         fileURL: url,
                         data: encoded.data,
-                        width: stitched.image.width,
-                        height: stitched.image.height,
-                        removedRows: stitched.stickyHeaderRowsRemoved
+                        width: out.image.width,
+                        height: out.image.height,
+                        removedRows: out.stickyHeaderRowsRemoved
                     )
                 }.value
                 guard let self else { return }
                 self.overlays.dismissScrollingCaptureHud()
-                guard let result else {
+                guard let stitched else {
                     self.statusNotice = "No frames captured to stitch"
                     return
                 }
-                self.vaultEntries = result.refreshed
                 if self.autoCopyToClipboard {
-                    self.copyCaptureToClipboard(url: result.fileURL, data: result.data, fileExtension: "png")
+                    self.copyCaptureToClipboard(url: stitched.fileURL, data: stitched.data, fileExtension: "png")
                 }
                 if self.openInEditorAfterCapture {
-                    self.openImageInStudio(url: result.fileURL)
+                    self.openImageInStudio(url: stitched.fileURL)
                 } else {
-                    self.activeStudioImagePath = result.entry.filePath
+                    self.activeStudioImagePath = stitched.fileURL.path
                 }
-                self.statusNotice = "Stitched \(result.width)×\(result.height) PNG (stripped \(result.removedRows) sticky rows)"
-                self.presentQuickShelf(for: result.entry)
+                self.statusNotice = self.autoCopyToClipboard
+                    ? "Copied stitched \(stitched.width)×\(stitched.height) PNG (stripped \(stitched.removedRows) sticky rows)"
+                    : "Stitched \(stitched.width)×\(stitched.height) PNG (stripped \(stitched.removedRows) sticky rows)"
+
+                // Stage B: Background Vision OCR + Vault index.
+                let indexed = try await Task.detached(priority: .utility) { () throws -> (VaultEntry, [VaultEntry]) in
+                    let ocr = (try? CaptureEngine.extractText(fromImageURL: stitched.fileURL)) ?? ""
+                    let clean = PiiScanner.scan(text: ocr).redactedText
+                    let entry = try vault.recordEntry(
+                        fileName: stitched.fileURL.lastPathComponent,
+                        filePath: stitched.fileURL.path,
+                        mediaType: .image,
+                        width: stitched.width,
+                        height: stitched.height,
+                        byteCount: stitched.data.count,
+                        appName: "FerroCapture Scroll",
+                        ocrText: clean,
+                        providerId: .local
+                    )
+                    return (entry, vault.allEntries())
+                }.value
+                self.vaultEntries = indexed.1
+                self.presentQuickShelf(for: indexed.0)
                 self.onTrayStateChanged?()
             } catch {
                 self?.overlays.dismissScrollingCaptureHud()

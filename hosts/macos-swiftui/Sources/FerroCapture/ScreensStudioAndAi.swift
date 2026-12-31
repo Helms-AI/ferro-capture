@@ -219,11 +219,17 @@ struct ImageStudioScreen: View {
                 .overlay(alignment: .trailing) { Rectangle().fill(theme.borderSubtle).frame(width: 1) }
 
                 // Center Dot-Grid Canvas
-                ZStack {
-                    FerroDotGridCanvas()
-                    beautifiedStudioCanvas
-                        .padding(28)
-                        .scaleEffect(CGFloat(model.studioZoomPercent) / 100.0)
+                GeometryReader { viewport in
+                    let available = CGSize(
+                        width: max(160, viewport.size.width - 36),
+                        height: max(160, viewport.size.height - 36)
+                    )
+                    ZStack {
+                        FerroDotGridCanvas()
+                        beautifiedStudioCanvas(availableSize: available)
+                            .scaleEffect(CGFloat(model.studioZoomPercent) / 100.0)
+                    }
+                    .frame(width: viewport.size.width, height: viewport.size.height)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.canvas)
@@ -405,15 +411,23 @@ struct ImageStudioScreen: View {
     }
 
     @ViewBuilder
-    private var beautifiedStudioCanvas: some View {
+    private func beautifiedStudioCanvas(availableSize: CGSize) -> some View {
         let shadowAlpha = min(1.0, max(0.0, model.beautifier.dropShadow)) * 0.65
         let pad = CGFloat(model.beautifier.padding) * 0.85
+        let chromeHeight: CGFloat = model.beautifier.windowChrome ? 30 : 0
         let loadedImg = activeVaultImage
         let targetAspect = StudioAspectRatio.from(displayLabel: model.studioAspectRatio).ratio
 
         if let img = loadedImg {
+            let fitted = StudioViewportSizing.fittedCardSize(
+                mediaSize: img.size,
+                availableSize: availableSize,
+                padding: pad,
+                chromeHeight: chromeHeight,
+                forcedAspectRatio: targetAspect
+            )
             let windowTitle = model.activeStudioImagePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
-            let card = ZStack {
+            ZStack {
                 RoundedRectangle(cornerRadius: 12)
                     .fill(LinearGradient(
                         colors: [Color(ferroHex: model.beautifier.backdrop.startHex), Color(ferroHex: model.beautifier.backdrop.endHex)],
@@ -439,45 +453,36 @@ struct ImageStudioScreen: View {
                                 .padding(.horizontal, 120)
                         }
                         .padding(.horizontal, 14)
-                        .frame(height: 30)
+                        .frame(height: chromeHeight)
                         .background(Color(ferroHex: "#19202e"))
                         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1) }
                     }
 
-                    GeometryReader { geo in
-                        ZStack(alignment: .topLeading) {
-                            Image(nsImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .background(Color(ferroHex: "#0f141e"))
+                    ZStack(alignment: .topLeading) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: fitted.mediaSize.width, height: fitted.mediaSize.height)
+                            .background(Color(ferroHex: "#0f141e"))
 
-                            // Interactive vector annotation layers
-                            interactiveAnnotationOverlay(size: geo.size)
+                        // Interactive vector annotation layers
+                        interactiveAnnotationOverlay(size: fitted.mediaSize)
 
-                            // Live drag-to-place ghost outline
-                            if let start = dragStartNorm, let current = dragCurrentNorm,
-                               let drawKind = activeDrawKind {
-                                dragPreviewShape(kind: drawKind, start: start, end: current, size: geo.size)
-                            }
+                        // Live drag-to-place ghost outline
+                        if let start = dragStartNorm, let current = dragCurrentNorm,
+                           let drawKind = activeDrawKind {
+                            dragPreviewShape(kind: drawKind, start: start, end: current, size: fitted.mediaSize)
                         }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .contentShape(Rectangle())
-                        .gesture(canvasDrawGesture(size: geo.size))
                     }
+                    .frame(width: fitted.mediaSize.width, height: fitted.mediaSize.height)
+                    .contentShape(Rectangle())
+                    .gesture(canvasDrawGesture(size: fitted.mediaSize))
                 }
                 .clipShape(RoundedRectangle(cornerRadius: CGFloat(model.beautifier.cornerRadius)))
                 .overlay(RoundedRectangle(cornerRadius: CGFloat(model.beautifier.cornerRadius)).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
                 .padding(pad)
             }
-            Group {
-                if let targetAspect, targetAspect > 0 {
-                    card.aspectRatio(CGFloat(targetAspect), contentMode: .fit)
-                } else {
-                    card
-                }
-            }
-            .frame(maxWidth: 680, maxHeight: 410)
+            .frame(width: fitted.cardSize.width, height: fitted.cardSize.height)
         } else {
             imageStudioEmptyState
         }
@@ -820,6 +825,7 @@ private struct LiveVideoPlayerSurface: NSViewRepresentable {
     let seekFraction: Double
     let isScrubbing: Bool
     var onDurationLoaded: ((Double) -> Void)? = nil
+    var onNaturalSizeLoaded: ((CGSize) -> Void)? = nil
     var onPlayheadChanged: ((Double) -> Void)? = nil
     var onPlaybackEnded: (() -> Void)? = nil
 
@@ -1021,15 +1027,46 @@ private struct LiveVideoPlayerSurface: NSViewRepresentable {
         nsView.removeObservers()
     }
 
+    private struct VideoTrackInfo: Sendable {
+        let durationSec: Double?
+        let naturalSize: CGSize?
+    }
+
+    private nonisolated static func probeVideoTrackInfo(url: URL) async -> VideoTrackInfo {
+        let asset = AVURLAsset(url: url)
+        let durationSec: Double?
+        if let cm = try? await asset.load(.duration), cm.isNumeric, cm.seconds > 0 {
+            durationSec = cm.seconds
+        } else {
+            durationSec = nil
+        }
+        var naturalSize: CGSize?
+        if let track = try? await asset.loadTracks(withMediaType: .video).first,
+           let rawSize = try? await track.load(.naturalSize),
+           let transform = try? await track.load(.preferredTransform) {
+            let transformed = rawSize.applying(transform)
+            let resolved = CGSize(width: abs(transformed.width), height: abs(transformed.height))
+            if resolved.width > 0 && resolved.height > 0 {
+                naturalSize = resolved
+            }
+        }
+        return VideoTrackInfo(durationSec: durationSec, naturalSize: naturalSize)
+    }
+
     private func loadDuration(for item: AVPlayerItem, into view: PlayerHostView) {
         view.durationTask?.cancel()
-        let asset = item.asset
+        let videoURL = url
         let callback = onDurationLoaded
+        let sizeCallback = onNaturalSizeLoaded
         view.durationTask = Task { [weak view] in
-            if let cm = try? await asset.load(.duration), cm.isNumeric, cm.seconds > 0 {
-                await MainActor.run {
-                    view?.currentDurationSec = cm.seconds
-                    callback?(cm.seconds)
+            let info = await Self.probeVideoTrackInfo(url: videoURL)
+            await MainActor.run {
+                if let secs = info.durationSec {
+                    view?.currentDurationSec = secs
+                    callback?(secs)
+                }
+                if let resolved = info.naturalSize {
+                    sizeCallback?(resolved)
                 }
             }
         }
@@ -1065,6 +1102,7 @@ struct VideoStudioScreen: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroCaptureAppModel
     @State private var loadedDurationSec: Double?
+    @State private var loadedVideoSize: CGSize?
     @State private var isScrubbingTimeline: Bool = false
 
     private var activeDurationSec: Double {
@@ -1137,6 +1175,7 @@ struct VideoStudioScreen: View {
                             model.videoZoomKeyframes = []
                             model.clipTimeline = ClipTimeline(sourceDurationSec: 0, segments: [])
                             loadedDurationSec = nil
+                            loadedVideoSize = nil
                             model.activeVideoURL = nil
                         } label: {
                             Image(systemName: "xmark")
@@ -1183,70 +1222,90 @@ struct VideoStudioScreen: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     // Dot-Grid Video Preview Canvas
-                    ZStack {
-                        FerroDotGridCanvas()
-                        if let url = model.activeVideoURL {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(LinearGradient(colors: [Color(ferroHex: "#1c2434"), Color(ferroHex: "#3a1922")], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                    .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+                    GeometryReader { viewport in
+                        let reframeAspect: Double? = model.videoReframeCropNormalized != nil ? (9.0 / 16.0) : nil
+                        let fitted = StudioViewportSizing.fittedCardSize(
+                            mediaSize: loadedVideoSize ?? CGSize(width: 16, height: 9),
+                            availableSize: CGSize(
+                                width: max(160, viewport.size.width - 32),
+                                height: max(160, viewport.size.height - 32)
+                            ),
+                            padding: 14,
+                            chromeHeight: 28,
+                            forcedAspectRatio: reframeAspect
+                        )
+                        ZStack {
+                            FerroDotGridCanvas()
+                            if let url = model.activeVideoURL {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(LinearGradient(colors: [Color(ferroHex: "#1c2434"), Color(ferroHex: "#3a1922")], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                        .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
 
-                                VStack(spacing: 0) {
-                                    HStack {
-                                        Text(url.lastPathComponent)
-                                            .font(theme.monoFont(11))
-                                            .foregroundStyle(Color(ferroHex: "#94a3b8"))
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                        Spacer()
-                                        if model.isRecording {
-                                            Text("● Recording")
+                                    VStack(spacing: 0) {
+                                        HStack {
+                                            Text(url.lastPathComponent)
                                                 .font(theme.monoFont(11))
-                                                .foregroundStyle(theme.accent)
-                                        } else if !model.videoReframeSummary.isEmpty {
-                                            Text(model.videoReframeSummary)
-                                                .font(theme.monoFont(10.5))
-                                                .foregroundStyle(Color(ferroHex: "#34d399"))
+                                                .foregroundStyle(Color(ferroHex: "#94a3b8"))
                                                 .lineLimit(1)
+                                                .truncationMode(.middle)
+                                            Spacer()
+                                            if model.isRecording {
+                                                Text("● Recording")
+                                                    .font(theme.monoFont(11))
+                                                    .foregroundStyle(theme.accent)
+                                            } else if !model.videoReframeSummary.isEmpty {
+                                                Text(model.videoReframeSummary)
+                                                    .font(theme.monoFont(10.5))
+                                                    .foregroundStyle(Color(ferroHex: "#34d399"))
+                                                    .lineLimit(1)
+                                            }
                                         }
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 30)
-                                    .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1) }
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 28)
+                                        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1) }
 
-                                    LiveVideoPlayerSurface(
-                                        url: url,
-                                        isPlaying: model.videoIsPlaying,
-                                        playbackRate: parsedPlaybackRate,
-                                        seekFraction: model.videoPlayheadFraction,
-                                        isScrubbing: isScrubbingTimeline,
-                                        onDurationLoaded: { secs in
-                                            loadedDurationSec = secs
-                                        },
-                                        onPlayheadChanged: { frac in
-                                            guard !isScrubbingTimeline else { return }
-                                            model.videoPlayheadFraction = frac
-                                        },
-                                        onPlaybackEnded: {
-                                            model.videoIsPlaying = false
-                                            model.videoPlayheadFraction = 0
-                                        }
-                                    )
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        LiveVideoPlayerSurface(
+                                            url: url,
+                                            isPlaying: model.videoIsPlaying,
+                                            playbackRate: parsedPlaybackRate,
+                                            seekFraction: model.videoPlayheadFraction,
+                                            isScrubbing: isScrubbingTimeline,
+                                            onDurationLoaded: { secs in
+                                                loadedDurationSec = secs
+                                            },
+                                            onNaturalSizeLoaded: { sz in
+                                                loadedVideoSize = sz
+                                            },
+                                            onPlayheadChanged: { frac in
+                                                guard !isScrubbingTimeline else { return }
+                                                model.videoPlayheadFraction = frac
+                                            },
+                                            onPlaybackEnded: {
+                                                model.videoIsPlaying = false
+                                                model.videoPlayheadFraction = 0
+                                            }
+                                        )
+                                        .frame(width: fitted.mediaSize.width, height: fitted.mediaSize.height)
+                                    }
+                                    .background(Color(ferroHex: "#10151f"))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+                                    .padding(14)
                                 }
-                                .background(Color(ferroHex: "#10151f"))
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-                                .padding(24)
+                                .frame(width: fitted.cardSize.width, height: fitted.cardSize.height)
+                            } else {
+                                videoStudioEmptyState
                             }
-                            .frame(maxWidth: 640, maxHeight: 330)
-                            .padding(24)
-                        } else {
-                            videoStudioEmptyState
                         }
+                        .frame(width: viewport.size.width, height: viewport.size.height)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.canvas)
+                    .onChange(of: model.activeVideoURL) { _, _ in
+                        loadedDurationSec = nil
+                        loadedVideoSize = nil
+                    }
 
                     // 4-Track Non-Destructive Interactive Timeline
                     VStack(spacing: 0) {
