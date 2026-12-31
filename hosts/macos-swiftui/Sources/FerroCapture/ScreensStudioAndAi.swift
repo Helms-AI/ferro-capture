@@ -1027,27 +1027,46 @@ private struct LiveVideoPlayerSurface: NSViewRepresentable {
         nsView.removeObservers()
     }
 
+    private struct VideoTrackInfo: Sendable {
+        let durationSec: Double?
+        let naturalSize: CGSize?
+    }
+
+    private nonisolated static func probeVideoTrackInfo(url: URL) async -> VideoTrackInfo {
+        let asset = AVURLAsset(url: url)
+        let durationSec: Double?
+        if let cm = try? await asset.load(.duration), cm.isNumeric, cm.seconds > 0 {
+            durationSec = cm.seconds
+        } else {
+            durationSec = nil
+        }
+        var naturalSize: CGSize?
+        if let track = try? await asset.loadTracks(withMediaType: .video).first,
+           let rawSize = try? await track.load(.naturalSize),
+           let transform = try? await track.load(.preferredTransform) {
+            let transformed = rawSize.applying(transform)
+            let resolved = CGSize(width: abs(transformed.width), height: abs(transformed.height))
+            if resolved.width > 0 && resolved.height > 0 {
+                naturalSize = resolved
+            }
+        }
+        return VideoTrackInfo(durationSec: durationSec, naturalSize: naturalSize)
+    }
+
     private func loadDuration(for item: AVPlayerItem, into view: PlayerHostView) {
         view.durationTask?.cancel()
-        let asset = item.asset
+        let videoURL = url
         let callback = onDurationLoaded
         let sizeCallback = onNaturalSizeLoaded
         view.durationTask = Task { [weak view] in
-            if let cm = try? await asset.load(.duration), cm.isNumeric, cm.seconds > 0 {
-                await MainActor.run {
-                    view?.currentDurationSec = cm.seconds
-                    callback?(cm.seconds)
+            let info = await Self.probeVideoTrackInfo(url: videoURL)
+            await MainActor.run {
+                if let secs = info.durationSec {
+                    view?.currentDurationSec = secs
+                    callback?(secs)
                 }
-            }
-            if let track = try? await asset.loadTracks(withMediaType: .video).first,
-               let rawSize = try? await track.load(.naturalSize),
-               let transform = try? await track.load(.preferredTransform) {
-                let transformed = rawSize.applying(transform)
-                let resolved = CGSize(width: abs(transformed.width), height: abs(transformed.height))
-                if resolved.width > 0 && resolved.height > 0 {
-                    await MainActor.run {
-                        sizeCallback?(resolved)
-                    }
+                if let resolved = info.naturalSize {
+                    sizeCallback?(resolved)
                 }
             }
         }
