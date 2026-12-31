@@ -306,6 +306,7 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
             TrayMenuSection(id: "app", heading: "FerroCapture", items: appItems),
             TrayMenuSection(id: "still", heading: "Capture Still", items: [
                 TrayMenuItem(id: "capture_region", title: "Capture Region", shortcut: nonEmptyShortcut(for: .captureRegion), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_region_image", title: "Capture Region Image", shortcut: nonEmptyShortcut(for: .captureRegionImage), statusSuffix: needsScreenSuffix),
                 TrayMenuItem(id: "capture_window", title: "Smart Window", shortcut: nonEmptyShortcut(for: .captureWindow), statusSuffix: needsScreenSuffix),
                 TrayMenuItem(id: "capture_display", title: "Fullscreen / Display", shortcut: nonEmptyShortcut(for: .captureDisplay), statusSuffix: needsScreenSuffix),
                 TrayMenuItem(id: "capture_scroll", title: "Scrolling 2D Capture", shortcut: nonEmptyShortcut(for: .captureScroll), statusSuffix: needsScreenSuffix),
@@ -314,6 +315,7 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
             ]),
             TrayMenuSection(id: "video", heading: "Video & Motion", items: [
                 TrayMenuItem(id: "record_video", title: "Record Video 4K", shortcut: nonEmptyShortcut(for: .recordVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
+                TrayMenuItem(id: "record_region_video", title: "Record Region Video", shortcut: nonEmptyShortcut(for: .recordRegionVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
                 TrayMenuItem(id: "record_gif", title: "Record GIF / WebP", shortcut: nonEmptyShortcut(for: .recordGif), statusSuffix: needsScreenSuffix),
                 TrayMenuItem(id: "save_replay", title: "Save Rolling Replay (\(replaySeconds)s)", shortcut: nonEmptyShortcut(for: .saveReplay), statusSuffix: needsScreenSuffix),
                 TrayMenuItem(id: "pause_resume_record", title: "Pause / Resume Recording", shortcut: nonEmptyShortcut(for: .pauseResumeRecord)),
@@ -341,12 +343,14 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
         case .ferro:
             return [
                 HotkeyBinding(action: .captureRegion, displayString: "⇧⌘4"),
+                HotkeyBinding(action: .captureRegionImage, displayString: "⌥⌘4"),
                 HotkeyBinding(action: .captureWindow, displayString: "⇧⌘W"),
                 HotkeyBinding(action: .captureDisplay, displayString: "⇧⌘3"),
                 HotkeyBinding(action: .captureScroll, displayString: "⇧⌘S"),
                 HotkeyBinding(action: .repeatLastRegion, displayString: "⇧⌘L"),
                 HotkeyBinding(action: .selfTimerCapture, displayString: "⇧⌘T"),
                 HotkeyBinding(action: .recordVideo, displayString: "⇧⌘5"),
+                HotkeyBinding(action: .recordRegionVideo, displayString: "⌥⌘5"),
                 HotkeyBinding(action: .recordGif, displayString: "⇧⌘G"),
                 HotkeyBinding(action: .saveReplay, displayString: "⇧⌘R"),
                 HotkeyBinding(action: .pauseResumeRecord, displayString: "⇧⌘Space"),

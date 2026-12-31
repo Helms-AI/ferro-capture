@@ -1,6 +1,45 @@
 import CoreGraphics
 import Foundation
 
+/// Action mode for the full-screen Region Capture overlay.
+public enum RegionOverlayMode: String, Codable, Sendable, Equatable {
+    /// Interactive selection with action bar on release.
+    case interactive
+    /// Drag-release immediately captures a still image of the selected region.
+    case instantImage
+    /// Drag-release immediately begins recording the selected region.
+    case instantRecord
+
+    public var autoCompletesOnDragEnd: Bool {
+        switch self {
+        case .interactive: return false
+        case .instantImage, .instantRecord: return true
+        }
+    }
+
+    public var topHudSubtitle: String {
+        switch self {
+        case .interactive:
+            return "Crosshair Aiming · Click & drag to select region"
+        case .instantImage:
+            return "Region Image · Drag & release to capture immediately"
+        case .instantRecord:
+            return "Region Recording · Drag & release to record immediately"
+        }
+    }
+
+    public var aimingHintText: String {
+        switch self {
+        case .interactive:
+            return "Drag anywhere to select · Space Window · Esc Cancel"
+        case .instantImage:
+            return "Drag to capture image · Space Window · Esc Cancel"
+        case .instantRecord:
+            return "Drag to record region · Space Window · Esc Cancel"
+        }
+    }
+}
+
 /// Active interaction phase of the full-screen Region Capture overlay.
 public enum RegionSelectionPhase: Equatable, Sendable {
     /// Mouse-following crosshair aiming with no selection rectangle yet.

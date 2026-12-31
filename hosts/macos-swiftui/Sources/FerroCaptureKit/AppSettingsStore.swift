@@ -15,15 +15,21 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var defaultImageFormat: String
     public var defaultRetinaScale: String
     public var includeWindowShadow: Bool
+    public var includeCursorInStillCapture: Bool
+    public var playCaptureSound: Bool
     public var openInEditorAfterCapture: Bool
+    public var openVideoInEditorAfterRecording: Bool
     public var autoCopyToClipboard: Bool
     public var autoCopyVideoToClipboard: Bool
+    public var showQuickShelfAfterCapture: Bool
+    public var autoUploadAfterCapture: Bool
     public var filenameTemplate: String
 
     // Video & Audio Defaults
     public var videoCodec: String
     public var videoFps: String
     public var separateAudioTracks: Bool
+    public var showCursorInVideo: Bool
     public var systemAudioOn: Bool
     public var micOn: Bool
     public var replaySeconds: Int
@@ -57,13 +63,19 @@ public struct AppSettings: Codable, Sendable, Equatable {
         defaultImageFormat: String = "PNG",
         defaultRetinaScale: String = "2×",
         includeWindowShadow: Bool = true,
+        includeCursorInStillCapture: Bool = false,
+        playCaptureSound: Bool = false,
         openInEditorAfterCapture: Bool = true,
+        openVideoInEditorAfterRecording: Bool = true,
         autoCopyToClipboard: Bool = true,
         autoCopyVideoToClipboard: Bool = true,
+        showQuickShelfAfterCapture: Bool = true,
+        autoUploadAfterCapture: Bool = false,
         filenameTemplate: String = "{date}_{time}_{app}.{ext}",
         videoCodec: String = "H.264 Hardware",
         videoFps: String = "60 fps",
         separateAudioTracks: Bool = true,
+        showCursorInVideo: Bool = true,
         systemAudioOn: Bool = true,
         micOn: Bool = true,
         replaySeconds: Int = 60,
@@ -88,13 +100,19 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.defaultImageFormat = defaultImageFormat
         self.defaultRetinaScale = defaultRetinaScale
         self.includeWindowShadow = includeWindowShadow
+        self.includeCursorInStillCapture = includeCursorInStillCapture
+        self.playCaptureSound = playCaptureSound
         self.openInEditorAfterCapture = openInEditorAfterCapture
+        self.openVideoInEditorAfterRecording = openVideoInEditorAfterRecording
         self.autoCopyToClipboard = autoCopyToClipboard
         self.autoCopyVideoToClipboard = autoCopyVideoToClipboard
+        self.showQuickShelfAfterCapture = showQuickShelfAfterCapture
+        self.autoUploadAfterCapture = autoUploadAfterCapture
         self.filenameTemplate = filenameTemplate
         self.videoCodec = videoCodec
         self.videoFps = videoFps
         self.separateAudioTracks = separateAudioTracks
+        self.showCursorInVideo = showCursorInVideo
         self.systemAudioOn = systemAudioOn
         self.micOn = micOn
         self.replaySeconds = replaySeconds
@@ -123,13 +141,20 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.defaultImageFormat = try c.decodeIfPresent(String.self, forKey: .defaultImageFormat) ?? d.defaultImageFormat
         self.defaultRetinaScale = try c.decodeIfPresent(String.self, forKey: .defaultRetinaScale) ?? d.defaultRetinaScale
         self.includeWindowShadow = try c.decodeIfPresent(Bool.self, forKey: .includeWindowShadow) ?? d.includeWindowShadow
-        self.openInEditorAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .openInEditorAfterCapture) ?? d.openInEditorAfterCapture
+        self.includeCursorInStillCapture = try c.decodeIfPresent(Bool.self, forKey: .includeCursorInStillCapture) ?? d.includeCursorInStillCapture
+        self.playCaptureSound = try c.decodeIfPresent(Bool.self, forKey: .playCaptureSound) ?? d.playCaptureSound
+        let openImg = try c.decodeIfPresent(Bool.self, forKey: .openInEditorAfterCapture) ?? d.openInEditorAfterCapture
+        self.openInEditorAfterCapture = openImg
+        self.openVideoInEditorAfterRecording = try c.decodeIfPresent(Bool.self, forKey: .openVideoInEditorAfterRecording) ?? openImg
         self.autoCopyToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyToClipboard) ?? d.autoCopyToClipboard
         self.autoCopyVideoToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyVideoToClipboard) ?? d.autoCopyVideoToClipboard
+        self.showQuickShelfAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .showQuickShelfAfterCapture) ?? d.showQuickShelfAfterCapture
+        self.autoUploadAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .autoUploadAfterCapture) ?? d.autoUploadAfterCapture
         self.filenameTemplate = try c.decodeIfPresent(String.self, forKey: .filenameTemplate) ?? d.filenameTemplate
         self.videoCodec = try c.decodeIfPresent(String.self, forKey: .videoCodec) ?? d.videoCodec
         self.videoFps = try c.decodeIfPresent(String.self, forKey: .videoFps) ?? d.videoFps
         self.separateAudioTracks = try c.decodeIfPresent(Bool.self, forKey: .separateAudioTracks) ?? d.separateAudioTracks
+        self.showCursorInVideo = try c.decodeIfPresent(Bool.self, forKey: .showCursorInVideo) ?? d.showCursorInVideo
         self.systemAudioOn = try c.decodeIfPresent(Bool.self, forKey: .systemAudioOn) ?? d.systemAudioOn
         self.micOn = try c.decodeIfPresent(Bool.self, forKey: .micOn) ?? d.micOn
         self.replaySeconds = try c.decodeIfPresent(Int.self, forKey: .replaySeconds) ?? d.replaySeconds

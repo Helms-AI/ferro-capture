@@ -367,15 +367,17 @@ public enum HotkeyPreset: String, Codable, Sendable, CaseIterable, Identifiable 
 }
 
 public enum HotkeyAction: String, Codable, Sendable, CaseIterable, Identifiable {
-    // Still Capture (6)
+    // Still Capture (7)
     case captureRegion = "capture_region"
+    case captureRegionImage = "capture_region_image"
     case captureWindow = "capture_window"
     case captureDisplay = "capture_display"
     case captureScroll = "capture_scroll"
     case repeatLastRegion = "repeat_last_region"
     case selfTimerCapture = "self_timer_capture"
-    // Video & Replay (6)
+    // Video & Replay (7)
     case recordVideo = "record_video"
+    case recordRegionVideo = "record_region_video"
     case recordGif = "record_gif"
     case saveReplay = "save_replay"
     case pauseResumeRecord = "pause_resume_record"
@@ -399,9 +401,9 @@ public enum HotkeyAction: String, Codable, Sendable, CaseIterable, Identifiable 
 
     public var category: HotkeyCategory {
         switch self {
-        case .captureRegion, .captureWindow, .captureDisplay, .captureScroll, .repeatLastRegion, .selfTimerCapture:
+        case .captureRegion, .captureRegionImage, .captureWindow, .captureDisplay, .captureScroll, .repeatLastRegion, .selfTimerCapture:
             return .still
-        case .recordVideo, .recordGif, .saveReplay, .pauseResumeRecord, .presenterDraw, .toggleMic:
+        case .recordVideo, .recordRegionVideo, .recordGif, .saveReplay, .pauseResumeRecord, .presenterDraw, .toggleMic:
             return .video
         case .askAiRegion, .grabTextOcr, .decodeQr, .pinClipboard, .rulerColorPicker, .hideDesktopIcons:
             return .tools
@@ -413,12 +415,14 @@ public enum HotkeyAction: String, Codable, Sendable, CaseIterable, Identifiable 
     public var title: String {
         switch self {
         case .captureRegion: return "Capture Region"
+        case .captureRegionImage: return "Capture Region Image"
         case .captureWindow: return "Smart Window"
         case .captureDisplay: return "Fullscreen / Display"
         case .captureScroll: return "Scrolling 2D Capture"
         case .repeatLastRegion: return "Repeat Last Region"
         case .selfTimerCapture: return "Self-Timer Capture"
         case .recordVideo: return "Record Video 4K"
+        case .recordRegionVideo: return "Record Region Video"
         case .recordGif: return "Record GIF / WebP"
         case .saveReplay: return "Save Rolling Replay"
         case .pauseResumeRecord: return "Pause / Resume Recording"

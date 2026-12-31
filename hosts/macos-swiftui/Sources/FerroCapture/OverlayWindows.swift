@@ -208,6 +208,7 @@ final class OverlayWindowManager {
 
     func showRegionCaptureOverlay(
         theme: UiThemeStyle,
+        mode: RegionOverlayMode = .interactive,
         initialRect: CGRect? = nil,
         screenSnapshot: CGImage? = nil,
         onAction: @escaping @MainActor (RegionOverlayAction) -> Void
@@ -235,6 +236,7 @@ final class OverlayWindowManager {
             screenSize: screen.frame.size,
             quartzOrigin: quartzBounds.origin,
             windows: windows,
+            mode: mode,
             initialCursor: initialCursor,
             initialRect: initialRect,
             initialSnapshot: screenSnapshot.flatMap { SnapshotPixelBuffer(cgImage: $0) }
@@ -350,8 +352,8 @@ final class OverlayWindowManager {
                 onAction(.colorCopied(formatted: copied.formatted, formats: copied.formats))
                 return nil
             case kVK_Return, kVK_ANSI_KeypadEnter:
-                if let rect = state.activeQuartzRect() {
-                    onAction(.capture(rect: rect))
+                if let action = state.confirmAction() {
+                    onAction(action)
                 }
                 return nil
             default:
@@ -1195,6 +1197,7 @@ private final class RegionOverlayState {
     let screenSize: CGSize
     let quartzOrigin: CGPoint
     let windows: [WindowDescriptor]
+    let mode: RegionOverlayMode
 
     var machine: RegionSelectionMachine
     var snapshot: SnapshotPixelBuffer?
@@ -1213,6 +1216,7 @@ private final class RegionOverlayState {
         screenSize: CGSize,
         quartzOrigin: CGPoint,
         windows: [WindowDescriptor],
+        mode: RegionOverlayMode = .interactive,
         initialCursor: CGPoint,
         initialRect: CGRect?,
         initialSnapshot: SnapshotPixelBuffer?
@@ -1220,6 +1224,7 @@ private final class RegionOverlayState {
         self.screenSize = screenSize
         self.quartzOrigin = quartzOrigin
         self.windows = windows
+        self.mode = mode
         self.snapshot = initialSnapshot
         self.machine = RegionSelectionMachine(
             screenSize: screenSize,
@@ -1237,6 +1242,16 @@ private final class RegionOverlayState {
             width: max(1, sel.size.width.rounded()),
             height: max(1, sel.size.height.rounded())
         )
+    }
+
+    func immediateCompletionAction() -> RegionOverlayAction? {
+        guard mode.autoCompletesOnDragEnd, let rect = activeQuartzRect() else { return nil }
+        return mode == .instantRecord ? .record(rect: rect) : .capture(rect: rect)
+    }
+
+    func confirmAction() -> RegionOverlayAction? {
+        guard let rect = activeQuartzRect() else { return nil }
+        return mode == .instantRecord ? .record(rect: rect) : .capture(rect: rect)
     }
 
     func cursorQuartzPoint() -> CGPoint {
@@ -1408,6 +1423,9 @@ private struct RegionCaptureOverlayView: View {
                         }
                         .onEnded { _ in
                             state.onDragEnded()
+                            if let immediate = state.immediateCompletionAction() {
+                                onAction(immediate)
+                            }
                         }
                 )
                 .onContinuousHover { phase in
@@ -1425,7 +1443,7 @@ private struct RegionCaptureOverlayView: View {
                         Text(
                             state.windowSnapEnabled
                                 ? "Smart Window Snap Active"
-                                : (isAiming ? "Crosshair Aiming · Click & drag to select region" : "Region Selection Active")
+                                : (isAiming ? state.mode.topHudSubtitle : "Region Selection Active")
                         )
                             .font(.system(size: 12))
                             .foregroundStyle(theme.textSecondary)
@@ -1515,7 +1533,7 @@ private struct RegionCaptureOverlayView: View {
                         }
                     } else if isAiming {
                         HStack(spacing: 10) {
-                            Text("Drag anywhere to select · Space Window · Esc Cancel")
+                            Text(state.mode.aimingHintText)
                                 .font(theme.monoFont(11))
                                 .foregroundStyle(theme.textSecondary)
                             overlayActionButton("Cancel") {

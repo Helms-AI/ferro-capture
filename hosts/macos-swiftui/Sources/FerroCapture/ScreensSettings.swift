@@ -371,13 +371,14 @@ struct SettingsShellScreen: View {
     // MARK: - Tab 2: Capture & Audio
 
     private var captureAudioTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let defaultProviderName = model.providers.first(where: { $0.id == model.defaultProvider })?.displayName ?? "Local Folder"
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Capture & Audio Defaults")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("Configure still format, filename templates, ScreenCaptureKit video encoding, and separate audio tracks.")
+                    Text("Configure still, video, post-capture editor behavior, clipboard, overlay, and AI defaults.")
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textMuted)
                 }
@@ -388,8 +389,8 @@ struct SettingsShellScreen: View {
             }
 
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Still Capture & Naming")
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Still Capture & After Capture")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
@@ -416,9 +417,19 @@ struct SettingsShellScreen: View {
                             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
                     }
                     HStack { Text("Include window shadow").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeWindowShadow) { model.includeWindowShadow.toggle() } }
-                    HStack { Text("Open captures in Studio editor").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openInEditorAfterCapture) { model.openInEditorAfterCapture.toggle() } }
+                    HStack { Text("Include cursor in screenshots").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeCursorInStillCapture) { model.includeCursorInStillCapture.toggle() } }
+                    HStack { Text("Play capture sound").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.playCaptureSound) { model.playCaptureSound.toggle() } }
+                    HStack { Text("Open Image Studio after capturing").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openInEditorAfterCapture) { model.openInEditorAfterCapture.toggle() } }
                     HStack { Text("Auto-copy screenshots to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyToClipboard) { model.autoCopyToClipboard.toggle() } }
-                    HStack { Text("Auto-copy recordings & files to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyVideoToClipboard) { model.autoCopyVideoToClipboard.toggle() } }
+                    HStack { Text("Show Quick-Access shelf after capture").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showQuickShelfAfterCapture) { model.showQuickShelfAfterCapture.toggle() } }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack { Text("Auto-upload to default cloud provider").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoUploadAfterCapture) { model.autoUploadAfterCapture.toggle() } }
+                        if model.defaultProvider == .local {
+                            Text("Select a cloud provider in Storage Providers to auto-upload.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.textMuted)
+                        }
+                    }
 
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
@@ -454,8 +465,8 @@ struct SettingsShellScreen: View {
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Video, Audio & Overlays")
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Video, Audio & After Recording")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
@@ -489,8 +500,104 @@ struct SettingsShellScreen: View {
                         Spacer()
                         FerroDropdown(selection: $model.countdownSeconds, options: [0, 3, 5, 10], label: { $0 == 0 ? "Off" : "\($0) s" }, minWidth: 140, height: 28)
                     }
+                    HStack { Text("Open Video Studio after recording").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openVideoInEditorAfterRecording) { model.openVideoInEditorAfterRecording.toggle() } }
+                    HStack { Text("Auto-copy recordings to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyVideoToClipboard) { model.autoCopyVideoToClipboard.toggle() } }
+                    HStack { Text("Record system audio by default").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.systemAudioOn) { model.systemAudioOn.toggle() } }
+                    HStack { Text("Record microphone by default").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.micOn) { model.setMicrophoneEnabled(!model.micOn) } }
                     HStack { Text("Separate system & mic tracks").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.separateAudioTracks) { model.separateAudioTracks.toggle() } }
+                    HStack { Text("Show cursor in video recordings").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showCursorInVideo) { model.showCursorInVideo.toggle() } }
                     HStack { Text("Hide desktop icons on capture").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.hideDesktopIcons) { model.toggleHideDesktopIcons() } }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Video Studio & Overlays")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    HStack {
+                        Text("Export Format").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        FerroDropdown(
+                            selection: $model.videoExportFormat,
+                            options: ["MP4 · H.264 Hardware", "MOV · HEVC 10-bit", "Smart GIF · Palette"],
+                            label: { $0 },
+                            minWidth: 170,
+                            height: 28
+                        )
+                    }
+                    HStack {
+                        Text("Size Target").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        FerroDropdown(
+                            selection: $model.videoSizeTarget,
+                            options: ["GitHub ≤ 10 MB", "Discord ≤ 25 MB", "Original Quality"],
+                            label: { $0 },
+                            minWidth: 170,
+                            height: 28
+                        )
+                    }
+                    HStack {
+                        Text("Webcam Layout").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        FerroDropdown(
+                            selection: $model.videoWebcamLayout,
+                            options: ["Circle · Bottom Right", "Rounded · Bottom Left", "Hidden"],
+                            label: { $0 },
+                            minWidth: 170,
+                            height: 28
+                        )
+                    }
+                    HStack { Text("Auto-zoom on click").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoAutoZoom) { model.videoAutoZoom.toggle() } }
+                    HStack { Text("Cursor motion blur").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoMotionBlur) { model.videoMotionBlur.toggle() } }
+                    HStack { Text("Click ripples & keys HUD").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoClickRipples) { model.videoClickRipples.toggle() } }
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("Cursor Smoothing").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            Spacer()
+                            Text("\(Int((model.videoCursorSmoothing * 100).rounded()))%").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
+                        }
+                        FerroSlider(value: $model.videoCursorSmoothing, in: 0...1)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("AI Studio & Privacy Defaults")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    HStack { Text("Offline-only AI mode").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiOfflineOnly) { model.aiOfflineOnly.toggle() } }
+                    HStack { Text("Require approval before applying AI proposals").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiProposeMode) { model.aiProposeMode.toggle() } }
+
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    HStack {
+                        Text("Default Storage").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        Text(defaultProviderName)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.textPrimary)
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        Text("Vault Location").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer(minLength: 8)
+                        Text(model.localVaultPathDisplay)
+                            .font(theme.monoFont(11))
+                            .foregroundStyle(theme.textMuted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
