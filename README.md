@@ -35,17 +35,17 @@ Copy `plugger.lock.example` to `plugger.lock` (pointing `<FERRO_UI_ROOT>` at you
 
 ```sh
 # macOS arm64 executable
-/Users/ryan/GitHub/helms-ai/ferro/ferro/target/release/ferro \
+/Users/ryan/GitHub/helms-ai/ferro/target/release/ferro \
   build --plugger plugger.lock --target macos-arm64 \
   src/main.ferro -o .build/ferro-capture-core
 
 # Linux aarch64 ELF object
-/Users/ryan/GitHub/helms-ai/ferro/ferro/target/release/ferro \
+/Users/ryan/GitHub/helms-ai/ferro/target/release/ferro \
   build --plugger plugger.lock --target linux-aarch64 \
   src/main.ferro -o .build/ferro-capture-core-linux.o
 
 # Windows x86_64 COFF object
-/Users/ryan/GitHub/helms-ai/ferro/ferro/target/release/ferro \
+/Users/ryan/GitHub/helms-ai/ferro/target/release/ferro \
   build --plugger plugger.lock --target windows-x86_64 \
   src/main.ferro -o .build/ferro-capture-core-win64.obj
 ```
