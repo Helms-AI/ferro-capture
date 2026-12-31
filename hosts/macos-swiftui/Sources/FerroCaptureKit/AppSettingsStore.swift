@@ -468,6 +468,10 @@ public enum CaptureClipboard {
             if let img = NSImage(contentsOf: url) ?? NSImage(data: data),
                let tiff = img.tiffRepresentation {
                 item.setData(tiff, forType: .tiff)
+                if let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:]) {
+                    item.setData(png, forType: .png)
+                }
             }
             if lowerExt == "gif" {
                 item.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier))
