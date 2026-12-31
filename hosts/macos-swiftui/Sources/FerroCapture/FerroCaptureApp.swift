@@ -1,4 +1,5 @@
 import AppKit
+import FerroCaptureKit
 import SwiftUI
 
 @MainActor
@@ -57,6 +58,9 @@ struct FerroCaptureApp: App {
                         trayController = tray
                         model.onTrayStateChanged = { [weak tray] in
                             tray?.rebuildMenu()
+                        }
+                        model.onRecordingTick = { [weak tray] in
+                            tray?.updateStatusButtonForRecordingTick()
                         }
                         model.onPrepareRelaunch = { [weak tray] in
                             tray?.prepareForTermination()
@@ -338,13 +342,36 @@ struct FerroCaptureRootShell: View {
 
                     Spacer(minLength: 12)
 
-                    // Trailing Utility Cluster: Vault status + ◆ AI + New Capture (always mounted) + Settings
+                    // Trailing Utility Cluster: Vault status / Stop Recording + ◆ AI + New Capture (always mounted) + Settings
                     HStack(spacing: 8) {
-                        FerroStatusLabel(
-                            text: model.isRecording ? "Recording" : "Local · \(model.vaultEntries.count) items",
-                            color: model.isRecording ? theme.accent : theme.success
-                        )
-                        .fixedSize()
+                        if model.isRecording {
+                            Button { model.toggleRecordingState() } label: {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(model.isRecordingPaused ? theme.warning : theme.accent)
+                                        .frame(width: 7, height: 7)
+                                    Text("Stop · \(RecordingFrameGeometry.formatElapsed(model.recordingElapsedSec))")
+                                        .font(theme.monoFont(11.5))
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(theme.textPrimary)
+                                        .monospacedDigit()
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill((model.isRecordingPaused ? theme.warning : theme.accent).opacity(0.16)))
+                                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(model.isRecordingPaused ? theme.warning : theme.accent, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .fixedSize()
+                            .accessibilityLabel("Stop Recording")
+                            .accessibilityIdentifier("topbar.stop_recording")
+                        } else {
+                            FerroStatusLabel(
+                                text: "Local · \(model.vaultEntries.count) items",
+                                color: theme.success
+                            )
+                            .fixedSize()
+                        }
 
                         Button { model.navigate("ai_studio") } label: {
                             HStack(spacing: 5) {

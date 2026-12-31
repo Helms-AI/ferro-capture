@@ -92,8 +92,10 @@ final class FerroCaptureAppModel {
     var countdownSeconds: Int = 3 { didSet { persistSettingsIfReady() } }
     var hideDesktopIcons: Bool = true { didSet { persistSettingsIfReady() } }
     var isRecording: Bool = false
+    var isRecordingPaused: Bool = false
     var recordingElapsedSec: Double = 0
     private var recordingTimerTask: Task<Void, Never>?
+    var onRecordingTick: (@MainActor () -> Void)?
 
     // Capture & Audio Defaults
     var defaultImageFormat: String = "PNG" { didSet { persistSettingsIfReady() } }
@@ -1676,13 +1678,24 @@ final class FerroCaptureAppModel {
         statusNotice = "Reset Capture & Audio defaults"
     }
 
+    func toggleRecordingPause() {
+        guard isRecording else { return }
+        isRecordingPaused = recorder.togglePause()
+        overlays.updateRecordingOverlay(elapsedSec: recordingElapsedSec, isPaused: isRecordingPaused)
+        statusNotice = isRecordingPaused ? "Recording paused" : "Recording resumed"
+        onRecordingTick?()
+        onTrayStateChanged?()
+    }
+
     func toggleRecordingState() {
         if isRecording {
             isRecording = false
+            isRecordingPaused = false
             recordingTimerTask?.cancel()
             recordingTimerTask = nil
             recorder.setCursorEventHandler(nil)
             overlays.dismissRecordingHuds()
+            onRecordingTick?()
             sendCoreCommand(#"{"op":"toggle","id":"recording_active"}"#)
             let vaultRef = vault
             Task { [weak self] in
@@ -1751,8 +1764,21 @@ final class FerroCaptureAppModel {
         if case .region(let rect, _) = target {
             lastCapturedRegionRect = rect
         }
+        let resolvedTarget = target ?? .display(displayID: nil)
         isRecording = true
+        isRecordingPaused = false
         recordingElapsedSec = 0
+        let excludedWindowNumbers = overlays.showRecordingOverlays(
+            target: resolvedTarget,
+            theme: theme,
+            onTogglePause: { [weak self] in
+                self?.toggleRecordingPause()
+            },
+            onStop: { [weak self] in
+                self?.toggleRecordingState()
+            }
+        )
+        onRecordingTick?()
         if videoClickRipples {
             recorder.setCursorEventHandler { [weak self] event in
                 Task { @MainActor in
@@ -1792,8 +1818,9 @@ final class FerroCaptureAppModel {
                 captureSystemAudio: systemAudioOn,
                 captureMic: micOn,
                 separateAudioTracks: separateAudioTracks,
-                target: target ?? .display(displayID: nil),
-                replayWindow: window
+                target: resolvedTarget,
+                replayWindow: window,
+                excludedWindowNumbers: excludedWindowNumbers
             )
             Task { [weak self] in
                 do {
@@ -1804,10 +1831,12 @@ final class FerroCaptureAppModel {
                 } catch {
                     await MainActor.run {
                         self?.isRecording = false
+                        self?.isRecordingPaused = false
                         self?.recordingTimerTask?.cancel()
                         self?.recordingTimerTask = nil
                         self?.recorder.setCursorEventHandler(nil)
                         self?.overlays.dismissRecordingHuds()
+                        self?.onRecordingTick?()
                         self?.statusNotice = error.localizedDescription
                         self?.onTrayStateChanged?()
                     }
@@ -1820,6 +1849,11 @@ final class FerroCaptureAppModel {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self, self.isRecording else { break }
                 self.recordingElapsedSec = self.recorder.elapsedSeconds()
+                self.overlays.updateRecordingOverlay(
+                    elapsedSec: self.recordingElapsedSec,
+                    isPaused: self.isRecordingPaused
+                )
+                self.onRecordingTick?()
             }
         }
         onTrayStateChanged?()
