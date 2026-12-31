@@ -101,13 +101,19 @@ final class FerroCaptureAppModel {
     var defaultImageFormat: String = "PNG" { didSet { persistSettingsIfReady() } }
     var defaultRetinaScale: String = "2×" { didSet { persistSettingsIfReady() } }
     var includeWindowShadow: Bool = true { didSet { persistSettingsIfReady() } }
+    var includeCursorInStillCapture: Bool = false { didSet { persistSettingsIfReady() } }
+    var playCaptureSound: Bool = false { didSet { persistSettingsIfReady() } }
     var openInEditorAfterCapture: Bool = true { didSet { persistSettingsIfReady() } }
+    var openVideoInEditorAfterRecording: Bool = true { didSet { persistSettingsIfReady() } }
     var autoCopyToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
     var autoCopyVideoToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
+    var showQuickShelfAfterCapture: Bool = true { didSet { persistSettingsIfReady() } }
+    var autoUploadAfterCapture: Bool = false { didSet { persistSettingsIfReady() } }
     var filenameTemplate: String = "{date}_{time}_{app}.{ext}" { didSet { persistSettingsIfReady() } }
     var videoCodec: String = "H.264 Hardware" { didSet { persistSettingsIfReady() } }
     var videoFps: String = "60 fps" { didSet { persistSettingsIfReady() } }
     var separateAudioTracks: Bool = true { didSet { persistSettingsIfReady() } }
+    var showCursorInVideo: Bool = true { didSet { persistSettingsIfReady() } }
     var defaultEditorStatus: DefaultEditorStatus = DefaultImageEditorService.currentStatus()
     var isSettingDefaultEditor: Bool = false
     var macPermissions: [MacPermissionStatus] = MacPermissionsService.allStatuses()
@@ -382,13 +388,19 @@ final class FerroCaptureAppModel {
         self.defaultImageFormat = saved.defaultImageFormat
         self.defaultRetinaScale = saved.defaultRetinaScale
         self.includeWindowShadow = saved.includeWindowShadow
+        self.includeCursorInStillCapture = saved.includeCursorInStillCapture
+        self.playCaptureSound = saved.playCaptureSound
         self.openInEditorAfterCapture = saved.openInEditorAfterCapture
+        self.openVideoInEditorAfterRecording = saved.openVideoInEditorAfterRecording
         self.autoCopyToClipboard = saved.autoCopyToClipboard
         self.autoCopyVideoToClipboard = saved.autoCopyVideoToClipboard
+        self.showQuickShelfAfterCapture = saved.showQuickShelfAfterCapture
+        self.autoUploadAfterCapture = saved.autoUploadAfterCapture
         self.filenameTemplate = saved.filenameTemplate
         self.videoCodec = saved.videoCodec
         self.videoFps = saved.videoFps
         self.separateAudioTracks = saved.separateAudioTracks
+        self.showCursorInVideo = saved.showCursorInVideo
         self.systemAudioOn = saved.systemAudioOn
         let micState = MacPermissionsService.currentState(for: .microphone)
         self.micOn = (saved.micOn && micState != .denied && micState != .restricted)
@@ -894,13 +906,19 @@ final class FerroCaptureAppModel {
             defaultImageFormat: defaultImageFormat,
             defaultRetinaScale: defaultRetinaScale,
             includeWindowShadow: includeWindowShadow,
+            includeCursorInStillCapture: includeCursorInStillCapture,
+            playCaptureSound: playCaptureSound,
             openInEditorAfterCapture: openInEditorAfterCapture,
+            openVideoInEditorAfterRecording: openVideoInEditorAfterRecording,
             autoCopyToClipboard: autoCopyToClipboard,
             autoCopyVideoToClipboard: autoCopyVideoToClipboard,
+            showQuickShelfAfterCapture: showQuickShelfAfterCapture,
+            autoUploadAfterCapture: autoUploadAfterCapture,
             filenameTemplate: filenameTemplate,
             videoCodec: videoCodec,
             videoFps: videoFps,
             separateAudioTracks: separateAudioTracks,
+            showCursorInVideo: showCursorInVideo,
             systemAudioOn: systemAudioOn,
             micOn: micOn,
             replaySeconds: replaySeconds,
@@ -1020,6 +1038,8 @@ final class FerroCaptureAppModel {
         let formatLabel = defaultImageFormat
         let scaleLabel = defaultRetinaScale
         let includeShadow = includeWindowShadow
+        let includeCursor = includeCursorInStillCapture
+        let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
         let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-capture-\(UUID().uuidString).png")
@@ -1034,7 +1054,9 @@ final class FerroCaptureAppModel {
                     try CaptureEngine.runScreenCapture(
                         outputURL: tempURL,
                         mode: mode,
-                        includeWindowShadow: includeShadow
+                        includeWindowShadow: includeShadow,
+                        includeCursor: includeCursor,
+                        playSound: playSound
                     )
                     return try CaptureDefaultsProcessor.finalizeCapture(
                         tempPNGURL: tempURL,
@@ -1084,6 +1106,7 @@ final class FerroCaptureAppModel {
                 }.value
                 self.vaultEntries = indexed.refreshed
                 self.presentQuickShelf(for: indexed.entry)
+                self.autoUploadIfEnabled(entry: indexed.entry)
                 self.onTrayStateChanged?()
             } catch {
                 try? FileManager.default.removeItem(at: tempURL)
@@ -1093,16 +1116,26 @@ final class FerroCaptureAppModel {
     }
 
     func openInteractiveRegionCapture(
+        mode: RegionOverlayMode = .interactive,
         initialRect: CGRect? = nil,
         onCustomAction: ((RegionOverlayAction) -> Void)? = nil
     ) {
-        guard ensurePermissions(for: .stillCapture, actionTitle: "Region Capture") else { return }
+        let operation: CaptureOperationKind = mode == .instantRecord ? .videoRecord(includeMic: micOn) : .stillCapture
+        let actionTitle: String = {
+            switch mode {
+            case .interactive: return "Region Capture"
+            case .instantImage: return "Capture Region Image"
+            case .instantRecord: return "Record Region Video"
+            }
+        }()
+        guard ensurePermissions(for: operation, actionTitle: actionTitle) else { return }
         Task { [weak self] in
             let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
             await MainActor.run {
                 guard let self else { return }
                 self.overlays.showRegionCaptureOverlay(
                     theme: self.theme,
+                    mode: mode,
                     initialRect: initialRect,
                     screenSnapshot: snapshot
                 ) { [weak self] action in
@@ -1169,6 +1202,8 @@ final class FerroCaptureAppModel {
         let formatLabel = defaultImageFormat
         let scaleLabel = defaultRetinaScale
         let includeShadow = includeWindowShadow
+        let includeCursor = includeCursorInStillCapture
+        let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
         let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-region-\(UUID().uuidString).png")
@@ -1185,7 +1220,9 @@ final class FerroCaptureAppModel {
                     try CaptureEngine.captureRegionToFile(
                         rect: rect,
                         outputURL: tempURL,
-                        includeWindowShadow: includeShadow
+                        includeWindowShadow: includeShadow,
+                        includeCursor: includeCursor,
+                        playSound: playSound
                     )
                     return try CaptureDefaultsProcessor.finalizeCapture(
                         tempPNGURL: tempURL,
@@ -1259,6 +1296,9 @@ final class FerroCaptureAppModel {
                 } else {
                     self.presentQuickShelf(for: indexed.entry)
                 }
+                if !runOcr {
+                    self.autoUploadIfEnabled(entry: indexed.entry)
+                }
                 self.onTrayStateChanged?()
             } catch {
                 try? FileManager.default.removeItem(at: tempURL)
@@ -1268,6 +1308,7 @@ final class FerroCaptureAppModel {
     }
 
     private func presentQuickShelf(for entry: VaultEntry) {
+        guard showQuickShelfAfterCapture else { return }
         let fileURL = entry.filePath.map { URL(fileURLWithPath: $0) }
         overlays.showQuickShelf(
             fileURL: fileURL,
@@ -1283,6 +1324,11 @@ final class FerroCaptureAppModel {
             onAnnotate: { [weak self] in self?.openEntryInStudio(entry) },
             onUpload: { [weak self] pid in self?.uploadVaultEntry(entry, to: pid) }
         )
+    }
+
+    private func autoUploadIfEnabled(entry: VaultEntry) {
+        guard autoUploadAfterCapture, defaultProvider != .local, !isProviderComingSoon(defaultProvider) else { return }
+        uploadVaultEntry(entry, to: defaultProvider)
     }
 
     func triggerScrollStitch() {
@@ -1491,6 +1537,7 @@ final class FerroCaptureAppModel {
                 }.value
                 self.vaultEntries = indexed.1
                 self.presentQuickShelf(for: indexed.0)
+                self.autoUploadIfEnabled(entry: indexed.0)
                 self.onTrayStateChanged?()
             } catch {
                 self?.overlays.dismissScrollingCaptureHud()
@@ -1519,11 +1566,12 @@ final class FerroCaptureAppModel {
         replaySeconds = seconds
         let window: RollingReplayWindow = seconds <= 30 ? .sec30 : (seconds >= 120 ? .sec120 : .sec60)
         recorder.setReplayWindow(window)
+        let showCursor = showCursorInVideo
         let rec = recorder
         Task { [weak self] in
             do {
                 try await rec.startReplayMonitoring(
-                    config: RecorderConfig(fps: 10, captureSystemAudio: false, captureMic: false, replayWindow: window)
+                    config: RecorderConfig(fps: 10, captureSystemAudio: false, captureMic: false, replayWindow: window, showCursor: showCursor)
                 )
                 await MainActor.run {
                     self?.statusNotice = "Rolling replay monitoring active (\(window.displayName))"
@@ -1600,6 +1648,7 @@ final class FerroCaptureAppModel {
                     }
                     self.statusNotice = "Saved \(name) (\(CaptureEngine.formatByteCount(gif.byteCount)) · \(preset.label))"
                     self.presentQuickShelf(for: entry)
+                    self.autoUploadIfEnabled(entry: entry)
                     self.onTrayStateChanged?()
                 }
             } catch {
@@ -1644,11 +1693,13 @@ final class FerroCaptureAppModel {
                     if self.autoCopyVideoToClipboard {
                         CaptureClipboard.writeVideoFile(url: result.fileURL)
                     }
-                    if self.openInEditorAfterCapture {
+                    if self.openVideoInEditorAfterRecording {
                         self.openVideoInStudio(url: result.fileURL)
                     } else if let path = entry.filePath {
                         self.activeVideoURL = URL(fileURLWithPath: path)
                     }
+                    self.presentQuickShelf(for: entry)
+                    self.autoUploadIfEnabled(entry: entry)
                     self.statusNotice = "Saved \(result.fileURL.lastPathComponent) (\(CaptureEngine.formatByteCount(Int(result.byteCount))))"
                     self.onTrayStateChanged?()
                 }
@@ -1680,16 +1731,32 @@ final class FerroCaptureAppModel {
         defaultImageFormat = "PNG"
         defaultRetinaScale = "2×"
         includeWindowShadow = true
+        includeCursorInStillCapture = false
+        playCaptureSound = false
         openInEditorAfterCapture = true
+        openVideoInEditorAfterRecording = true
         autoCopyToClipboard = true
         autoCopyVideoToClipboard = true
+        showQuickShelfAfterCapture = true
+        autoUploadAfterCapture = false
         filenameTemplate = "{date}_{time}_{app}.{ext}"
         videoCodec = "H.264 Hardware"
         videoFps = "60 fps"
         separateAudioTracks = true
+        showCursorInVideo = true
+        systemAudioOn = true
         replaySeconds = 60
         countdownSeconds = 3
         hideDesktopIcons = true
+        videoAutoZoom = true
+        videoMotionBlur = true
+        videoClickRipples = false
+        videoCursorSmoothing = 0.78
+        videoWebcamLayout = "Circle · Bottom Right"
+        videoExportFormat = "MP4 · H.264 Hardware"
+        videoSizeTarget = "GitHub ≤ 10 MB"
+        aiOfflineOnly = true
+        aiProposeMode = true
         persistSettingsIfReady()
         statusNotice = "Reset Capture & Audio defaults"
     }
@@ -1735,7 +1802,7 @@ final class FerroCaptureAppModel {
                         if self.autoCopyVideoToClipboard {
                             CaptureClipboard.writeVideoFile(url: result.fileURL)
                         }
-                        if self.openInEditorAfterCapture {
+                        if self.openVideoInEditorAfterRecording {
                             self.openVideoInStudio(url: result.fileURL)
                         } else {
                             self.activeVideoURL = result.fileURL
@@ -1743,6 +1810,10 @@ final class FerroCaptureAppModel {
                             self.loadWaveformPeaks(for: result.fileURL)
                         }
                         self.videoZoomKeyframes = kfs.map { String(format: "%.1f× Click", $0.zoomFactor) }
+                        if let entry {
+                            self.presentQuickShelf(for: entry)
+                            self.autoUploadIfEnabled(entry: entry)
+                        }
                         self.statusNotice = "Saved \(entry?.fileName ?? result.fileURL.lastPathComponent) (\(CaptureEngine.formatByteCount(Int(result.byteCount))))"
                         self.onTrayStateChanged?()
                     }
@@ -1836,6 +1907,7 @@ final class FerroCaptureAppModel {
                 separateAudioTracks: separateAudioTracks,
                 target: resolvedTarget,
                 replayWindow: window,
+                showCursor: showCursorInVideo,
                 excludedWindowNumbers: excludedWindowNumbers
             )
             Task { [weak self] in

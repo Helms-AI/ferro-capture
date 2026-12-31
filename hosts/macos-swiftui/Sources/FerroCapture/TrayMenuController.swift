@@ -252,7 +252,7 @@ private final class AuditLogFileWatcher: @unchecked Sendable {
 
 /// Persistent macOS `NSStatusItem` displaying the FerroCapture viewfinder glyph,
 /// categorized menu (`Open FerroCapture` + every capture/video/tool/pipeline action),
-/// and ownership of `GlobalHotkeyManager` registering all 23 global Carbon shortcuts.
+/// and ownership of `GlobalHotkeyManager` registering all 25 global Carbon shortcuts.
 @MainActor
 final class TrayMenuController: NSObject {
     static let didEnterTrayIdleNotification = Notification.Name("ai.ferrocapture.didEnterTrayIdle")
@@ -267,7 +267,7 @@ final class TrayMenuController: NSObject {
     private var pulseGeneration: UInt64 = 0
     private var isPulsing = false
 
-    /// Global Carbon hotkey manager registering all 23 `HotkeyAction` bindings.
+    /// Global Carbon hotkey manager registering all 25 `HotkeyAction` bindings.
     let hotkeyManager: GlobalHotkeyManager
 
     init(model: FerroCaptureAppModel, openMainWindow: @escaping () -> Void) {
@@ -457,15 +457,19 @@ final class TrayMenuController: NSObject {
     }
 
     /// Triggers the interactive full-screen Region Capture overlay and routes its action cleanly.
-    func presentRegionCaptureOverlay(actionTitle: String = "Region Capture") {
+    func presentRegionCaptureOverlay(
+        mode: RegionOverlayMode = .interactive,
+        actionTitle: String = "Region Capture"
+    ) {
         guard let model else { return }
-        guard model.ensurePermissions(for: .stillCapture, actionTitle: actionTitle) else { return }
-        model.openInteractiveRegionCapture(initialRect: nil) { [weak self] action in
+        let operation: CaptureOperationKind = mode == .instantRecord ? .videoRecord(includeMic: model.micOn) : .stillCapture
+        guard model.ensurePermissions(for: operation, actionTitle: actionTitle) else { return }
+        model.openInteractiveRegionCapture(mode: mode, initialRect: nil) { [weak self] action in
             self?.handleRegionOverlayAction(action)
         }
     }
 
-    /// Routes any of the 23 global `HotkeyAction` triggers through the same canonical dispatcher as tray menu items.
+    /// Routes any of the 25 global `HotkeyAction` triggers through the same canonical dispatcher as tray menu items.
     func handleHotkeyAction(_ action: HotkeyAction) {
         dispatchAction(id: action.rawValue, label: action.title)
     }
@@ -516,7 +520,15 @@ final class TrayMenuController: NSObject {
         case "open_permissions":
             model.openPermissionsSheet()
         case "capture_region":
-            presentRegionCaptureOverlay(actionTitle: "Region Capture")
+            presentRegionCaptureOverlay(mode: .interactive, actionTitle: "Region Capture")
+        case "capture_region_image":
+            presentRegionCaptureOverlay(mode: .instantImage, actionTitle: "Capture Region Image")
+        case "record_region_video":
+            if model.isRecording {
+                model.toggleRecordingState()
+            } else {
+                presentRegionCaptureOverlay(mode: .instantRecord, actionTitle: "Record Region Video")
+            }
         case "capture_window":
             model.triggerCapture(mode: "window")
         case "capture_display":
@@ -614,7 +626,7 @@ final class TrayMenuController: NSObject {
             model.captureRegionRect(rect, runOcr: false, pinResult: false)
         case .record(let rect):
             lastRegionRect = rect
-            model.startRecordingTarget(.region(rect, displayID: nil), skipCountdown: true)
+            model.startRecordingTarget(.region(rect, displayID: nil))
         case .gif(let rect):
             lastRegionRect = rect
             model.captureRegionGif(rect: rect)

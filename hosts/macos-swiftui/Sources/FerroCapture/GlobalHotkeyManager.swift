@@ -4,7 +4,7 @@ import FerroCaptureKit
 import os
 import SwiftUI
 
-/// Registers and dispatches all 23 `HotkeyAction` bindings via Carbon (`RegisterEventHotKey`),
+/// Registers and dispatches all 25 `HotkeyAction` bindings via Carbon (`RegisterEventHotKey`),
 /// plus a live local keystroke capture monitor for Settings keycap rebinding (`Esc` cancels).
 @MainActor
 public final class GlobalHotkeyManager {

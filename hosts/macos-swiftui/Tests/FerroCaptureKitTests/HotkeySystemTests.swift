@@ -168,7 +168,7 @@ final class HotkeySystemTests: XCTestCase {
             PipelineDefinition(id: "quick-ocr-clipboard", name: "Quick OCR", enabled: true, steps: ["Capture Region"], shortcut: "⇧⌘O"),
         ]
 
-        // 22 built-in + 2 registered pipelines (where share-safe-capture mirrors .runPipelineSafeShare) = 23
+        // 24 built-in + 2 registered pipelines (where share-safe-capture mirrors .runPipelineSafeShare) = 25
         let pipeStatesFull: [String: HotkeyRegistrationState] = [
             "share-safe-capture": .registered,
             "ai-pipe": .registered,
@@ -181,10 +181,10 @@ final class HotkeySystemTests: XCTestCase {
                 pipelines: pipelines,
                 safeShareShortcut: safeShareShortcut
             ),
-            23
+            25
         )
 
-        // When pipelineStates is empty, never subtract 1 for share-safe-capture (must be 22, not 21!)
+        // When pipelineStates is empty, never subtract 1 for share-safe-capture (must be 24, not 23!)
         XCTAssertEqual(
             HotkeyRegistry.countActiveGlobalBindings(
                 actionStates: actionStates,
@@ -192,10 +192,10 @@ final class HotkeySystemTests: XCTestCase {
                 pipelines: pipelines,
                 safeShareShortcut: safeShareShortcut
             ),
-            22
+            24
         )
 
-        // 22 built-in + 1 duplicate pipeline (and no separate ai-pipe) = 22
+        // 24 built-in + 1 duplicate pipeline (and no separate ai-pipe) = 24
         let pipeStatesDupOnly: [String: HotkeyRegistrationState] = [
             "share-safe-capture": .registered,
             "quick-ocr-clipboard": .duplicateConflict,
@@ -207,7 +207,7 @@ final class HotkeySystemTests: XCTestCase {
                 pipelines: pipelines,
                 safeShareShortcut: safeShareShortcut
             ),
-            22
+            24
         )
     }
 
@@ -248,5 +248,57 @@ final class HotkeySystemTests: XCTestCase {
         var restored = HotkeyRegistry(preset: .ferro)
         restored.restore(from: profile)
         XCTAssertEqual(restored.shortcut(for: .captureRegion), "⌘R")
+    }
+
+    func testDedicatedRegionImageAndRecordHotkeysAcrossPresetsTrayAndPersistence() {
+        XCTAssertEqual(HotkeyAction.captureRegionImage.rawValue, "capture_region_image")
+        XCTAssertEqual(HotkeyAction.captureRegionImage.category, .still)
+        XCTAssertEqual(HotkeyAction.captureRegionImage.title, "Capture Region Image")
+
+        XCTAssertEqual(HotkeyAction.recordRegionVideo.rawValue, "record_region_video")
+        XCTAssertEqual(HotkeyAction.recordRegionVideo.category, .video)
+        XCTAssertEqual(HotkeyAction.recordRegionVideo.title, "Record Region Video")
+
+        for preset in HotkeyPreset.allCases {
+            let registry = HotkeyRegistry(preset: preset)
+            XCTAssertEqual(registry.bindings.count, 25, "Preset \(preset) missing dedicated region bindings")
+            XCTAssertEqual(registry.shortcut(for: .captureRegionImage), "⌥⌘4")
+            XCTAssertEqual(registry.shortcut(for: .recordRegionVideo), "⌥⌘5")
+            XCTAssertTrue(registry.detectConflicts().isEmpty, "Preset \(preset) has conflicts: \(registry.detectConflicts())")
+            let pipeConflicts = registry.detectPipelineConflicts(pipelines: PipelineDefinition.defaultPipelines)
+            let newActionConflicts = pipeConflicts.filter {
+                $0.actions.contains(.captureRegionImage) || $0.actions.contains(.recordRegionVideo)
+            }
+            XCTAssertTrue(newActionConflicts.isEmpty, "Preset \(preset) new region actions conflict with default pipelines: \(newActionConflicts)")
+            if preset != .cleanShot {
+                XCTAssertTrue(pipeConflicts.isEmpty, "Preset \(preset) conflicts with default pipelines: \(pipeConflicts)")
+            }
+        }
+
+        var registry = HotkeyRegistry(preset: .ferro)
+        let sections = registry.buildTrayMenu(
+            defaultProviderName: "Local Folder",
+            replaySeconds: 60,
+            isRecording: false,
+            hideDesktopIcons: false,
+            recentCount: 0
+        )
+        let stillItems = sections.first { $0.id == "still" }?.items ?? []
+        let videoItems = sections.first { $0.id == "video" }?.items ?? []
+        XCTAssertEqual(stillItems.first { $0.id == "capture_region_image" }?.shortcut, "⌥⌘4")
+        XCTAssertEqual(videoItems.first { $0.id == "record_region_video" }?.shortcut, "⌥⌘5")
+
+        registry.updateBinding(action: .captureRegionImage, shortcut: "⌘R")
+        registry.updateBinding(action: .recordRegionVideo, shortcut: "⇧⌘R")
+        XCTAssertEqual(registry.shortcut(for: .captureRegionImage), "⌘R")
+        XCTAssertEqual(registry.shortcut(for: .recordRegionVideo), "⇧⌘R")
+        registry.clearBinding(action: .recordRegionVideo)
+        XCTAssertEqual(registry.shortcut(for: .recordRegionVideo), "")
+
+        let profile = PersistedHotkeyProfile(preset: registry.preset, bindings: registry.bindings)
+        var restored = HotkeyRegistry(preset: .ferro)
+        restored.restore(from: profile)
+        XCTAssertEqual(restored.shortcut(for: .captureRegionImage), "⌘R")
+        XCTAssertEqual(restored.shortcut(for: .recordRegionVideo), "")
     }
 }

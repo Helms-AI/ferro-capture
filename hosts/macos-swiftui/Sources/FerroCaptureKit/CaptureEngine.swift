@@ -158,7 +158,9 @@ public enum CaptureEngine {
     public static func captureRegionToFile(
         rect: CGRect,
         outputURL: URL,
-        includeWindowShadow: Bool = true
+        includeWindowShadow: Bool = true,
+        includeCursor: Bool = false,
+        playSound: Bool = false
     ) throws {
         let std = rect.standardized
         let x = Int(std.origin.x.rounded())
@@ -173,7 +175,9 @@ public enum CaptureEngine {
             outputURL: outputURL,
             mode: "region",
             region: "\(x),\(y),\(w),\(h)",
-            includeWindowShadow: includeWindowShadow
+            includeWindowShadow: includeWindowShadow,
+            includeCursor: includeCursor,
+            playSound: playSound
         )
     }
 
@@ -290,9 +294,18 @@ public enum CaptureEngine {
         mode: String,
         region: String? = nil,
         windowId: Int? = nil,
-        includeWindowShadow: Bool = true
+        includeWindowShadow: Bool = true,
+        includeCursor: Bool = false,
+        playSound: Bool = false
     ) -> [String] {
-        var args = ["-x", "-t", "png"]
+        var args: [String] = []
+        if !playSound {
+            args.append("-x")
+        }
+        args.append(contentsOf: ["-t", "png"])
+        if includeCursor {
+            args.append("-C")
+        }
         if mode == "window" && !includeWindowShadow {
             args.append("-o")
         }
@@ -315,7 +328,9 @@ public enum CaptureEngine {
         mode: String,
         region: String? = nil,
         windowId: Int? = nil,
-        includeWindowShadow: Bool = true
+        includeWindowShadow: Bool = true,
+        includeCursor: Bool = false,
+        playSound: Bool = false
     ) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -324,7 +339,9 @@ public enum CaptureEngine {
             mode: mode,
             region: region,
             windowId: windowId,
-            includeWindowShadow: includeWindowShadow
+            includeWindowShadow: includeWindowShadow,
+            includeCursor: includeCursor,
+            playSound: playSound
         )
         try proc.run()
         proc.waitUntilExit()
