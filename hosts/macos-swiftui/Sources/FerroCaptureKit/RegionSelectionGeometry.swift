@@ -9,11 +9,13 @@ public enum RegionOverlayMode: String, Codable, Sendable, Equatable {
     case instantImage
     /// Drag-release immediately begins recording the selected region.
     case instantRecord
+    /// Hover + click captures a single window directly via ScreenCaptureKit.
+    case instantWindow
 
     public var autoCompletesOnDragEnd: Bool {
         switch self {
         case .interactive: return false
-        case .instantImage, .instantRecord: return true
+        case .instantImage, .instantRecord, .instantWindow: return true
         }
     }
 
@@ -25,6 +27,8 @@ public enum RegionOverlayMode: String, Codable, Sendable, Equatable {
             return "Region Image · Drag & release to capture immediately"
         case .instantRecord:
             return "Region Recording · Drag & release to record immediately"
+        case .instantWindow:
+            return "Smart Window · Hover a window & click to capture"
         }
     }
 
@@ -36,6 +40,8 @@ public enum RegionOverlayMode: String, Codable, Sendable, Equatable {
             return "Drag to capture image · Space Window · Esc Cancel"
         case .instantRecord:
             return "Drag to record region · Space Window · Esc Cancel"
+        case .instantWindow:
+            return "Click highlighted window to capture · Space Freeform · Esc Cancel"
         }
     }
 }

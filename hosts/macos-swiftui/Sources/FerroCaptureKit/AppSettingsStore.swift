@@ -247,6 +247,58 @@ public enum CaptureDefaultsProcessor {
         return 2.0
     }
 
+    /// Memory-first finalization: encodes an in-memory `CGImage` directly to the final Vault path with zero temp files.
+    public static func finalizeImage(
+        _ sourceCG: CGImage,
+        targetDirectory: URL,
+        filenameTemplate: String,
+        appSlug: String,
+        formatLabel: String,
+        retinaScaleLabel: String,
+        sourceBackingScale: Double = 2.0,
+        date: Date = Date(),
+        memoryPool: CaptureMemoryPool = .shared
+    ) throws -> FinalizedCapture {
+        let pooled = memoryPool.store(sourceCG)
+        defer { pooled.release() }
+
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: targetDirectory.path) {
+            try fm.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+        }
+
+        let targetScale = resolveScale(from: retinaScaleLabel)
+        let ratio: Double = (sourceBackingScale > 1.0 && targetScale < sourceBackingScale)
+            ? (targetScale / sourceBackingScale)
+            : 1.0
+
+        let workingCG = scaledImage(sourceCG, ratio: ratio)
+        let format = ImageStudioRenderer.ExportFormat.from(displayLabel: formatLabel)
+        guard let encoded = ImageStudioRenderer.encodeWithMetadata(workingCG, format: format) else {
+            throw NSError(
+                domain: "FerroCapture.CaptureDefaults",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Failed to encode capture as \(formatLabel)"]
+            )
+        }
+        let fileName = LocalVaultStore.formatFilename(
+            template: filenameTemplate,
+            app: appSlug,
+            ext: encoded.fileExtension,
+            date: date
+        )
+        let finalURL = targetDirectory.appendingPathComponent(fileName)
+        try encoded.data.write(to: finalURL, options: .atomic)
+        return FinalizedCapture(
+            finalURL: finalURL,
+            data: encoded.data,
+            width: workingCG.width,
+            height: workingCG.height,
+            fileExtension: encoded.fileExtension,
+            isFallback: encoded.isFallback
+        )
+    }
+
     public static func finalizeCapture(
         tempPNGURL: URL,
         targetDirectory: URL,
@@ -273,39 +325,8 @@ public enum CaptureDefaultsProcessor {
         let ratio: Double = (sourceBackingScale > 1.0 && targetScale < sourceBackingScale)
             ? (targetScale / sourceBackingScale)
             : 1.0
-
-        let workingCG: CGImage
-        let didResize: Bool
-        if ratio < 0.99 {
-            let newW = max(1, Int((Double(sourceCG.width) * ratio).rounded()))
-            let newH = max(1, Int((Double(sourceCG.height) * ratio).rounded()))
-            let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-            if let ctx = CGContext(
-                data: nil,
-                width: newW,
-                height: newH,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) {
-                ctx.interpolationQuality = .high
-                ctx.draw(sourceCG, in: CGRect(x: 0, y: 0, width: newW, height: newH))
-                if let scaled = ctx.makeImage() {
-                    workingCG = scaled
-                    didResize = true
-                } else {
-                    workingCG = sourceCG
-                    didResize = false
-                }
-            } else {
-                workingCG = sourceCG
-                didResize = false
-            }
-        } else {
-            workingCG = sourceCG
-            didResize = false
-        }
+        let workingCG = scaledImage(sourceCG, ratio: ratio)
+        let didResize = (workingCG.width != sourceCG.width || workingCG.height != sourceCG.height)
 
         let format = ImageStudioRenderer.ExportFormat.from(displayLabel: formatLabel)
         let encodedData: Data
@@ -348,6 +369,27 @@ public enum CaptureDefaultsProcessor {
             fileExtension: ext,
             isFallback: isFallback
         )
+    }
+
+    private static func scaledImage(_ sourceCG: CGImage, ratio: Double) -> CGImage {
+        guard ratio < 0.99 else { return sourceCG }
+        let newW = max(1, Int((Double(sourceCG.width) * ratio).rounded()))
+        let newH = max(1, Int((Double(sourceCG.height) * ratio).rounded()))
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: newW,
+            height: newH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return sourceCG
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(sourceCG, in: CGRect(x: 0, y: 0, width: newW, height: newH))
+        return ctx.makeImage() ?? sourceCG
     }
 }
 

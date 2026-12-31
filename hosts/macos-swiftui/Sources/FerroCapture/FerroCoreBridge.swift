@@ -431,6 +431,14 @@ final class FerroCaptureAppModel {
         reloadAuditLog()
         bootCoreBridge()
 
+        CaptureMemoryPool.shared.installMemoryPressureMonitor {
+            // Non-active decoded previews are safe to evict under memory pressure.
+            VaultThumbnailCache.shared.evictAll()
+        }
+        Task.detached(priority: .utility) {
+            _ = CaptureMemoryPool.sweepOrphanedSpills(legacyVaultDirectory: stateDir)
+        }
+
         Task {
             let probed = await AcpCatalog.probeAllConcurrently()
             probedAiProviders = probed
@@ -1019,9 +1027,12 @@ final class FerroCaptureAppModel {
             openInteractiveRegionCapture()
             return
         }
+        if mode == "window" {
+            openInteractiveRegionCapture(mode: .instantWindow)
+            return
+        }
         if !skipCountdown && CountdownState.shouldDelayCapture(mode: mode, countdownSeconds: countdownSeconds) {
-            let label = mode == "window" ? "Window capture" : "Display capture"
-            runWithCountdown(seconds: countdownSeconds, label: label) { [weak self] in
+            runWithCountdown(seconds: countdownSeconds, label: "Display capture") { [weak self] in
                 self?.performCapture(mode: mode)
             }
             return
@@ -1030,10 +1041,13 @@ final class FerroCaptureAppModel {
     }
 
     private func performCapture(mode: String) {
-        let actionTitle = mode == "window" ? "Smart Window Capture" : "Display Capture"
-        guard ensurePermissions(for: .stillCapture, actionTitle: actionTitle) else { return }
+        if mode == "window" {
+            openInteractiveRegionCapture(mode: .instantWindow)
+            return
+        }
+        guard ensurePermissions(for: .stillCapture, actionTitle: "Display Capture") else { return }
         guard let vault else { return }
-        statusNotice = "Capturing \(mode)…"
+        statusNotice = "Capturing display…"
         let template = filenameTemplate
         let formatLabel = defaultImageFormat
         let scaleLabel = defaultRetinaScale
@@ -1042,24 +1056,23 @@ final class FerroCaptureAppModel {
         let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-capture-\(UUID().uuidString).png")
+        let excludedIDs = overlays.activeOverlayWindowNumbers()
+        _ = includeShadow // Window shadow preference applies to Smart Window captures.
         Task { @MainActor [weak self] in
             struct IndexedResult: Sendable {
                 let entry: VaultEntry
                 let refreshed: [VaultEntry]
             }
             do {
-                // Stage A: Fast capture + finalize (< 80ms) so clipboard copy and Studio display are instant.
+                // Stage A: Memory-first ScreenCaptureKit capture + single in-memory encode (zero temp files).
+                let cgImage = try await CaptureEngine.captureDisplaySnapshot(
+                    displayID: nil,
+                    includeCursor: includeCursor,
+                    excludedWindowNumbers: excludedIDs
+                )
                 let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
-                    try CaptureEngine.runScreenCapture(
-                        outputURL: tempURL,
-                        mode: mode,
-                        includeWindowShadow: includeShadow,
-                        includeCursor: includeCursor,
-                        playSound: playSound
-                    )
-                    return try CaptureDefaultsProcessor.finalizeCapture(
-                        tempPNGURL: tempURL,
+                    try CaptureDefaultsProcessor.finalizeImage(
+                        cgImage,
                         targetDirectory: vault.rootDirectory,
                         filenameTemplate: template,
                         appSlug: mode,
@@ -1069,6 +1082,9 @@ final class FerroCaptureAppModel {
                     )
                 }.value
                 guard let self else { return }
+                if playSound {
+                    CaptureEngine.playShutterSound()
+                }
                 if autoCopy {
                     self.copyCaptureToClipboard(
                         url: finalized.finalURL,
@@ -1109,7 +1125,6 @@ final class FerroCaptureAppModel {
                 self.autoUploadIfEnabled(entry: indexed.entry)
                 self.onTrayStateChanged?()
             } catch {
-                try? FileManager.default.removeItem(at: tempURL)
                 self?.statusNotice = error.localizedDescription
             }
         }
@@ -1126,6 +1141,7 @@ final class FerroCaptureAppModel {
             case .interactive: return "Region Capture"
             case .instantImage: return "Capture Region Image"
             case .instantRecord: return "Record Region Video"
+            case .instantWindow: return "Smart Window Capture"
             }
         }()
         guard ensurePermissions(for: operation, actionTitle: actionTitle) else { return }
@@ -1181,6 +1197,8 @@ final class FerroCaptureAppModel {
             statusNotice = "Copied \(formatted)"
         case .capture(let rect):
             captureRegionRect(rect, runOcr: false, pinResult: false)
+        case .window(let windowID, let rect):
+            captureWindowById(windowID, fallbackRect: rect)
         case .ocr(let rect):
             captureRegionRect(rect, runOcr: true, pinResult: false)
         case .pin(let rect):
@@ -1194,10 +1212,10 @@ final class FerroCaptureAppModel {
         }
     }
 
-    func captureRegionRect(_ rect: CGRect, runOcr: Bool, pinResult: Bool) {
-        guard ensurePermissions(for: .stillCapture, actionTitle: runOcr ? "Direct OCR & QR" : "Region Capture") else { return }
+    func captureWindowById(_ windowID: Int, fallbackRect: CGRect) {
+        guard ensurePermissions(for: .stillCapture, actionTitle: "Smart Window Capture") else { return }
         guard let vault else { return }
-        lastCapturedRegionRect = rect
+        lastCapturedRegionRect = fallbackRect
         let template = filenameTemplate
         let formatLabel = defaultImageFormat
         let scaleLabel = defaultRetinaScale
@@ -1206,7 +1224,100 @@ final class FerroCaptureAppModel {
         let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-region-\(UUID().uuidString).png")
+        let excludedIDs = overlays.activeOverlayWindowNumbers()
+        Task { @MainActor [weak self] in
+            struct WindowIndexedResult: Sendable {
+                let entry: VaultEntry
+                let refreshed: [VaultEntry]
+            }
+            do {
+                try? await Task.sleep(for: .milliseconds(25))
+                let cgImage: CGImage
+                do {
+                    cgImage = try await CaptureEngine.captureWindowImage(
+                        windowID: windowID,
+                        includeWindowShadow: includeShadow,
+                        includeCursor: includeCursor
+                    )
+                } catch {
+                    cgImage = try await CaptureEngine.captureRegionImage(
+                        rect: fallbackRect,
+                        includeCursor: includeCursor,
+                        excludedWindowNumbers: excludedIDs
+                    )
+                }
+                let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
+                    try CaptureDefaultsProcessor.finalizeImage(
+                        cgImage,
+                        targetDirectory: vault.rootDirectory,
+                        filenameTemplate: template,
+                        appSlug: "window",
+                        formatLabel: formatLabel,
+                        retinaScaleLabel: scaleLabel,
+                        sourceBackingScale: backingScale
+                    )
+                }.value
+                guard let self else { return }
+                let outURL = finalized.finalURL
+                if playSound {
+                    CaptureEngine.playShutterSound()
+                }
+                if autoCopy {
+                    self.copyCaptureToClipboard(
+                        url: outURL,
+                        data: finalized.data,
+                        fileExtension: finalized.fileExtension
+                    )
+                }
+                if self.openInEditorAfterCapture {
+                    self.openImageInStudio(url: outURL)
+                } else {
+                    self.activeStudioImagePath = outURL.path
+                }
+                let fallbackNote = finalized.isFallback ? " (encoded as .\(finalized.fileExtension))" : ""
+                let sizeLabel = CaptureEngine.formatByteCount(finalized.data.count)
+                self.statusNotice = autoCopy
+                    ? "Copied to clipboard · \(outURL.lastPathComponent) (\(sizeLabel))\(fallbackNote)"
+                    : "Saved \(outURL.lastPathComponent) (\(sizeLabel))\(fallbackNote)"
+
+                let indexed = try await Task.detached(priority: .utility) { () throws -> WindowIndexedResult in
+                    let ocr = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
+                    let clean = PiiScanner.scan(text: ocr).redactedText
+                    let entry = try vault.recordEntry(
+                        fileName: outURL.lastPathComponent,
+                        filePath: outURL.path,
+                        mediaType: .image,
+                        width: finalized.width,
+                        height: finalized.height,
+                        byteCount: finalized.data.count,
+                        appName: "FerroCapture",
+                        ocrText: clean,
+                        providerId: .local
+                    )
+                    return WindowIndexedResult(entry: entry, refreshed: vault.allEntries())
+                }.value
+                self.vaultEntries = indexed.refreshed
+                self.presentQuickShelf(for: indexed.entry)
+                self.autoUploadIfEnabled(entry: indexed.entry)
+                self.onTrayStateChanged?()
+            } catch {
+                self?.statusNotice = error.localizedDescription
+            }
+        }
+    }
+
+    func captureRegionRect(_ rect: CGRect, runOcr: Bool, pinResult: Bool) {
+        guard ensurePermissions(for: .stillCapture, actionTitle: runOcr ? "Direct OCR & QR" : "Region Capture") else { return }
+        guard let vault else { return }
+        lastCapturedRegionRect = rect
+        let template = filenameTemplate
+        let formatLabel = defaultImageFormat
+        let scaleLabel = defaultRetinaScale
+        let includeCursor = includeCursorInStillCapture
+        let playSound = playCaptureSound
+        let autoCopy = autoCopyToClipboard
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let excludedIDs = overlays.activeOverlayWindowNumbers()
         Task { @MainActor [weak self] in
             struct RegionIndexedResult: Sendable {
                 let entry: VaultEntry
@@ -1215,17 +1326,17 @@ final class FerroCaptureAppModel {
                 let clean: String
             }
             do {
-                // Stage A: Fast region capture + finalize so clipboard copy and Studio display are instant.
+                // Allow overlay dismissal frame to clear before in-process ScreenCaptureKit capture.
+                try? await Task.sleep(for: .milliseconds(25))
+                // Stage A: Memory-first ScreenCaptureKit capture + single in-memory encode (zero temp files).
+                let cgImage = try await CaptureEngine.captureRegionImage(
+                    rect: rect,
+                    includeCursor: includeCursor,
+                    excludedWindowNumbers: excludedIDs
+                )
                 let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
-                    try CaptureEngine.captureRegionToFile(
-                        rect: rect,
-                        outputURL: tempURL,
-                        includeWindowShadow: includeShadow,
-                        includeCursor: includeCursor,
-                        playSound: playSound
-                    )
-                    return try CaptureDefaultsProcessor.finalizeCapture(
-                        tempPNGURL: tempURL,
+                    try CaptureDefaultsProcessor.finalizeImage(
+                        cgImage,
                         targetDirectory: vault.rootDirectory,
                         filenameTemplate: template,
                         appSlug: "region",
@@ -1236,6 +1347,9 @@ final class FerroCaptureAppModel {
                 }.value
                 guard let self else { return }
                 let outURL = finalized.finalURL
+                if !runOcr && playSound {
+                    CaptureEngine.playShutterSound()
+                }
                 if !runOcr && autoCopy {
                     self.copyCaptureToClipboard(
                         url: outURL,
@@ -1301,7 +1415,6 @@ final class FerroCaptureAppModel {
                 }
                 self.onTrayStateChanged?()
             } catch {
-                try? FileManager.default.removeItem(at: tempURL)
                 self?.statusNotice = error.localizedDescription
             }
         }
@@ -2799,14 +2912,36 @@ final class FerroCaptureAppModel {
                         self.statusNotice = "Pipeline '\(pipe.name)' failed: Local Vault unavailable"
                         return
                     }
-                    let tempURL = vault.rootDirectory.appendingPathComponent(".ferro-pipe-\(UUID().uuidString).png")
+                    let excludedIDs = self.overlays.activeOverlayWindowNumbers()
                     if lower.contains("window") || lower.contains("display") {
                         let mode = lower.contains("window") ? "window" : "display"
                         do {
+                            let cgImage: CGImage
+                            if mode == "window" {
+                                let targetWin = CaptureEngine.listWindows(limit: 20).first(where: { $0.ownerName != "FerroCapture" })
+                                if let targetWin {
+                                    cgImage = try await CaptureEngine.captureWindowImage(
+                                        windowID: targetWin.id,
+                                        includeWindowShadow: includeShadow,
+                                        includeCursor: false
+                                    )
+                                } else {
+                                    cgImage = try await CaptureEngine.captureDisplaySnapshot(
+                                        displayID: nil,
+                                        includeCursor: false,
+                                        excludedWindowNumbers: excludedIDs
+                                    )
+                                }
+                            } else {
+                                cgImage = try await CaptureEngine.captureDisplaySnapshot(
+                                    displayID: nil,
+                                    includeCursor: false,
+                                    excludedWindowNumbers: excludedIDs
+                                )
+                            }
                             let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
-                                try CaptureEngine.runScreenCapture(outputURL: tempURL, mode: mode, includeWindowShadow: includeShadow)
-                                return try CaptureDefaultsProcessor.finalizeCapture(
-                                    tempPNGURL: tempURL,
+                                try CaptureDefaultsProcessor.finalizeImage(
+                                    cgImage,
                                     targetDirectory: vault.rootDirectory,
                                     filenameTemplate: template,
                                     appSlug: mode,
@@ -2823,7 +2958,6 @@ final class FerroCaptureAppModel {
                             capturedNewArtifact = true
                             completedSteps.append("capture(\(mode))")
                         } catch {
-                            try? FileManager.default.removeItem(at: tempURL)
                             self.statusNotice = "Pipeline '\(pipe.name)' stopped at '\(step)': \(error.localizedDescription)"
                             return
                         }
@@ -2833,10 +2967,15 @@ final class FerroCaptureAppModel {
                             return
                         }
                         do {
+                            try? await Task.sleep(for: .milliseconds(25))
+                            let cgImage = try await CaptureEngine.captureRegionImage(
+                                rect: rect,
+                                includeCursor: false,
+                                excludedWindowNumbers: excludedIDs
+                            )
                             let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
-                                try CaptureEngine.captureRegionToFile(rect: rect, outputURL: tempURL, includeWindowShadow: includeShadow)
-                                return try CaptureDefaultsProcessor.finalizeCapture(
-                                    tempPNGURL: tempURL,
+                                try CaptureDefaultsProcessor.finalizeImage(
+                                    cgImage,
                                     targetDirectory: vault.rootDirectory,
                                     filenameTemplate: template,
                                     appSlug: "region",
@@ -2853,7 +2992,6 @@ final class FerroCaptureAppModel {
                             capturedNewArtifact = true
                             completedSteps.append("capture(region)")
                         } catch {
-                            try? FileManager.default.removeItem(at: tempURL)
                             self.statusNotice = "Pipeline '\(pipe.name)' stopped at '\(step)': \(error.localizedDescription)"
                             return
                         }
@@ -4101,6 +4239,7 @@ final class FerroCaptureAppModel {
         Task.detached {
             await rec.stopReplayMonitoring()
         }
+        CaptureMemoryPool.shared.cleanupCurrentSession()
         sendCoreCommand(#"{"op":"quit"}"#)
         coreProcess?.terminate()
     }
