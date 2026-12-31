@@ -180,6 +180,9 @@ final class OverlayWindowManager {
     private var rippleDismissTask: Task<Void, Never>?
     private var keystrokePanel: NSPanel?
     private var keystrokeDismissTask: Task<Void, Never>?
+    private var recordingFramePanel: NSPanel?
+    private var recordingControlPanel: NSPanel?
+    private var recordingHudState: RecordingHudState?
     private var countdownPanel: NSPanel?
     private var countdownKeyMonitor: Any?
     private var countdownTask: Task<Void, Never>?
@@ -823,6 +826,138 @@ final class OverlayWindowManager {
         }
     }
 
+    /// Shows a click-through crimson recording frame border and a floating, draggable
+    /// Recording Control Bar (`timer · dimensions · Pause/Resume · Stop`).
+    /// Both windows use `sharingType = .none` and return their `CGWindowID`s so
+    /// `ScreenCaptureKit` excludes them from the recorded video stream.
+    func showRecordingOverlays(
+        target: CaptureTarget,
+        theme: UiThemeStyle,
+        onTogglePause: @escaping @MainActor () -> Void,
+        onStop: @escaping @MainActor () -> Void
+    ) -> [CGWindowID] {
+        dismissRecordingFrameOverlays()
+
+        let targetScreen: NSScreen? = {
+            switch target {
+            case .display(let id), .region(_, let id):
+                if let id, let match = NSScreen.screens.first(where: {
+                    let num = ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+                    return num == id
+                }) {
+                    return match
+                }
+            case .window:
+                break
+            }
+            return NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+        }()
+        guard let screen = targetScreen else { return [] }
+
+        let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+            .map { CGDirectDisplayID($0.uint32Value) } ?? CGMainDisplayID()
+        let displayBounds = CGDisplayBounds(displayID)
+        let borderWidth: CGFloat = 3
+        let frameRect = RecordingFrameGeometry.frameOverlayRect(
+            for: target,
+            screenFrame: screen.frame,
+            displayBounds: displayBounds,
+            borderWidth: borderWidth
+        )
+
+        let hudState = RecordingHudState(
+            dimensionLabel: RecordingFrameGeometry.targetDimensionLabel(for: target)
+        )
+        recordingHudState = hudState
+
+        let framePanel = NSPanel(
+            contentRect: frameRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        framePanel.setFrame(frameRect, display: true)
+        framePanel.level = .statusBar
+        framePanel.isOpaque = false
+        framePanel.backgroundColor = .clear
+        framePanel.hasShadow = false
+        framePanel.ignoresMouseEvents = true
+        framePanel.sharingType = .none
+        framePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        framePanel.isReleasedWhenClosed = false
+        framePanel.contentView = NSHostingView(
+            rootView: RecordingFrameOverlayView(state: hudState)
+                .environment(\.uiTheme, theme)
+        )
+        recordingFramePanel = framePanel
+        framePanel.orderFront(nil)
+
+        let barSize = CGSize(width: 316, height: 40)
+        let barOrigin = RecordingFrameGeometry.controlBarOrigin(
+            forFrame: frameRect,
+            barSize: barSize,
+            visibleFrame: screen.visibleFrame,
+            margin: 12
+        )
+        let barRect = CGRect(origin: barOrigin, size: barSize)
+        let controlPanel = NSPanel(
+            contentRect: barRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        controlPanel.setFrame(barRect, display: true)
+        controlPanel.level = .floating
+        controlPanel.isOpaque = false
+        controlPanel.backgroundColor = .clear
+        controlPanel.hasShadow = true
+        controlPanel.isMovableByWindowBackground = true
+        controlPanel.ignoresMouseEvents = false
+        controlPanel.sharingType = .none
+        controlPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        controlPanel.isReleasedWhenClosed = false
+        controlPanel.contentView = NSHostingView(
+            rootView: RecordingControlBarView(
+                state: hudState,
+                onTogglePause: onTogglePause,
+                onStop: onStop
+            )
+            .environment(\.uiTheme, theme)
+        )
+        recordingControlPanel = controlPanel
+        controlPanel.orderFront(nil)
+
+        var excluded: [CGWindowID] = []
+        if framePanel.windowNumber > 0 {
+            excluded.append(CGWindowID(framePanel.windowNumber))
+        }
+        if controlPanel.windowNumber > 0 {
+            excluded.append(CGWindowID(controlPanel.windowNumber))
+        }
+        return excluded
+    }
+
+    func updateRecordingOverlay(elapsedSec: Double, isPaused: Bool) {
+        recordingHudState?.elapsedSec = elapsedSec
+        recordingHudState?.isPaused = isPaused
+    }
+
+    private func dismissRecordingFrameOverlays() {
+        if let panel = recordingFramePanel {
+            panel.orderOut(nil)
+            panel.close()
+            recordingFramePanel = nil
+        }
+        if let panel = recordingControlPanel {
+            panel.orderOut(nil)
+            panel.close()
+            recordingControlPanel = nil
+        }
+        recordingHudState = nil
+    }
+
     func dismissRecordingHuds() {
         rippleDismissTask?.cancel()
         rippleDismissTask = nil
@@ -830,6 +965,7 @@ final class OverlayWindowManager {
         keystrokeDismissTask?.cancel()
         keystrokeDismissTask = nil
         keystrokePanel?.orderOut(nil)
+        dismissRecordingFrameOverlays()
     }
 
     // MARK: - Floating Countdown HUD (3 → 2 → 1 with Esc Cancel)
@@ -2389,5 +2525,138 @@ private struct PixelRulerOverlayView: View {
             .frame(maxWidth: .infinity)
         }
         .ignoresSafeArea()
+    }
+}
+
+// MARK: - Live Recording Frame Border & Floating Control Bar
+
+@Observable
+@MainActor
+private final class RecordingHudState {
+    var elapsedSec: Double = 0
+    var isPaused: Bool = false
+    var dimensionLabel: String
+
+    init(dimensionLabel: String) {
+        self.dimensionLabel = dimensionLabel
+    }
+}
+
+private struct RecordingFrameOverlayView: View {
+    @Environment(\.uiTheme) private var theme
+    let state: RecordingHudState
+
+    var body: some View {
+        let strokeColor = state.isPaused ? theme.warning : theme.accent
+        let cornerLen: CGFloat = 18
+        let lineWidth: CGFloat = 2.5
+
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            ZStack {
+                Rectangle()
+                    .strokeBorder(
+                        strokeColor.opacity(state.isPaused ? 0.85 : 0.92),
+                        style: StrokeStyle(
+                            lineWidth: lineWidth,
+                            dash: state.isPaused ? [8, 6] : []
+                        )
+                    )
+
+                // Viewfinder corner brackets reinforcing the exact capture frame
+                Path { p in
+                    let inset = lineWidth / 2
+                    // Top-left
+                    p.move(to: CGPoint(x: inset, y: inset + cornerLen))
+                    p.addLine(to: CGPoint(x: inset, y: inset))
+                    p.addLine(to: CGPoint(x: inset + cornerLen, y: inset))
+                    // Top-right
+                    p.move(to: CGPoint(x: w - inset - cornerLen, y: inset))
+                    p.addLine(to: CGPoint(x: w - inset, y: inset))
+                    p.addLine(to: CGPoint(x: w - inset, y: inset + cornerLen))
+                    // Bottom-left
+                    p.move(to: CGPoint(x: inset, y: h - inset - cornerLen))
+                    p.addLine(to: CGPoint(x: inset, y: h - inset))
+                    p.addLine(to: CGPoint(x: inset + cornerLen, y: h - inset))
+                    // Bottom-right
+                    p.move(to: CGPoint(x: w - inset - cornerLen, y: h - inset))
+                    p.addLine(to: CGPoint(x: w - inset, y: h - inset))
+                    p.addLine(to: CGPoint(x: w - inset, y: h - inset - cornerLen))
+                }
+                .stroke(strokeColor, style: StrokeStyle(lineWidth: 4, lineCap: .square))
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
+private struct RecordingControlBarView: View {
+    @Environment(\.uiTheme) private var theme
+    let state: RecordingHudState
+    let onTogglePause: () -> Void
+    let onStop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.textMuted)
+                .help("Drag to reposition")
+
+            Circle()
+                .fill(state.isPaused ? theme.warning : theme.accent)
+                .frame(width: 8, height: 8)
+
+            Text(RecordingFrameGeometry.formatElapsed(state.elapsedSec))
+                .font(theme.monoFont(12))
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textPrimary)
+                .monospacedDigit()
+                .fixedSize()
+
+            Text(state.isPaused ? "Paused" : state.dimensionLabel)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.textMuted)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            Button(action: onTogglePause) {
+                Text(state.isPaused ? "Resume" : "Pause")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.textPrimary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityIdentifier("recording_hud.pause")
+
+            Button(action: onStop) {
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(theme.accentFg)
+                        .frame(width: 7, height: 7)
+                    Text("Stop")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.accentFg)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.accent))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityIdentifier("recording_hud.stop")
+        }
+        .padding(.horizontal, 12)
+        .frame(width: 316, height: 40)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
     }
 }

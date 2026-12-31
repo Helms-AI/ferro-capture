@@ -250,14 +250,32 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
         }
 
         let needsScreenSuffix: String? = screenRecordingGranted ? nil : "Permissions needed"
-        var appItems: [TrayMenuItem] = [
+        var appItems: [TrayMenuItem] = []
+        if isRecording {
+            appItems.append(
+                TrayMenuItem(
+                    id: "stop_recording",
+                    title: "Stop Recording",
+                    shortcut: nonEmptyShortcut(for: .recordVideo),
+                    statusSuffix: "Active"
+                )
+            )
+            appItems.append(
+                TrayMenuItem(
+                    id: "pause_resume_record",
+                    title: "Pause / Resume Recording",
+                    shortcut: nonEmptyShortcut(for: .pauseResumeRecord)
+                )
+            )
+        }
+        appItems.append(
             TrayMenuItem(
                 id: "open_main_app",
                 title: "Open FerroCapture",
                 shortcut: nonEmptyShortcut(for: .openMainApp),
                 statusSuffix: isRecording ? "Recording" : (screenRecordingGranted ? "Replay \(replaySeconds)s · Ready" : "Permissions needed")
-            ),
-        ]
+            )
+        )
         if !screenRecordingGranted {
             appItems.append(
                 TrayMenuItem(

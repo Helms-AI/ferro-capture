@@ -747,6 +747,7 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
     public var bitrateBps: Int?
     public var showCursor: Bool
     public var queueDepth: Int
+    public var excludedWindowNumbers: [CGWindowID]
 
     public init(
         width: Int = 1920,
@@ -760,7 +761,8 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
         replayWindow: RollingReplayWindow = .sec60,
         bitrateBps: Int? = nil,
         showCursor: Bool = true,
-        queueDepth: Int = 5
+        queueDepth: Int = 5,
+        excludedWindowNumbers: [CGWindowID] = []
     ) {
         self.width = width
         self.height = height
@@ -774,6 +776,7 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
         self.bitrateBps = bitrateBps
         self.showCursor = showCursor
         self.queueDepth = queueDepth
+        self.excludedWindowNumbers = excludedWindowNumbers
     }
 
     public init(from decoder: Decoder) throws {
@@ -790,6 +793,7 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
         self.bitrateBps = try c.decodeIfPresent(Int.self, forKey: .bitrateBps)
         self.showCursor = try c.decodeIfPresent(Bool.self, forKey: .showCursor) ?? true
         self.queueDepth = try c.decodeIfPresent(Int.self, forKey: .queueDepth) ?? 5
+        self.excludedWindowNumbers = try c.decodeIfPresent([CGWindowID].self, forKey: .excludedWindowNumbers) ?? []
     }
 
     public var shouldAddMicrophoneTrack: Bool {
@@ -1741,11 +1745,17 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         case .display(let displayID):
             let display = shareable.displays.first(where: { $0.displayID == displayID }) ?? shareable.displays.first
             guard let display else { throw RecorderError.noActiveDisplay }
-            filter = SCContentFilter(display: display, excludingWindows: [])
+            let excluded = validated.excludedWindowNumbers.isEmpty
+                ? []
+                : shareable.windows.filter { validated.excludedWindowNumbers.contains($0.windowID) }
+            filter = SCContentFilter(display: display, excludingWindows: excluded)
         case .region(_, let displayID):
             let display = shareable.displays.first(where: { $0.displayID == displayID }) ?? shareable.displays.first
             guard let display else { throw RecorderError.noActiveDisplay }
-            filter = SCContentFilter(display: display, excludingWindows: [])
+            let excluded = validated.excludedWindowNumbers.isEmpty
+                ? []
+                : shareable.windows.filter { validated.excludedWindowNumbers.contains($0.windowID) }
+            filter = SCContentFilter(display: display, excludingWindows: excluded)
         }
 
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: validated.resolvedCodec.avFileType)

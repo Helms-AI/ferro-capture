@@ -477,15 +477,30 @@ final class TrayMenuController: NSObject {
     }
 
     private func configureStatusButton() {
+        updateStatusButtonForRecordingTick()
+    }
+
+    func updateStatusButtonForRecordingTick() {
         guard let button = statusItem.button else { return }
-        let symbol = (model?.isRecording == true) ? "record.circle.fill" : "viewfinder"
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "FerroCapture")
-        if !isPulsing {
-            button.image?.isTemplate = (model?.isRecording != true)
-            button.contentTintColor = nil
+        if let model, model.isRecording {
+            button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "FerroCapture Recording")
+            button.image?.isTemplate = false
+            button.contentTintColor = model.isRecordingPaused ? NSColor.systemOrange : NSColor.systemRed
+            button.title = model.isRecordingPaused
+                ? " Paused"
+                : " \(RecordingFrameGeometry.formatElapsed(model.recordingElapsedSec))"
             button.alphaValue = 1.0
+            button.toolTip = "FerroCapture — Recording active (click for Stop / Pause)"
+        } else {
+            button.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "FerroCapture")
+            button.title = ""
+            if !isPulsing {
+                button.image?.isTemplate = true
+                button.contentTintColor = nil
+                button.alphaValue = 1.0
+            }
+            button.toolTip = "FerroCapture — Open or quick capture"
         }
-        button.toolTip = "FerroCapture — Open or quick capture"
     }
 
     @objc private func handleMenuItem(_ sender: NSMenuItem) {
@@ -522,11 +537,13 @@ final class TrayMenuController: NSObject {
             }
         case "record_video":
             model.toggleRecordingState()
+        case "stop_recording":
+            if model.isRecording {
+                model.toggleRecordingState()
+            }
         case "pause_resume_record":
             if model.isRecording {
-                let paused = model.recorder.togglePause()
-                model.statusNotice = paused ? "Recording paused" : "Recording resumed"
-                rebuildMenu()
+                model.toggleRecordingPause()
             } else {
                 model.statusNotice = "No active recording to pause"
             }

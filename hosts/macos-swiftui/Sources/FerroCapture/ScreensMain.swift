@@ -47,17 +47,18 @@ struct CaptureHubScreen: View {
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(CaptureMode.allCases) { mode in
                     let isLocked = !model.isScreenRecordingGranted && mode != .video4k
+                    let isRecordingCard = mode == .video4k && model.isRecording
                     Button { handleModeTap(mode) } label: {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
-                                Image(systemName: symbolForMode(mode))
+                                Image(systemName: isRecordingCard ? "stop.circle.fill" : symbolForMode(mode))
                                     .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(mode == .region ? theme.accent : theme.textPrimary)
+                                    .foregroundStyle((mode == .region || isRecordingCard) ? theme.accent : theme.textPrimary)
                                     .frame(width: 34, height: 34)
-                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(mode == .region ? theme.accent.opacity(0.14) : theme.elevated))
-                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(mode == .region ? theme.accent : theme.borderSubtle, lineWidth: 1))
+                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill((mode == .region || isRecordingCard) ? theme.accent.opacity(0.14) : theme.elevated))
+                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder((mode == .region || isRecordingCard) ? theme.accent : theme.borderSubtle, lineWidth: 1))
                                 Spacer()
-                                FerroCategoryTag(label: mode.categoryTag)
+                                FerroCategoryTag(label: isRecordingCard ? "Live" : mode.categoryTag)
                             }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(mode.title)
@@ -76,10 +77,16 @@ struct CaptureHubScreen: View {
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(theme.warning)
                                 }
-                                let sc = model.hotkeys.shortcut(for: mode.hotkeyAction)
-                                Text(sc.isEmpty ? "Not set" : sc)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(theme.textMuted)
+                                if isRecordingCard {
+                                    Text("Recording · Click to Stop")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(theme.accent)
+                                } else {
+                                    let sc = model.hotkeys.shortcut(for: mode.hotkeyAction)
+                                    Text(sc.isEmpty ? "Not set" : sc)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(theme.textMuted)
+                                }
                                 Spacer()
                                 Text(mode.formatHint)
                                     .font(theme.monoFont(11))
@@ -91,7 +98,7 @@ struct CaptureHubScreen: View {
                         .padding(16)
                         .frame(maxWidth: .infinity, minHeight: 152, alignment: .topLeading)
                         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(isRecordingCard ? theme.accent : theme.borderSubtle, lineWidth: 1))
                         .opacity(isLocked ? 0.76 : 1.0)
                         .contentShape(Rectangle())
                     }
@@ -192,7 +199,12 @@ struct CaptureHubScreen: View {
         case .captureWindow: model.triggerCapture(mode: "window")
         case .captureDisplay: model.triggerCapture(mode: "display")
         case .scrollStitch: model.triggerScrollStitch()
-        case .openVideoStudio: model.navigate("studio_video")
+        case .openVideoStudio:
+            if model.isRecording {
+                model.toggleRecordingState()
+            } else {
+                model.navigate("studio_video")
+            }
         case .captureGif: model.captureRegionGifOrExport()
         case .saveReplay: model.saveRollingReplay()
         case .directOcrQr: model.triggerDirectOcrCapture()
