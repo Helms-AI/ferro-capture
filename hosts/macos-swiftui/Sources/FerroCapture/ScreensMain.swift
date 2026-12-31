@@ -626,7 +626,8 @@ private struct PipelineBuilderCard: View {
                             model.beginPipelineHotkeyCapture(for: pipe.id)
                         }
                     } label: {
-                        Text(isRecording ? "Press keys…" : (isEmptyShortcut ? "Not set" : pipe.shortcut))
+                        let captureLabel = model.liveCapturedModifiers.isEmpty ? "Press keys…" : model.liveCapturedModifiers
+                        Text(isRecording ? captureLabel : (isEmptyShortcut ? "Not set" : pipe.shortcut))
                             .font(theme.monoFont(11))
                             .foregroundStyle(isEmptyShortcut && !isRecording ? theme.textMuted : theme.textSecondary)
                             .padding(.horizontal, 8)

@@ -242,7 +242,8 @@ struct SettingsShellScreen: View {
                                     }
                                 } label: {
                                     let isEmpty = b.displayString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    Text(recording ? "Press keys…" : (isEmpty ? "Not set" : b.displayString))
+                                    let captureLabel = model.liveCapturedModifiers.isEmpty ? "Press keys…" : model.liveCapturedModifiers
+                                    Text(recording ? captureLabel : (isEmpty ? "Not set" : b.displayString))
                                         .font(.system(size: 11.5, weight: .medium))
                                         .foregroundStyle(isEmpty && !recording ? theme.textMuted : theme.textPrimary)
                                         .padding(.horizontal, 8)
@@ -317,7 +318,8 @@ struct SettingsShellScreen: View {
                                     model.beginPipelineHotkeyCapture(for: pipe.id)
                                 }
                             } label: {
-                                Text(recording ? "Press keys…" : (isEmpty ? "Not set" : pipe.shortcut))
+                                let captureLabel = model.liveCapturedModifiers.isEmpty ? "Press keys…" : model.liveCapturedModifiers
+                                Text(recording ? captureLabel : (isEmpty ? "Not set" : pipe.shortcut))
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(isEmpty && !recording ? theme.textMuted : theme.textPrimary)
                                     .padding(.horizontal, 8)

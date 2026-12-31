@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import FerroCaptureKit
 import os
+import SwiftUI
 
 /// Registers and dispatches all 23 `HotkeyAction` bindings via Carbon (`RegisterEventHotKey`),
 /// plus a live local keystroke capture monitor for Settings keycap rebinding (`Esc` cancels).
@@ -93,6 +94,7 @@ public final class GlobalHotkeyManager {
     private var keyMonitor: Any?
     private var pendingCapture: ((String) -> Void)?
     private var pendingClear: (() -> Void)?
+    private var pendingModifiersChanged: ((String) -> Void)?
     private var pendingCancel: (() -> Void)?
 
     public init() {}
@@ -128,50 +130,78 @@ public final class GlobalHotkeyManager {
         onRegistrationChanged?()
     }
 
-    /// Begins capturing the next keystroke chord via a local `NSEvent` monitor.
+    /// Begins capturing the next keystroke chord via both a local `NSEvent` monitor and
+    /// `HotkeyCaptureResponderView.performKeyEquivalent(with:)` so `⌘`-key chords are always captured.
     /// Suspends global hotkeys while active so bound chords like `⇧⌘4` can be rebound cleanly.
     /// Bare `Delete` / `ForwardDelete` invokes `onClear` to unbind; `Esc` cancels and restores bindings.
     public func beginKeyCapture(
         onCapture: @escaping @MainActor (String) -> Void,
         onClear: (@MainActor () -> Void)? = nil,
+        onModifiersChanged: (@MainActor (String) -> Void)? = nil,
         onCancel: @escaping @MainActor () -> Void
     ) {
         cancelKeyCapture(notify: false)
         isCapturingKey = true
         pendingCapture = onCapture
         pendingClear = onClear
+        pendingModifiersChanged = onModifiersChanged
         pendingCancel = onCancel
         // Suspend active global hotkeys so pressing an existing binding is captured instead of executed.
         box.unregisterRefsOnly()
         idToAction.removeAll()
         idToPipelineId.removeAll()
         registeredCount = 0
+        onModifiersChanged?("")
         onCaptureStateChanged?(true)
 
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            guard let self else { return event }
-            if event.keyCode == UInt16(kVK_Escape) {
-                let cancelCb = self.pendingCancel
-                self.finishKeyCapture()
-                cancelCb?()
-                return nil
-            }
-            let activeMods = event.modifierFlags.intersection([.control, .option, .shift, .command])
-            if (event.keyCode == UInt16(kVK_Delete) || event.keyCode == UInt16(kVK_ForwardDelete)) && activeMods.isEmpty {
-                let clearCb = self.pendingClear
-                self.finishKeyCapture()
-                clearCb?()
-                return nil
-            }
-            guard let chord = Self.shortcutString(from: event) else {
-                // Ignore modifier-only or bare non-function keys while awaiting a valid chord.
-                return nil
-            }
-            let captureCb = self.pendingCapture
-            self.finishKeyCapture()
-            captureCb?(chord)
-            return nil
+        NSApp.activate(ignoringOtherApps: true)
+        if let win = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }) {
+            win.makeKeyAndOrderFront(nil)
+            win.makeFirstResponder(nil)
         }
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            guard let self else { return event }
+            return self.handleCapturedEvent(event) ? nil : event
+        }
+    }
+
+    /// Processes a `.keyDown` or `.flagsChanged` event while key capture is active.
+    /// Returns `true` when the event was consumed and should not propagate further.
+    public func handleCapturedEvent(_ event: NSEvent) -> Bool {
+        guard isCapturingKey else { return false }
+        if event.type == .flagsChanged {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            var mods: ShortcutModifiers = []
+            if flags.contains(.control) { mods.insert(.control) }
+            if flags.contains(.option)  { mods.insert(.option) }
+            if flags.contains(.shift)   { mods.insert(.shift) }
+            if flags.contains(.command) { mods.insert(.command) }
+            pendingModifiersChanged?(HotkeyRegistry.formatModifierPreview(modifiers: mods))
+            return false
+        }
+        guard event.type == .keyDown else { return false }
+        if event.keyCode == UInt16(kVK_Escape) {
+            let cancelCb = pendingCancel
+            finishKeyCapture()
+            cancelCb?()
+            return true
+        }
+        let activeMods = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        if (event.keyCode == UInt16(kVK_Delete) || event.keyCode == UInt16(kVK_ForwardDelete)) && activeMods.isEmpty {
+            let clearCb = pendingClear
+            finishKeyCapture()
+            clearCb?()
+            return true
+        }
+        guard let chord = Self.shortcutString(from: event) else {
+            // Swallow stray bare non-function keys while awaiting a valid chord.
+            return true
+        }
+        let captureCb = pendingCapture
+        finishKeyCapture()
+        captureCb?(chord)
+        return true
     }
 
     /// Cancels an active keystroke capture session and resumes registered global hotkeys.
@@ -193,9 +223,12 @@ public final class GlobalHotkeyManager {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
         }
+        let modsCb = pendingModifiersChanged
         pendingCapture = nil
         pendingClear = nil
+        pendingModifiersChanged = nil
         pendingCancel = nil
+        modsCb?("")
         if isCapturingKey {
             isCapturingKey = false
             onCaptureStateChanged?(false)
@@ -390,7 +423,18 @@ public final class GlobalHotkeyManager {
         if flags.contains(.shift)   { mods.insert(.shift) }
         if flags.contains(.command) { mods.insert(.command) }
 
-        guard let token = keyToken(for: event.keyCode) else { return nil }
+        let resolvedToken: String? = keyToken(for: event.keyCode) ?? {
+            guard let chars = event.charactersIgnoringModifiers?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  chars.count == 1,
+                  let scalar = chars.unicodeScalars.first,
+                  scalar.isASCII,
+                  !scalar.properties.isWhitespace,
+                  scalar.value >= 0x21 && scalar.value <= 0x7E else {
+                return nil
+            }
+            return chars.uppercased()
+        }()
+        guard let token = resolvedToken else { return nil }
         let isFunctionKey = token.hasPrefix("F") && Int(token.dropFirst()) != nil
         guard !mods.isEmpty || isFunctionKey else { return nil }
         return HotkeyRegistry.formatShortcut(modifiers: mods, keyToken: token)
@@ -459,5 +503,48 @@ public final class GlobalHotkeyManager {
 
     private static func carbonKeyCode(for keyToken: String) -> UInt32? {
         tokenToKeyCode[keyToken.uppercased()]
+    }
+}
+
+/// First-responder AppKit view that intercepts `performKeyEquivalent` (including `⌘`-key chords like `⌘R`)
+/// while `GlobalHotkeyManager` is actively capturing a shortcut.
+@MainActor
+public final class HotkeyCaptureResponderView: NSView {
+    public override var acceptsFirstResponder: Bool { true }
+
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if GlobalHotkeyManager.shared.handleCapturedEvent(event) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        if !GlobalHotkeyManager.shared.handleCapturedEvent(event) {
+            super.keyDown(with: event)
+        }
+    }
+
+    public override func flagsChanged(with event: NSEvent) {
+        _ = GlobalHotkeyManager.shared.handleCapturedEvent(event)
+        super.flagsChanged(with: event)
+    }
+}
+
+/// Zero-size SwiftUI bridge claiming first responder only while key capture is active.
+struct HotkeyCaptureOverlayBridge: NSViewRepresentable {
+    let isActive: Bool
+
+    func makeNSView(context: Context) -> HotkeyCaptureResponderView {
+        HotkeyCaptureResponderView(frame: .zero)
+    }
+
+    func updateNSView(_ nsView: HotkeyCaptureResponderView, context: Context) {
+        guard isActive else { return }
+        DispatchQueue.main.async {
+            if let window = nsView.window, window.firstResponder !== nsView {
+                window.makeFirstResponder(nsView)
+            }
+        }
     }
 }

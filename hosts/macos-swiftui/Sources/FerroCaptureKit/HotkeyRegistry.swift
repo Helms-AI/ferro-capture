@@ -225,6 +225,12 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
         return out
     }
 
+    /// Formats currently held modifiers as a live key-capture preview (e.g. `"⌘…"`, `"⇧⌘…"`).
+    public static func formatModifierPreview(modifiers: ShortcutModifiers) -> String {
+        guard !modifiers.isEmpty else { return "" }
+        return formatShortcut(modifiers: modifiers, keyToken: "…")
+    }
+
     public func bindings(in category: HotkeyCategory) -> [HotkeyBinding] {
         bindings.filter { $0.action.category == category }
     }

@@ -226,4 +226,27 @@ final class HotkeySystemTests: XCTestCase {
         ]
         XCTAssertTrue(registry.detectPipelineConflicts(pipelines: updated).isEmpty)
     }
+
+    func testFormatModifierPreviewShowsLiveHeldModifiers() {
+        XCTAssertEqual(HotkeyRegistry.formatModifierPreview(modifiers: []), "")
+        XCTAssertEqual(HotkeyRegistry.formatModifierPreview(modifiers: [.command]), "⌘…")
+        XCTAssertEqual(HotkeyRegistry.formatModifierPreview(modifiers: [.shift, .command]), "⇧⌘…")
+        XCTAssertEqual(HotkeyRegistry.formatModifierPreview(modifiers: [.control, .option, .shift, .command]), "⌃⌥⇧⌘…")
+    }
+
+    func testCaptureRegionCanBeReboundToCommandRWithoutConflictAndPersists() {
+        XCTAssertFalse(HotkeyRegistry.isAppLocalOnlyShortcut("⌘R"))
+        XCTAssertEqual(HotkeyRegistry.parseShortcut("⌘R"), ParsedShortcut(modifiers: [.command], keyToken: "R"))
+
+        var registry = HotkeyRegistry(preset: .ferro)
+        XCTAssertTrue(registry.conflicts(ifSetting: .captureRegion, to: "⌘R").isEmpty)
+        registry.updateBinding(action: .captureRegion, shortcut: "⌘R")
+        XCTAssertEqual(registry.shortcut(for: .captureRegion), "⌘R")
+        XCTAssertTrue(registry.detectConflicts().isEmpty)
+
+        let profile = PersistedHotkeyProfile(preset: registry.preset, bindings: registry.bindings)
+        var restored = HotkeyRegistry(preset: .ferro)
+        restored.restore(from: profile)
+        XCTAssertEqual(restored.shortcut(for: .captureRegion), "⌘R")
+    }
 }
