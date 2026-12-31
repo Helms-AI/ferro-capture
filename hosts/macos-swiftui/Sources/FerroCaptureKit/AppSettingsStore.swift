@@ -22,6 +22,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var autoCopyToClipboard: Bool
     public var autoCopyVideoToClipboard: Bool
     public var showQuickShelfAfterCapture: Bool
+    public var quickShelfAutoDismissSeconds: Int
     public var autoUploadAfterCapture: Bool
     public var filenameTemplate: String
 
@@ -70,6 +71,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         autoCopyToClipboard: Bool = true,
         autoCopyVideoToClipboard: Bool = true,
         showQuickShelfAfterCapture: Bool = true,
+        quickShelfAutoDismissSeconds: Int = QuickShelfPolicy.defaultAutoDismissSeconds,
         autoUploadAfterCapture: Bool = false,
         filenameTemplate: String = "{date}_{time}_{app}.{ext}",
         videoCodec: String = "H.264 Hardware",
@@ -107,6 +109,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.autoCopyToClipboard = autoCopyToClipboard
         self.autoCopyVideoToClipboard = autoCopyVideoToClipboard
         self.showQuickShelfAfterCapture = showQuickShelfAfterCapture
+        self.quickShelfAutoDismissSeconds = QuickShelfPolicy.normalizedAutoDismissSeconds(quickShelfAutoDismissSeconds)
         self.autoUploadAfterCapture = autoUploadAfterCapture
         self.filenameTemplate = filenameTemplate
         self.videoCodec = videoCodec
@@ -149,6 +152,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.autoCopyToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyToClipboard) ?? d.autoCopyToClipboard
         self.autoCopyVideoToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyVideoToClipboard) ?? d.autoCopyVideoToClipboard
         self.showQuickShelfAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .showQuickShelfAfterCapture) ?? d.showQuickShelfAfterCapture
+        let rawShelfDismiss = try c.decodeIfPresent(Int.self, forKey: .quickShelfAutoDismissSeconds) ?? d.quickShelfAutoDismissSeconds
+        self.quickShelfAutoDismissSeconds = QuickShelfPolicy.normalizedAutoDismissSeconds(rawShelfDismiss)
         self.autoUploadAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .autoUploadAfterCapture) ?? d.autoUploadAfterCapture
         self.filenameTemplate = try c.decodeIfPresent(String.self, forKey: .filenameTemplate) ?? d.filenameTemplate
         self.videoCodec = try c.decodeIfPresent(String.self, forKey: .videoCodec) ?? d.videoCodec

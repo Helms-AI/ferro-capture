@@ -107,7 +107,15 @@ final class FerroCaptureAppModel {
     var openVideoInEditorAfterRecording: Bool = true { didSet { persistSettingsIfReady() } }
     var autoCopyToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
     var autoCopyVideoToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
-    var showQuickShelfAfterCapture: Bool = true { didSet { persistSettingsIfReady() } }
+    var showQuickShelfAfterCapture: Bool = true {
+        didSet {
+            persistSettingsIfReady()
+            if !showQuickShelfAfterCapture {
+                overlays.dismissQuickShelf()
+            }
+        }
+    }
+    var quickShelfAutoDismissSeconds: Int = QuickShelfPolicy.defaultAutoDismissSeconds { didSet { persistSettingsIfReady() } }
     var autoUploadAfterCapture: Bool = false { didSet { persistSettingsIfReady() } }
     var filenameTemplate: String = "{date}_{time}_{app}.{ext}" { didSet { persistSettingsIfReady() } }
     var videoCodec: String = "H.264 Hardware" { didSet { persistSettingsIfReady() } }
@@ -395,6 +403,7 @@ final class FerroCaptureAppModel {
         self.autoCopyToClipboard = saved.autoCopyToClipboard
         self.autoCopyVideoToClipboard = saved.autoCopyVideoToClipboard
         self.showQuickShelfAfterCapture = saved.showQuickShelfAfterCapture
+        self.quickShelfAutoDismissSeconds = saved.quickShelfAutoDismissSeconds
         self.autoUploadAfterCapture = saved.autoUploadAfterCapture
         self.filenameTemplate = saved.filenameTemplate
         self.videoCodec = saved.videoCodec
@@ -921,6 +930,7 @@ final class FerroCaptureAppModel {
             autoCopyToClipboard: autoCopyToClipboard,
             autoCopyVideoToClipboard: autoCopyVideoToClipboard,
             showQuickShelfAfterCapture: showQuickShelfAfterCapture,
+            quickShelfAutoDismissSeconds: quickShelfAutoDismissSeconds,
             autoUploadAfterCapture: autoUploadAfterCapture,
             filenameTemplate: filenameTemplate,
             videoCodec: videoCodec,
@@ -1431,6 +1441,7 @@ final class FerroCaptureAppModel {
             byteCount: entry.byteCount,
             summary: entry.ocrText.isEmpty ? nil : String(entry.ocrText.prefix(80)),
             providers: providers,
+            autoDismissSeconds: quickShelfAutoDismissSeconds,
             theme: theme,
             onCopy: { [weak self] in self?.copyVaultEntryLink(entry) },
             onPin: { [weak self] in self?.pinVaultEntry(entry) },
@@ -1851,6 +1862,7 @@ final class FerroCaptureAppModel {
         autoCopyToClipboard = true
         autoCopyVideoToClipboard = true
         showQuickShelfAfterCapture = true
+        quickShelfAutoDismissSeconds = QuickShelfPolicy.defaultAutoDismissSeconds
         autoUploadAfterCapture = false
         filenameTemplate = "{date}_{time}_{app}.{ext}"
         videoCodec = "H.264 Hardware"
@@ -4230,6 +4242,7 @@ final class FerroCaptureAppModel {
         recordingTimerTask?.cancel()
         scrollAutoTask?.cancel()
         recorder.setCursorEventHandler(nil)
+        overlays.dismissQuickShelf()
         overlays.dismissRecordingHuds()
         overlays.dismissCountdownOverlay()
         overlays.dismissWebcamBubble()

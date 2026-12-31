@@ -422,6 +422,19 @@ struct SettingsShellScreen: View {
                     HStack { Text("Open Image Studio after capturing").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openInEditorAfterCapture) { model.openInEditorAfterCapture.toggle() } }
                     HStack { Text("Auto-copy screenshots to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyToClipboard) { model.autoCopyToClipboard.toggle() } }
                     HStack { Text("Show Quick-Access shelf after capture").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showQuickShelfAfterCapture) { model.showQuickShelfAfterCapture.toggle() } }
+                    if model.showQuickShelfAfterCapture {
+                        HStack {
+                            Text("Auto-hide Quick-Access shelf").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                            Spacer()
+                            FerroDropdown(
+                                selection: $model.quickShelfAutoDismissSeconds,
+                                options: QuickShelfPolicy.durationOptions,
+                                label: { QuickShelfPolicy.durationLabel(for: $0) },
+                                minWidth: 120,
+                                height: 28
+                            )
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack { Text("Auto-upload to default cloud provider").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoUploadAfterCapture) { model.autoUploadAfterCapture.toggle() } }
                         if model.defaultProvider == .local {
