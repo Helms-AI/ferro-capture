@@ -436,6 +436,7 @@ struct FerroCaptureRootShell: View {
             .background(theme.canvas)
         }
         .background(TitlebarChromeConfigurator(barHeight: 50))
+        .background(HotkeyCaptureOverlayBridge(isActive: model.isCapturingHotkey).frame(width: 0, height: 0))
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $model.isPermissionsSheetPresented) {
             MacPermissionsSheetView(model: model)

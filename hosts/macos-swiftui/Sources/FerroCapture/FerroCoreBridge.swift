@@ -134,6 +134,10 @@ final class FerroCaptureAppModel {
     var hotkeySearchQuery: String = ""
     var recordingHotkeyAction: HotkeyAction?
     var recordingPipelineHotkeyId: String?
+    var liveCapturedModifiers: String = ""
+    var isCapturingHotkey: Bool {
+        recordingHotkeyAction != nil || recordingPipelineHotkeyId != nil
+    }
     var lastCapturedRegionRect: CGRect?
     var hotkeyRegistrationStates: [HotkeyAction: HotkeyRegistrationState] = [:]
     var pipelineHotkeyStates: [String: HotkeyRegistrationState] = [:]
@@ -1870,6 +1874,7 @@ final class FerroCaptureAppModel {
     func beginHotkeyCapture(for action: HotkeyAction) {
         recordingPipelineHotkeyId = nil
         recordingHotkeyAction = action
+        liveCapturedModifiers = ""
         statusNotice = "Press keys for \(action.title) · Delete clears · Esc cancels"
         GlobalHotkeyManager.shared.beginKeyCapture(
             onCapture: { [weak self] shortcut in
@@ -1877,6 +1882,9 @@ final class FerroCaptureAppModel {
             },
             onClear: { [weak self] in
                 self?.clearHotkey(action)
+            },
+            onModifiersChanged: { [weak self] preview in
+                self?.liveCapturedModifiers = preview
             },
             onCancel: { [weak self] in
                 self?.cancelHotkeyCapture()
@@ -1888,6 +1896,7 @@ final class FerroCaptureAppModel {
         GlobalHotkeyManager.shared.cancelKeyCapture()
         recordingHotkeyAction = nil
         recordingPipelineHotkeyId = nil
+        liveCapturedModifiers = ""
         syncHotkeyRegistrationStates()
         statusNotice = "Hotkey rebind cancelled"
     }
@@ -1896,6 +1905,7 @@ final class FerroCaptureAppModel {
         hotkeys.applyPreset(preset)
         recordingHotkeyAction = nil
         recordingPipelineHotkeyId = nil
+        liveCapturedModifiers = ""
         let safeShareShortcut = hotkeys.shortcut(for: .runPipelineSafeShare)
         if pipelines.contains(where: { $0.id == "share-safe-capture" }) {
             pipelines = PipelineStore.updateShortcut(pipelines, id: "share-safe-capture", shortcut: safeShareShortcut)
@@ -1922,6 +1932,7 @@ final class FerroCaptureAppModel {
         let pipeConflicts = hotkeys.detectPipelineConflicts(pipelines: pipelines)
         recordingHotkeyAction = nil
         recordingPipelineHotkeyId = nil
+        liveCapturedModifiers = ""
         reregisterGlobalHotkeys()
         persistHotkeys()
         let totalConflicts = builtInConflicts.count + pipeConflicts.filter {
@@ -1941,6 +1952,7 @@ final class FerroCaptureAppModel {
         }
         recordingHotkeyAction = nil
         recordingPipelineHotkeyId = nil
+        liveCapturedModifiers = ""
         reregisterGlobalHotkeys()
         persistHotkeys()
         statusNotice = "Cleared shortcut for \(action.title)"
@@ -1951,6 +1963,7 @@ final class FerroCaptureAppModel {
         let pipeName = pipelines.first { $0.id == pipelineId }?.name ?? "Pipeline"
         recordingHotkeyAction = nil
         recordingPipelineHotkeyId = pipelineId
+        liveCapturedModifiers = ""
         statusNotice = "Press keys for \(pipeName) · Delete clears · Esc cancels"
         GlobalHotkeyManager.shared.beginKeyCapture(
             onCapture: { [weak self] shortcut in
@@ -1958,6 +1971,9 @@ final class FerroCaptureAppModel {
             },
             onClear: { [weak self] in
                 self?.clearPipelineShortcut(id: pipelineId)
+            },
+            onModifiersChanged: { [weak self] preview in
+                self?.liveCapturedModifiers = preview
             },
             onCancel: { [weak self] in
                 self?.cancelHotkeyCapture()
@@ -1979,6 +1995,7 @@ final class FerroCaptureAppModel {
         }
         recordingHotkeyAction = nil
         recordingPipelineHotkeyId = nil
+        liveCapturedModifiers = ""
         reregisterGlobalHotkeys()
         let pipeName = pipelines.first { $0.id == id }?.name ?? "pipeline"
         if trimmed.isEmpty {
