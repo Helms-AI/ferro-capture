@@ -22,10 +22,46 @@ priv fn prepare_lock(root: str) -> bool {
     write(lock, replace_all(read(join(root, "plugger.lock.example")), "<FERRO_UI_ROOT>", cache))
 }
 
+// Oldest macOS that runs the app and CLI. Keep in step with Package.swift and Info.plist.
+priv fn oldest_macos() -> str { "14.0" }
+
+// Without a target, the linker marks the program as needing the macOS version of the build machine.
+priv fn mac_ferro() -> str { "MACOSX_DEPLOYMENT_TARGET=${oldest_macos()} ${q(ferro_bin())}" }
+
+pub fn needs_macos(load_commands: str) -> str {
+    let lines: Vec<str> = lines_of(load_commands)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let line: str = trim_ws(lines[i])
+        if matches_at(line, 0u64, "minos ") { return slice(line, 6u64, line.len()) }
+        i = i + 1u64
+    }
+    ""
+}
+
+priv fn check_oldest_macos(path: str) -> bool {
+    let found: str = needs_macos(output("otool -l ${q(path)}"))
+    found == oldest_macos() || fail_with("${path} needs macOS '${found}', expected ${oldest_macos()}")
+}
+
+// The shared front end that the launcher puts before the macOS program.
+priv fn build_front(root: str) -> bool {
+    say("Building the shared front end...")
+    let out: str = join(root, ".build/ferro-capture-shared-macos-arm64")
+    let runtime: str = join(root, "plugin/runtime/ferro-capture-shared-macos-arm64")
+    let identity: str = signing_identity()
+    let options: str = if is_developer_id(identity) { "--options runtime --timestamp " } else { "" }
+    sh("${mac_ferro()} build ${q(join(root, "cli"))} -o ${q(out)}") && check_oldest_macos(out)
+        && sh("codesign --force ${options}--sign ${q(identity)} ${q(out)}")
+        && (!is_developer_id(identity) || check_front_signature(out))
+        && sh("rm -f ${q(runtime)} && cp ${q(out)} ${q(runtime)} && chmod 755 ${q(runtime)}")
+}
+
 pub fn build_core(root: str) -> bool {
     say("Building the Ferro core...")
     sh("mkdir -p ${q(join(root, ".build"))}") && prepare_lock(root)
-        && sh("${q(ferro_bin())} build --plugger ${q(join(root, "plugger.lock"))} --target macos-arm64 ${q(join(root, "src/main.ferro"))} -o ${q(join(root, ".build/ferro-capture-core"))}")
+        && sh("${mac_ferro()} build --plugger ${q(join(root, "plugger.lock"))} --target macos-arm64 ${q(join(root, "src/main.ferro"))} -o ${q(join(root, ".build/ferro-capture-core"))}")
+        && check_oldest_macos(join(root, ".build/ferro-capture-core"))
 }
 
 // Value of KEY=value in a dotenv file, without surrounding quotes. Empty when unset.
@@ -105,19 +141,30 @@ priv fn is_developer_id(identity: str) -> bool {
         || sh_quiet("security find-identity -v -p codesigning | grep -F ${q(identity)} | grep -q 'Developer ID Application'")
 }
 
+// The shared front end never records, so it must not ask for the microphone or camera.
+pub fn front_signature_problem(report: str) -> str {
+    if !has(report, "Authority=Developer ID Application") { return "no Developer ID signature" }
+    if !has(report, "(runtime)") { return "no hardened runtime" }
+    ""
+}
+
 // Names the first thing missing from a codesign report, or returns "" for a complete Developer ID signature.
 // The hardened runtime blocks the microphone and camera unless the program declares both entitlements.
 pub fn signature_problem(report: str) -> str {
-    if !has(report, "Authority=Developer ID Application") { return "no Developer ID signature" }
-    if !has(report, "(runtime)") { return "no hardened runtime" }
+    let basic: str = front_signature_problem(report)
+    if basic.len() > 0u64 { return basic }
     if !has(report, "com.apple.security.device.audio-input") { return "no microphone entitlement" }
     if !has(report, "com.apple.security.device.camera") { return "no camera entitlement" }
     ""
 }
 
-pub fn check_signature(path: str) -> bool {
+pub fn check_front_signature(path: str) -> bool { signature_ok(path, front_signature_problem(signature_report(path))) }
+pub fn check_signature(path: str) -> bool { signature_ok(path, signature_problem(signature_report(path))) }
+
+priv fn signature_report(path: str) -> str { output("codesign -dvv --entitlements - ${q(path)} 2>&1") }
+
+priv fn signature_ok(path: str, problem: str) -> bool {
     if !sh("codesign --verify --strict ${q(path)}") { return false }
-    let problem: str = signature_problem(output("codesign -dvv --entitlements - ${q(path)} 2>&1"))
     if problem.len() > 0u64 { return fail_with("${path}: ${problem}. Set FERRO_CODESIGN_IDENTITY and run: ferro-capture-dev build macos") }
     true
 }
@@ -140,7 +187,7 @@ priv fn sign_app(root: str, app: str) -> bool {
 
 // Builds dist/FerroCapture.app and refreshes the plugin's macOS runtime.
 pub fn build_macos(root: str) -> bool {
-    if !build_core(root) { return false }
+    if !build_core(root) || !build_front(root) { return false }
     let host: str = join(root, "hosts/macos-swiftui")
     let release: str = join(host, ".build/release")
     let app: str = app_path(root)
@@ -207,4 +254,8 @@ test "signature_report_needs_developer_id_runtime_and_entitlements" {
     assert has(signature_problem(replace_all(good, "device.audio-input", "x")), "microphone")
     assert has(signature_problem(replace_all(good, "device.camera", "x")), "camera")
     assert signature_problem("") != ""
+}
+
+test "the_oldest_macos_comes_from_the_load_commands" {
+    assert needs_macos(" cmd LC_BUILD_VERSION\n platform 1\n    minos 14.0\n      sdk 27.0\n") == "14.0" && needs_macos("") == ""
 }

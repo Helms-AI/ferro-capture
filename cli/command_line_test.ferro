@@ -54,3 +54,11 @@ test "help_describes_commands" {
     let card: str = json.first(planned("help|--llms"), "reply")
     assert card.find("45 Commands") < card.len() && card.len() < 2048u64
 }
+
+test "the_launcher_learns_which_mode_to_start" {
+    assert route("--vault-root|/v|mcp|--allow-av".split("|"), "/home/me") == "mcp /v" && route("mcp".split("|"), "/home/me") == "mcp "
+    assert route("vault-search|--query|mcp".split("|"), "/home/me") == "command" && route("skills|list".split("|"), "/home/me") == "skills"
+    assert route("mcp|--vault-root=~/x".split("|"), "/home/me") == "mcp /home/me/x"
+    assert route("mcp|--vault-root".split("|"), "/home/me") == "" && route("mcp|--vault-root=".split("|"), "/home/me") == ""
+    assert route("mcp|--vault-root|/a|--vault-root|/b".split("|"), "/home/me") == ""
+}
