@@ -3,6 +3,18 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
+## [Unreleased]
+
+### Changed
+
+- **Windows uses the shared command rules.** Every typed command and agent request on Windows now goes through the same argument and policy checks as on macOS. Unknown, repeated or unclear arguments return an error instead of being ignored. Older argument names still work.
+- **Windows says what it cannot do.** An argument that Windows used to ignore now returns `UNSUPPORTED_ARGUMENT`. `pipeline-run` no longer reports a run that did not happen. A typed `record-start` returns an error, because the recording ended with the command; agents can still record through the MCP server.
+- **Windows cleanup keeps captures that were not uploaded.** `vault-retention` follows the shared default of 30 days and `uploaded_only=true`. Windows does not record uploads yet, so cleanup needs `uploaded_only=false` to remove anything.
+
+### Fixed
+
+- `capture-region` on Windows captures the region you name. It used to capture the whole screen.
+
 ## [0.5.0] - 2027-01-01
 
 ### Changed

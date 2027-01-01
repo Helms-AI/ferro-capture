@@ -31,10 +31,64 @@ pub fn check_windows_runtime(path: str, version: str) -> bool {
     true
 }
 
+pub fn windows_front() -> str { "plugin/runtime/ferro-capture-shared-windows-x86_64.exe" }
+
+// SHA-256 of every shared front end source. The build stores it in the program, so a stale copy is found without rebuilding.
+priv fn front_digest(root: str) -> str {
+    output("cd ${q(join(root, "cli"))} && ls *.ferro | grep -v _test.ferro | LC_ALL=C sort | xargs cat | if command -v shasum >/dev/null; then shasum -a 256; else sha256sum; fi | cut -d ' ' -f 1")
+}
+
+// UTF-8 as the code page lets arguments hold any text.
+pub fn front_manifest(digest: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><!-- cli-sources:${digest} --><application xmlns=\"urn:schemas-microsoft-com:asm.v3\"><windowsSettings><activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage></windowsSettings></application></assembly>\n"
+}
+
+pub fn front_problem(exe: str, digest: str) -> str {
+    if !matches_at(exe, 0u64, "MZ") { return "is not a Windows executable" }
+    if exe.len() > 524288u64 { return "is ${exe.len()} bytes (limit 524288)" }
+    if digest.len() != 64u64 || !has(exe, "cli-sources:${digest}") { return "was not built from the current cli/ sources" }
+    ""
+}
+
+pub fn check_windows_front(root: str) -> bool {
+    let path: str = join(root, windows_front())
+    let problem: str = front_problem(read(path), front_digest(root))
+    if problem.len() > 0u64 { return fail_with("${path} ${problem}. Run: ferro-capture-dev build windows") }
+    say("Windows shared front end: matches cli/")
+    true
+}
+
+// Zig links Windows programs on any OS. Install it from ziglang.org, or with: pip install ziglang
+priv fn zig() -> str {
+    let chosen: str = env("FERRO_ZIG")
+    if chosen.len() > 0u64 { return chosen }
+    if have("zig") { return "zig" }
+    if sh_quiet("python3 -m ziglang version") { "python3 -m ziglang" } else { "" }
+}
+
+priv fn build_windows_front(root: str, work: str, out_dir: str) -> bool {
+    let linker: str = zig()
+    if linker.len() == 0u64 { return fail_with("zig is required to link the Windows front end (pip install ziglang, or set FERRO_ZIG)") }
+    let manifest: str = join(work, "shared.manifest")
+    let target: str = join(out_dir, "ferro-capture-shared-windows-x86_64.exe")
+    write(manifest, front_manifest(front_digest(root)))
+        && sh("${q(ferro_bin())} build --target windows-x86_64 ${q(join(root, "cli"))} -o ${q(join(work, "shared.obj"))}")
+        && sh("cd ${q(work)} && ${linker} cc -target x86_64-windows-gnu -s shared.obj shared.manifest -o shared.exe")
+        && sh("cp ${q(join(work, "shared.exe"))} ${q(target)} && chmod 755 ${q(target)}")
+}
+
 priv fn dotnet_env() -> str { "export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; " }
 
-// Publishes the CLI as one win-x64 file that uses the installed .NET runtime. Works on any OS.
+// Builds both Windows programs. Works on any OS.
 pub fn build_windows(root: str, out_dir: str) -> bool {
+    let work: str = make_temp_dir()
+    let ok: bool = build_windows_platform(root, out_dir) && build_windows_front(root, work, out_dir)
+    drop_temp_dir(work)
+    ok
+}
+
+// Publishes the CLI as one win-x64 file that uses the installed .NET runtime.
+priv fn build_windows_platform(root: str, out_dir: str) -> bool {
     if !have("dotnet") { return fail_with("dotnet is required to build the Windows runtime") }
     let work: str = make_temp_dir()
     let project: str = join(root, "hosts/windows-winui3/Cli/FerroCapture.Windows.Cli.csproj")
@@ -50,18 +104,37 @@ pub fn build_windows(root: str, out_dir: str) -> bool {
     ok
 }
 
+// Checks policy and arguments through the real program, for typed commands and for agents.
+priv fn check_windows_relay(cli: str, work: str) -> bool {
+    let vault: str = join(work, "vault")
+    let run: str = "cd ${q(work)} && ${cli} --vault-root ${q(vault)}"
+    if !has(output("${run} storage-upload --id x --provider box || true"), "POLICY_UPLOAD_DISABLED") { return fail_with("the Windows CLI did not refuse an upload") }
+    if !has(output("${run} status --wat 1 || true"), "UNKNOWN_ARGUMENT") { return fail_with("the Windows CLI does not use the shared rules") }
+    let call: str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_start\",\"arguments\":{\"mic\":\"on\"}}}"
+    let list: str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"
+    let replies: str = output("cd ${q(work)} && printf '%s\\n' ${q(call)} ${q(list)} | ${cli} mcp --vault-root ${q(vault)}")
+    if !has(replies, "POLICY_AV_DISABLED") || !has(replies, "capture_status") { return fail_with("the Windows MCP server did not refuse the microphone or list its tools") }
+    let audit: str = read(join(vault, "audit.jsonl"))
+    if !has(audit, "storage-upload") || !has(audit, "record-start") { return fail_with("the Windows host did not record the refusals") }
+    say("Windows CLI and MCP: shared rules and policy hold")
+    true
+}
+
 priv fn run_windows_cli(root: str, work: str, version: str) -> bool {
     let project: str = join(root, "hosts/windows-winui3/Cli/FerroCapture.Windows.Cli.csproj")
     if !sh("${dotnet_env()}dotnet build ${q(project)} --nologo -c Release --artifacts-path ${q(join(work, "cli"))}") { return false }
     let dll: str = output("find ${q(join(work, "cli/bin"))} -name ferro-capture-windows-x86_64.dll | head -n 1")
     if dll.len() == 0u64 { return fail_with("the Windows CLI build produced no ferro-capture-windows-x86_64.dll") }
-    check_llms_help("Windows CLI", "dotnet ${q(dll)}", version) && check_platform_commands(root, "windows", "dotnet ${q(dll)} help --json")
+    // The CLI starts the shared program that sits beside it. Use this machine's build of the same sources.
+    let front: str = join(slice(dll, 0u64, dll.len() - "ferro-capture-windows-x86_64.dll".len()), "ferro-capture-shared")
+    if !sh("${q(ferro_bin())} build ${q(join(root, "cli"))} -o ${q(front)}") { return false }
+    check_windows_relay("dotnet ${q(dll)}", work) && check_llms_help("Windows CLI", "dotnet ${q(dll)}", version) && check_platform_commands(root, "windows", "dotnet ${q(dll)} help --json")
 }
 
 // CI must have dotnet. Elsewhere a missing dotnet skips the compile steps.
 pub fn test_windows(root: str) -> bool {
     let version: str = current_version(root)
-    if !check_windows_runtime(join(root, windows_runtime()), version) { return false }
+    if !check_windows_runtime(join(root, windows_runtime()), version) || !check_windows_front(root) { return false }
     if !have("dotnet") {
         if env("CI") == "true" { return fail_with("dotnet is required in CI to compile and test the Windows host") }
         say("SKIPPED: Windows compile and tests (dotnet is not installed)")
@@ -70,7 +143,7 @@ pub fn test_windows(root: str) -> bool {
     let work: str = make_temp_dir()
     let tests: str = join(root, "hosts/windows-winui3/Tests/FerroCapture.Windows.Tests.csproj")
     let ok: bool = sh("${dotnet_env()}dotnet test ${q(tests)} --artifacts-path ${q(join(work, "tests"))}")
-        && build_windows(root, join(work, "runtime"))
+        && build_windows_platform(root, join(work, "runtime"))
         && check_windows_runtime(join(work, "runtime/ferro-capture-windows-x86_64.exe"), version)
         && run_windows_cli(root, work, version)
     drop_temp_dir(work)
@@ -81,6 +154,13 @@ pub fn test_windows(root: str) -> bool {
     }
     say("NOT COMPILED: the WinUI 3 app needs Windows. Only its syntax is checked.")
     true
+}
+
+test "stale_or_wrong_front_ends_are_found" {
+    let digest: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    assert front_problem("MZ${front_manifest(digest)}", digest).len() == 0u64
+    assert has(front_problem("MZ", digest), "current cli/") && has(front_problem("MZ cli-sources:", ""), "current cli/")
+    assert has(front_problem("ELF", digest), "not a Windows executable")
 }
 
 test "file_version_reads_utf16" {

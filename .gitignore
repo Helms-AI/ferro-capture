@@ -9,6 +9,7 @@ plugin/runtime/ferro-capture-macos-arm64
 plugin/runtime/ferro-capture-shared-macos-arm64
 plugin/runtime/ferro-capture-linux-aarch64
 plugin/runtime/ferro-capture-windows-x86_64.exe
+plugin/runtime/ferro-capture-shared-windows-x86_64.exe
 hosts/linux-gtk4-wayland/__pycache__/
 .env.oauth.local
 

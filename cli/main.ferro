@@ -1,7 +1,7 @@
-// The shared ferro-capture front end. plugin/runtime/ferro-capture starts it on macOS.
+// The shared ferro-capture front end. plugin/runtime/ferro-capture starts it on macOS, and the Windows program starts it itself.
 //
 //   help --json                                      the command definition
-//   plan HOME ARGS                                   check a typed command (see command_line.ferro)
+//   plan STATE_DIR HOME ARGS                         check a typed command (see command_line.ferro)
 //   route HOME ARGS                                  how the launcher should start (see command_line.ferro)
 //   relay --state-dir DIR [--allow-upload] [--allow-av]   check MCP requests on stdin (see mcp.ferro)
 namespace capture;
@@ -52,13 +52,18 @@ priv fn run_relay() -> u8 {
     0u8
 }
 
-// Ferro cannot read environment variables, so the launcher passes the home folder first.
+// Ferro cannot read environment variables, so the launcher passes the folders first.
+// STATE_DIR is where the platform keeps its files when the command line does not name a folder.
 priv fn run_with_home(verb: str) -> u8 {
-    if std.sys.Env.raw_argc().to_u64() < 3u64 || !starts_with(std.sys.Env.raw_arg(2u64), "/") { std.sys.Stdio.write_err("${verb} needs the home folder first\n"); return 2u8 }
+    let home_at: u64 = if verb == "plan" { 3u64 } else { 2u64 }
+    let i: u64 = 2u64
+    while i <= home_at {
+        if std.sys.Env.raw_argc().to_u64() <= i || !is_absolute(std.sys.Env.raw_arg(i)) { std.sys.Stdio.write_err("${verb} needs full folder paths first\n"); return 2u8 }
+        i = i + 1u64
+    }
     let args: Vec<str> = Vec.new()
-    let i: u64 = 3u64
     while i < std.sys.Env.raw_argc().to_u64() { args.push(std.sys.Env.raw_arg(i)); i = i + 1u64 }
-    let home: str = std.sys.Env.raw_arg(2u64)
+    let home: str = std.sys.Env.raw_arg(home_at)
     if verb == "route" {
         let start: str = route(args, home)
         if start.len() == 0u64 { std.sys.Stdio.write_err("--vault-root needs one folder\n"); return 2u8 }
@@ -66,7 +71,7 @@ priv fn run_with_home(verb: str) -> u8 {
         return 0u8
     }
     let named: str = named_state_dir(args, home)
-    std.sys.Stdio.write_out("${plan(args, home, saved_policy(if named.len() > 0u64 { named } else { "${home}/Pictures/FerroCapture" }))}\n")
+    std.sys.Stdio.write_out("${plan(args, home, saved_policy(if named.len() > 0u64 { named } else { std.sys.Env.raw_arg(2u64) }))}\n")
     0u8
 }
 
