@@ -3,11 +3,11 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
-## [Unreleased]
+## [0.4.2] - 2027-01-01
 
 ### Fixed
 - **Linux package crash:** the package left out `ferro_capture_v04.py`, so the packaged CLI failed to start. Packaging now includes every host module and starts the packaged CLI before it writes the archive.
-- **Linux plugin and download:** `ferro-capture-linux-x86_64` only worked inside this repository, so every command failed for plugin users. It is now one self-contained Python file. It needs `python3` and also runs on ARM.
+- **Linux plugin and download:** `ferro-capture-linux-x86_64` only worked inside this repository, so every command failed for plugin users. It is now one self-contained Python file. It needs `python3`. It is not tied to one processor type, but it has not been tested on ARM.
 - **Linux default editor:** "Set as default editor" now registers the launcher that is running, not a path that exists only in this repository.
 - **Windows CI gap:** CI now compiles and tests the portable Windows host code, builds and runs the Windows CLI, and fails when the shipped Windows runtime has the wrong version. The syntax check now covers `Views/`, `Cli/` and `Tests/`. CI still does not compile the WinUI 3 app.
 
@@ -15,6 +15,11 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - **Developer CLI:** `ferro-capture-dev` (`tools/dev`, written in Ferro) replaces all eight shell scripts. It builds, tests, checks, packages and prepares releases. It also changes the version everywhere with one command.
 - `ferro-capture-dev check version` fails when any file, the changelog or the Windows runtime is out of step with `VERSION`.
 - `ferro-capture-dev check mic-policy` confirms on a live server that agents cannot turn on a blocked microphone.
+
+### Verified
+- **Test suites:** `199/199` macOS Swift tests, `31/31` Linux host tests, `13/13` Windows `.NET 8` xUnit tests, `15/15` developer CLI tests, and `46/46` completeness checks (`0` gaps).
+- **Linux:** on x86_64, the plugin folder works alone: the launcher starts, the MCP server lists 45 tools, and uploads stay blocked by policy.
+- **macOS:** with the microphone policy off, the signed build refuses direct microphone requests.
 
 ## [0.4.1] - 2027-01-01
 
