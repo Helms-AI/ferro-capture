@@ -32,6 +32,10 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "FerroCaptureTests",
+            dependencies: ["FerroCapture", "FerroCaptureKit"]
+        ),
+        .testTarget(
             name: "FerroCaptureKitTests",
             dependencies: ["FerroCaptureKit"]
         ),

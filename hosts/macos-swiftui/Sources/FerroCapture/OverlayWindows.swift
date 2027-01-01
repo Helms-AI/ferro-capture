@@ -2547,7 +2547,7 @@ private struct CountdownOverlayView: View {
                     .font(.system(size: 56, weight: .bold).monospacedDigit())
                     .foregroundStyle(theme.textPrimary)
                     .contentTransition(.numericText(countsDown: true))
-                    .animation(.easeOut(duration: 0.18), value: state.model.remainingSeconds)
+                    .animation(theme.fastAnimation, value: state.model.remainingSeconds)
             }
 
             Button(action: onCancel) {

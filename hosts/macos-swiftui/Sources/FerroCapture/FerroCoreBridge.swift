@@ -73,7 +73,8 @@ enum StudioTool: String, CaseIterable, Identifiable {
 @MainActor
 final class FerroCaptureAppModel {
     var activeScreen: String = "capture_hub"
-    var theme: UiThemeStyle = UiThemeStyle(from: .resolve("ferro")) {
+    private(set) var theme = UiThemeStyle(from: .resolve("ferro"))
+    private(set) var themeOverrideID: String? {
         didSet { persistSettingsIfReady() }
     }
     var statusNotice: String = ""
@@ -468,7 +469,8 @@ final class FerroCaptureAppModel {
         self.replaySeconds = saved.replaySeconds
         self.countdownSeconds = saved.countdownSeconds
         self.hideDesktopIcons = saved.hideDesktopIcons
-        self.theme = UiThemeStyle(from: .resolve(saved.themeId))
+        self.themeOverrideID = saved.themeOverrideID
+        self.theme = UiThemeStyle(from: .resolve(saved.themeOverrideID ?? "ferro"))
         if let pid = StorageProviderId(rawValue: saved.defaultProviderId) {
             self.defaultProvider = isProviderComingSoon(pid) ? .local : pid
         }
@@ -1122,7 +1124,7 @@ final class FerroCaptureAppModel {
             replaySeconds: replaySeconds,
             countdownSeconds: countdownSeconds,
             hideDesktopIcons: hideDesktopIcons,
-            themeId: theme.id,
+            themeId: themeOverrideID,
             defaultProviderId: defaultProvider.rawValue,
             localVaultPath: localVaultPath,
             aiOfflineOnly: aiOfflineOnly,
@@ -1174,7 +1176,9 @@ final class FerroCaptureAppModel {
     }
 
     func setTheme(_ themeId: String) {
-        theme = UiThemeStyle(from: .resolve(themeId))
+        guard let selected = FerroThemeTokensDTO.catalog.first(where: { $0.id == themeId }) else { return }
+        theme = UiThemeStyle(from: selected)
+        themeOverrideID = themeId
         sendCoreCommand(#"{"op":"theme","theme_id":"\#(themeId)"}"#)
     }
 

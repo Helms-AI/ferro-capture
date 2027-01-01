@@ -41,7 +41,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var hideDesktopIcons: Bool
 
     // Appearance & Storage
-    public var themeId: String
+    // A rendered fallback must never become the user's local choice.
+    public var themeId: String {
+        didSet { followsSharedAppearance = false }
+    }
+    public var followsSharedAppearance: Bool
+    public var themeOverrideID: String? {
+        followsSharedAppearance ? nil : themeId
+    }
     public var defaultProviderId: String
     public var localVaultPath: String?
 
@@ -88,7 +95,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         replaySeconds: Int = 60,
         countdownSeconds: Int = 3,
         hideDesktopIcons: Bool = true,
-        themeId: String = "ferro",
+        themeId: String? = nil,
         defaultProviderId: String = StorageProviderId.local.rawValue,
         localVaultPath: String? = nil,
         aiOfflineOnly: Bool = true,
@@ -128,7 +135,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.replaySeconds = replaySeconds
         self.countdownSeconds = countdownSeconds
         self.hideDesktopIcons = hideDesktopIcons
-        self.themeId = themeId
+        self.themeId = themeId ?? "ferro"
+        self.followsSharedAppearance = themeId == nil
         self.defaultProviderId = defaultProviderId
         self.localVaultPath = localVaultPath
         self.aiOfflineOnly = aiOfflineOnly
@@ -174,7 +182,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.replaySeconds = try c.decodeIfPresent(Int.self, forKey: .replaySeconds) ?? d.replaySeconds
         self.countdownSeconds = try c.decodeIfPresent(Int.self, forKey: .countdownSeconds) ?? d.countdownSeconds
         self.hideDesktopIcons = try c.decodeIfPresent(Bool.self, forKey: .hideDesktopIcons) ?? d.hideDesktopIcons
-        self.themeId = try c.decodeIfPresent(String.self, forKey: .themeId) ?? d.themeId
+        let savedTheme = try c.decodeIfPresent(String.self, forKey: .themeId)
+        self.themeId = savedTheme ?? d.themeId
+        self.followsSharedAppearance = try c.decodeIfPresent(Bool.self, forKey: .followsSharedAppearance)
+            ?? (savedTheme == nil)
         self.defaultProviderId = try c.decodeIfPresent(String.self, forKey: .defaultProviderId) ?? d.defaultProviderId
         self.localVaultPath = try c.decodeIfPresent(String.self, forKey: .localVaultPath)
         self.aiOfflineOnly = try c.decodeIfPresent(Bool.self, forKey: .aiOfflineOnly) ?? d.aiOfflineOnly

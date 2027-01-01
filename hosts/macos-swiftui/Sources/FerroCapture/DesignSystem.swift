@@ -37,9 +37,17 @@ struct FerroThemeTokensDTO: Decodable, Sendable, Equatable {
     let success: String
     let warning: String
     let danger: String
+    private(set) var radiusSm: Int = 4
+    private(set) var fontDisplay: String = "Syne"
+    private(set) var fontMono: String = "IBM Plex Mono"
+    private(set) var durFastMs: Int = 180
 
     enum CodingKeys: String, CodingKey {
         case id, name, accent, success, warning, danger
+        case radiusSm = "radius_sm"
+        case fontDisplay = "font_display"
+        case fontMono = "font_mono"
+        case durFastMs = "dur_fast_ms"
         case isDark = "is_dark"
         case bgCanvas = "bg_canvas"
         case bgSurface = "bg_surface"
@@ -58,7 +66,7 @@ struct FerroThemeTokensDTO: Decodable, Sendable, Equatable {
         FerroThemeTokensDTO(id: "obsidian", name: "Obsidian", isDark: true, bgCanvas: "#0b0f17", bgSurface: "#121826", bgElevated: "#1b2436", borderSubtle: "#243047", borderStrong: "#3b4c6e", textPrimary: "#e6edf3", textSecondary: "#9fb0c8", textMuted: "#7c8ea8", accent: "#38bdf8", accentFg: "#08121f", success: "#34d399", warning: "#fbbf24", danger: "#f87171"),
         FerroThemeTokensDTO(id: "paper", name: "Paper", isDark: false, bgCanvas: "#f8fafc", bgSurface: "#ffffff", bgElevated: "#f1f5f9", borderSubtle: "#e2e8f0", borderStrong: "#94a3b8", textPrimary: "#0f172a", textSecondary: "#475569", textMuted: "#64748b", accent: "#1d4ed8", accentFg: "#ffffff", success: "#15803d", warning: "#b45309", danger: "#b91c1c"),
         FerroThemeTokensDTO(id: "helms", name: "Helms", isDark: true, bgCanvas: "#090d16", bgSurface: "#111827", bgElevated: "#1c2538", borderSubtle: "#263248", borderStrong: "#3f5273", textPrimary: "#f1f5f9", textSecondary: "#a5b4cf", textMuted: "#7b8ba6", accent: "#60a5fa", accentFg: "#07101f", success: "#22c55e", warning: "#f59e0b", danger: "#ef4444"),
-        FerroThemeTokensDTO(id: "high-contrast", name: "High Contrast", isDark: true, bgCanvas: "#000000", bgSurface: "#0a0a0a", bgElevated: "#161616", borderSubtle: "#767676", borderStrong: "#ffffff", textPrimary: "#ffffff", textSecondary: "#e5e5e5", textMuted: "#cccccc", accent: "#ffd400", accentFg: "#000000", success: "#4ade80", warning: "#fde047", danger: "#ff6b6b"),
+        FerroThemeTokensDTO(id: "high-contrast", name: "High Contrast", isDark: true, bgCanvas: "#000000", bgSurface: "#0a0a0a", bgElevated: "#161616", borderSubtle: "#767676", borderStrong: "#ffffff", textPrimary: "#ffffff", textSecondary: "#e5e5e5", textMuted: "#cccccc", accent: "#ffd400", accentFg: "#000000", success: "#4ade80", warning: "#fde047", danger: "#ff6b6b", radiusSm: 2),
     ]
 
     static func resolve(_ id: String) -> FerroThemeTokensDTO {
@@ -85,6 +93,9 @@ struct UiThemeStyle: Sendable, Equatable {
     let danger: Color
     let radiusSm: CGFloat
     let radiusMd: CGFloat
+    private let displayFamily: String
+    private let monoFamily: String
+    let fastAnimation: Animation?
 
     init(from dto: FerroThemeTokensDTO) {
         id = dto.id
@@ -103,16 +114,19 @@ struct UiThemeStyle: Sendable, Equatable {
         success = Color(ferroHex: dto.success)
         warning = Color(ferroHex: dto.warning)
         danger = Color(ferroHex: dto.danger)
-        radiusSm = dto.id == "high-contrast" ? 2 : 4
+        radiusSm = CGFloat(dto.radiusSm)
+        displayFamily = dto.fontDisplay
+        monoFamily = dto.fontMono
+        fastAnimation = dto.durFastMs == 0 ? nil : .easeOut(duration: Double(dto.durFastMs) / 1_000)
         radiusMd = dto.id == "high-contrast" ? 4 : 8
     }
 
     func displayFont(_ size: CGFloat) -> Font {
-        .custom("Syne", size: size)
+        .custom(displayFamily, size: size)
     }
 
     func monoFont(_ size: CGFloat) -> Font {
-        .custom("IBM Plex Mono", size: size)
+        .custom(monoFamily, size: size)
     }
 }
 

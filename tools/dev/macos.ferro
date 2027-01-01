@@ -118,6 +118,11 @@ priv fn sign_app(app: str) -> bool {
         && sh("codesign --verify --deep --strict ${q(app)}")
 }
 
+priv fn stage_swift_bundle(release: str, resources: str, name: str) -> bool {
+    let bundle: str = join(release, name)
+    std.sys.Fs.is_dir(bundle) && sh("test ! -L ${q(bundle)} && cp -R ${q(bundle)} ${q(resources)}")
+}
+
 // Builds dist/FerroCapture.app and refreshes the plugin's macOS runtime.
 pub fn build_macos(root: str) -> bool {
     if !build_core(root) { return false }
@@ -126,7 +131,6 @@ pub fn build_macos(root: str) -> bool {
     let app: str = app_path(root)
     let contents: str = join(app, "Contents")
     let resources: str = join(contents, "Resources")
-    let bundle: str = join(release, "FerroCapture_FerroCapture.bundle")
     let runtime: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
     say("Building the SwiftUI app and CLI...")
     if !sh("swift build -c release --package-path ${q(host)}") { return false }
@@ -134,7 +138,7 @@ pub fn build_macos(root: str) -> bool {
     let copied: bool = sh("rm -rf ${q(app)} && mkdir -p ${q(join(contents, "MacOS"))} ${q(resources)}")
         && sh("cp ${q(join(release, "FerroCapture"))} ${q(join(contents, "MacOS/FerroCapture"))}")
         && sh("cp ${q(join(root, ".build/ferro-capture-core"))} ${q(join(release, "ferro-capture"))} ${q(join(root, "branding/AppIcon.icns"))} ${q(resources)}")
-        && sh("if [ -d ${q(bundle)} ]; then cp -R ${q(bundle)} ${q(resources)}; fi")
+        && stage_swift_bundle(release, resources, "FerroCapture_FerroCapture.bundle")
         && sh("cp ${q(join(release, "ferro-capture"))} ${q(runtime)} && chmod 755 ${q(runtime)}")
     if !copied || !write_info_plist(root, contents) || !sign_app(app) { return false }
     say("Built ${app}")
@@ -176,4 +180,24 @@ test "oauth_entries_are_escaped_and_placed" {
     let plist: str = "<plist>\n<dict>\n\t<key>A</key>\n</dict>\n</plist>\n"
     assert with_oauth(plist, "") == plist
     assert with_oauth(plist, "X\n") == "<plist>\n<dict>\n\t<key>A</key>\n\t<key>FerroOAuthApps</key>\n\t<dict>\nX\n\t</dict>\n</dict>\n</plist>\n"
+}
+
+test "only_requested_swift_bundles_are_staged_and_missing_resources_fail" {
+    let work: str = make_temp_dir()
+    let release: str = join(work, "release build")
+    let resources: str = join(work, "app's resources")
+    let app: str = "FerroCapture_FerroCapture.bundle"
+    let kit: str = "Fixture_FerroUIThemeKit.bundle"
+    let token: str = join(kit, "Contents/Resources/tokens.json")
+    assert sh("mkdir -p ${q(join(release, app))} ${q(join(release, "Unused.bundle"))} ${q(resources)}")
+    let copied: bool = stage_swift_bundle(release, resources, app)
+    let missing: bool = stage_swift_bundle(release, resources, kit)
+    assert sh("mkdir -p ${q(join(release, join(kit, "Contents/Resources")))}")
+    assert write(join(release, token), "{}")
+    let ready: bool = stage_swift_bundle(release, resources, kit)
+        && read(join(resources, token)) == "{}" && std.sys.Fs.is_dir(join(resources, app))
+        && !exists(join(resources, "Unused.bundle"))
+    drop_temp_dir(work)
+    assert copied && ready
+    assert !missing
 }
