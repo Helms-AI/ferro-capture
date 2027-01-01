@@ -3,6 +3,11 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
+## [Unreleased]
+
+### Fixed
+- **macOS microphone policy bypass:** `record-start` with `mic` set to `on` no longer gets past the `Allow MCP mic & camera` policy. The policy check and the command handlers now share one boolean parser. Other arguments can no longer smuggle flags such as `--mic` or `--allow-av` into the background recording worker.
+
 ## [0.4.0] - 2026-12-31
 
 ### Added

@@ -89,6 +89,21 @@ public struct CliEnvelope: Sendable {
     }
 }
 
+// MARK: - Boolean Arguments
+
+/// The only parser for boolean CLI/MCP arguments. The policy guard and the command handlers
+/// must share it: a spelling that only a handler accepts would bypass the policy.
+enum BooleanArgument {
+    /// Returns `nil` when the value is not a recognized boolean.
+    static func parse(_ raw: String) -> Bool? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "true", "1", "yes", "on": return true
+        case "false", "0", "no", "off": return false
+        default: return nil
+        }
+    }
+}
+
 // MARK: - Process-Level Policy Guard + Low-Overhead Append-Only JSONL Audit Log
 
 private struct PersistedMcpPolicy: Decodable {
@@ -182,10 +197,7 @@ public final class McpPolicyGuard: @unchecked Sendable {
     }
 
     private static func isTruthy(_ value: String?) -> Bool {
-        guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
-            return false
-        }
-        return v == "true" || v == "1" || v == "yes"
+        value.flatMap(BooleanArgument.parse) ?? false
     }
 
     public func appendAudit(harness: String, tool: String, target: String, status: String, isWarning: Bool) {
