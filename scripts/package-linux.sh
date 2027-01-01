@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 HOST_DIR="$ROOT/hosts/linux-gtk4-wayland"
 BRAND_ICON="$ROOT/branding/ferro-capture-icon-512.png"
-VERSION="0.2.1"
+VERSION="0.3.0"
 
 MODE="${1:---tarball}"
 SET_DEFAULT=0

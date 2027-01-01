@@ -32,7 +32,7 @@ import ferro_capture_state as state  # noqa: E402
 import hotkeys_and_tray as ht  # noqa: E402
 import storage_providers as sp  # noqa: E402
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 
 
 @dataclass(frozen=True)

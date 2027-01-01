@@ -275,7 +275,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             let currentHotkeys = refreshHotkeys()
             let recording = currentRecordingStatus().isRecording
             let dto = StatusDTO(
-                version: "0.2.1",
+                version: "0.3.0",
                 coreBinary: "ferro-capture-core",
                 vaultCount: vault.allEntries().count,
                 storageProvidersEnabled: StorageProviderCatalog.defaultProviders(isAppleOS: true).count,

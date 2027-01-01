@@ -15,11 +15,11 @@ Users store captures locally by default or sign straight into their own OAuth cl
 | **App Deliverables** | `FerroCapture.app` (macOS), `ferro-capture.exe` (Windows), `ferro-capture` (Linux + universal plugin CLI/MCP launcher) |
 | **Compiled Core Binary Name** | **`ferro-capture-core`** (e.g., `.build/ferro-capture-core`, bundled at `Contents/Resources/ferro-capture-core`). **Distinct from the read-only external `ferro` compiler (`Helms-AI/ferro`), which we never modify** |
 | **AI Core (`FerroCaptureAcp`)** | Zero-subscription 4-transport ACP engine matching FerroDisk (Local Ollama vision/text, ACP stdio, streaming CLIs, offline deterministic fallback) + `Read-Only` / `Propose` (`FERRO_PROPOSAL`) guard + capture-native AI superpowers (see `docs/AI_AND_MCP.md`) |
-| **Universal Plugin & AI-Native CLI/MCP** | `ferro-capture@helms-ai` (`plugin/` matching `ferro-desktop`): 11 JSON manifests (5 plugin manifests in `0.2.0` lockstep), 1:1 GUI == CLI == stdio MCP (`35` live macOS commands; `30` live Linux commands; `4` workflows; `45` planned full MVP target), fail-closed `mcp-policy.json` privacy gates (additive CLI flags, immutable under MCP args), plus `help --json` / `help --llms` (`1,753 B` macOS, `1,392 B` Linux) / actionable JSON error envelopes |
+| **Universal Plugin & AI-Native CLI/MCP** | `ferro-capture@helms-ai` (`plugin/` matching `ferro-desktop`): 11 JSON manifests (5 plugin manifests in `0.3.0` lockstep), 1:1 GUI == CLI == stdio MCP (**`37` commands across macOS, Linux, and Windows**; `4` workflows), fail-closed `mcp-policy.json` privacy gates (additive CLI flags, immutable under MCP args), plus `help --json` / `help --llms` (`1,796 B` macOS, `1,530 B` Linux, `1,421 B` Windows) / actionable JSON error envelopes |
 | **Hosting / Accounts** | None. Zero FerroCapture cloud, zero accounts, zero subscriptions, zero telemetry |
 | **Storage Providers** | 9 built-in providers (`@ferro/storage@1`): Local Folder, Google Drive (`drive.file`), Google Photos (`appendonly` + `readonly.appcreateddata`, `supportsShareLink: false`), Apple iCloud Drive / Photos (macOS-only in pickers), Nextcloud / WebDAV, and S3-Compatible BYO (AWS S3, Cloudflare R2, Backblaze B2, MinIO) active; Microsoft OneDrive, Dropbox, and Box labeled **Coming Soon** until OAuth app credentials are configured via `FERRO_OAUTH_*` or BYO override (PR #13; zero committed placeholder client IDs) |
 | **Native Host Build Order** | **macOS SwiftUI 6 first** (mirroring `MangoDisk/ferro-app`), with `ferro-plugger` contracts and full typed host parity layers for Windows WinUI 3 and Linux GTK4/Wayland |
-| **Universal Global Hotkeys** | Every single feature—23 actions across still capture, video/GIF/replay/presenter controls, OCR/QR/pin/ruler tools, main window/vault, and user-created pipelines—is globally hotkeyable with live conflict detection and switchable presets (`Ferro Default`, `macOS Native`, `CleanShot`, `ShareX`) |
+| **Universal Global Hotkeys** | Every single feature—**25 actions** across still capture (incl. `capture_region_image` & `record_region_video`), video/GIF/replay/presenter controls, OCR/QR/pin/ruler tools, main window/vault, and user-created pipelines—is globally hotkeyable with live conflict detection and switchable presets (`Ferro Default`, `macOS Native`, `CleanShot`, `ShareX`) |
 | **Full-Feature System Tray Menu** | Persistent OS tray/menu-bar icon (`NSStatusItem` / Windows NotifyIcon / Linux StatusNotifierItem) that opens the main app AND exposes every feature, active save target, recent captures, pipelines, and settings directly via a high-craft categorized menu with right-aligned shortcuts |
 | **Logo & Brand Family** | Same visual family as FerroDisk (dark brushed forged-steel rounded squircle, machined metallic bezel, sculptural beveled `F`, `#dc2626` crimson accent glow) with locked **Concept D2 — Shutter + Viewfinder + Tally** |
 
@@ -28,7 +28,7 @@ Users store captures locally by default or sign straight into their own OAuth cl
 1. **Phase 1 — Planning (Approved):** Competitive audit, combined feature matrix, storage/OAuth specification, architecture, roadmap.
 2. **Phase 2 — Logo & Branding (Locked):** Concept D2 app icon (`branding/AppIcon.icns`, `1024/512` PNGs), monochrome tray SVGs, dark/light wordmarks, `docs/BRANDING.md`.
 3. **Phase 3 — Mockups (Complete):** 11 interactive surfaces + Ferro Light parity in `mockups/`.
-4. **Phase 4 — Implementation (`v0.2.0` Active):** Milestones M1 → M3 below.
+4. **Phase 4 — Implementation (`v0.3.0` Released):** Milestones M1 → M3 below.
 
 ## Delivery Milestones
 
@@ -61,15 +61,15 @@ Users store captures locally by default or sign straight into their own OAuth cl
 - Cursor/click telemetry recorder + Screen-Studio-style auto-zoom on clicks, cursor path smoothing, dynamic 9:16 reframing.
 - On-device captions (`.srt`) and illustrated SOP Markdown export.
 - Composable ShareX-style visual post-capture pipelines.
-- Headless CLI + stdio MCP server (`35` live macOS commands, `30` live Linux commands, `mcp-policy.json` enforced fail-closed; expand toward `45` full MVP tools).
-- **Linux GTK4/Wayland + X11 (`hosts/linux-gtk4-wayland/`, PR #17 `e875293`):** Full multi-view GTK4 app across 6 themes (zero fake data), default image editor (`xdg-mime`), auto-open & clipboard, `ferro_capture_cli.py` + `plugin/runtime/ferro-capture-linux-x86_64`, and `scripts/package-linux.sh`. Live-verified on `mass-laptop01` (`27/27` tests, X11 `import` + `xclip` roundtrip `8,960 B`, tarball `286 KB`, GTK4 Xvfb screenshots).
-- **Windows WinUI 3 (`hosts/windows-winui3/`, PR #15 `c45526d`):** Complete MSIX project (`FerroCapture.csproj`, `Package.appxmanifest`, `App.xaml[.cs]`, modular zero-fake-data `Views/`), real segmented rolling replay & pause/resume recording, native OCR + fallback, Win32 clipboard, default editor registration, and `WindowsCliMcpHost`. Verified `9/9` xUnit tests on `mass-laptop01` (.NET 8.0.34); live Win11 VM GUI build pending authorized `win11-ide` access.
-- **Completeness Ratchet (PR #18 `0746919`):** `34/34` checks permanently locked at `"currentCeiling": 0` (including zero fake studio strings, CLI `mcp-policy.json` loading, `CFBundleDocumentTypes` + open-URL handling, and post-capture editor/video-clipboard settings).
-- **Release Signing & Open Notes:** Optional `FERRO_CODESIGN_IDENTITY` wired in `scripts/bundle-macos.sh` (defaults to `-` ad-hoc for CI); `googleDrive` & `googlePhotos` verified `Connected` on macOS, while GitHub Actions Secrets are not yet populated (`no secrets found`), `win11-ide` VM GUI build awaits authorized SSH/RDP access, and Developer ID signing/notarization + `v0.2.0` release tag await operator approval.
+- Headless CLI + stdio MCP server (**`37` verbs across macOS, Linux, and Windows**, `mcp-policy.json` enforced fail-closed).
+- **Linux GTK4/Wayland + X11 (`hosts/linux-gtk4-wayland/`, PR #17, #44):** Full multi-view GTK4 app across 6 themes (zero fake data), 25 hotkeys, split editor, Quick Shelf auto-hide, Live Privacy, default image editor (`xdg-mime`), `ferro_capture_cli.py` + `plugin/runtime/ferro-capture-linux-x86_64` (`37` verbs, `1,530 B`). Live-verified on `mass-laptop01` (`29/29` tests, Xvfb `capture-display` + GTK4 mapped).
+- **Windows WinUI 3 (`hosts/windows-winui3/`, PR #15, #45):** Complete MSIX project, 25 hotkeys, Live Privacy, Quick Shelf, rolling replay & segmented pause/resume recording, native OCR + fallback, Win32 clipboard, default editor registration, `WindowsCliMcpHost` (`37` verbs, `1,421 B`), and cross-compiled `plugin/runtime/ferro-capture-windows-x86_64.exe` (`473 KB`). Verified `12/12` xUnit tests on `mass-laptop01` (.NET 8.0.34); `win11-ide` GUI launch awaits adding `~/.ssh/vm_ed25519.pub` to `administrators_authorized_keys`.
+- **Completeness Ratchet (`scripts/ratchet-completeness.sh`):** **`39/39` checks** permanently locked at `"currentCeiling": 0` (including zero fake studio strings, CLI `mcp-policy.json` loading, Live Privacy wiring, no CLI `screencapture` subprocess, and CLI settings verbs).
+- **Live macOS Verification & Signing (`v0.3.0`):** Developer ID signed `dist/FerroCapture.app` (hardened runtime, `FerroOAuthApps` Google injected), live Google Drive & Photos OAuth token auto-refresh, Drive upload with share link, Photos upload (`supportsShareLink: false`), `HEIC (Small)` label, `StudioUploadResolver` active-image uploads, `replay-save` IPC bridge, `164/164` Swift tests (`137` + `18` + `9`), pinned `Ferro v0.5.2` CI / `ferro-ui@v0.4.0`.
 
 ## Performance Budgets
 
-| Metric | Target | Current (`v0.2.0` Ledger) |
+| Metric | Target | Current (`v0.3.0` Ledger) |
 | :--- | :--- | :--- |
 | Idle memory (resident, menu bar / tray) | `< 45 MB` (core child `< 2 MB`) | **`137.6 MB`** (`140,880 KB`) SwiftUI+Vision+SCK+AVFoundation+SFSpeech app / **`1.3 MB`** (`1,328 KB`) core child (PID `10261`, `e59ed10`) |
 | Idle CPU | `< 0.1%` | **`0.0%`** steady-state idle |
