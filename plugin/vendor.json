@@ -1,6 +1,6 @@
 {
-  "build": "sh ../scripts/bundle-macos.sh",
-  "test": "sh ../scripts/verify-crossplatform-ci.sh",
+  "build": "cd .. && mkdir -p .build && \"${FERRO_BIN:-ferro}\" build tools/dev -o .build/ferro-capture-dev && .build/ferro-capture-dev build macos",
+  "test": "cd .. && .build/ferro-capture-dev ci",
   "output": [
     ".claude-plugin",
     ".codex-plugin",

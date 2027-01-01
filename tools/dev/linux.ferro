@@ -1,0 +1,63 @@
+// Packages and installs the Linux host.
+namespace dev;
+
+// Every Python module the host ships. Tests stay out. New modules are picked up automatically.
+pub fn linux_modules(root: str) -> Vec<str> {
+    let types: Vec<str> = Vec.with_capacity<str>(1u64)
+    types.push(".py")
+    let found: Vec<str> = Vec.with_capacity<str>(16u64)
+    walk(root, "hosts/linux-gtk4-wayland", types, mut found)
+    let out: Vec<str> = Vec.with_capacity<str>(16u64)
+    let i: u64 = 0u64
+    while i < found.len() {
+        if !has(found[i], "/test_") { out.push(found[i]) }
+        i = i + 1u64
+    }
+    out
+}
+
+// Fills stage_dir with the installable tree, then starts the packaged CLI to prove it is complete.
+priv fn stage_linux(root: str, stage_dir: str) -> bool {
+    let share: str = join(stage_dir, "share/ferro-capture")
+    let apps: str = join(stage_dir, "share/applications")
+    let icons: str = join(stage_dir, "share/icons/hicolor/512x512/apps")
+    let packaging: str = join(root, "hosts/linux-gtk4-wayland/packaging")
+    let modules: Vec<str> = linux_modules(root)
+    let sources: str = ""
+    let i: u64 = 0u64
+    while i < modules.len() { sources.push(" ${q(join(root, modules[i]))}"); i = i + 1u64 }
+    sh("mkdir -p ${q(share)} ${q(apps)} ${q(icons)} ${q(join(stage_dir, "bin"))}")
+        && sh("cp${sources} ${q(join(root, "hosts/linux-gtk4-wayland/README.md"))} ${q(share)}")
+        && sh("cp ${q(join(root, "branding/ferro-capture-icon-512.png"))} ${q(join(icons, "ferro-capture.png"))}")
+        && sh("cp ${q(join(packaging, "ferro-capture.desktop"))} ${q(apps)} && cp ${q(join(packaging, "ferro-capture"))} ${q(join(stage_dir, "bin"))} && cp ${q(join(packaging, "install.sh"))} ${q(stage_dir)}")
+        && check_llms_help("Packaged Linux CLI", "PYTHONDONTWRITEBYTECODE=1 ${q(join(stage_dir, "bin/ferro-capture"))}", current_version(root))
+}
+
+pub fn package_linux(root: str, out_dir: str) -> bool {
+    let name: str = "ferro-capture-${current_version(root)}-linux-${output("uname -m")}"
+    let work: str = make_temp_dir()
+    let archive: str = join(out_dir, "${name}.tar.gz")
+    let ok: bool = stage_linux(root, join(work, name))
+        && sh("mkdir -p ${q(out_dir)} && COPYFILE_DISABLE=1 tar -czf ${q(archive)} -C ${q(work)} ${q(name)}")
+    drop_temp_dir(work)
+    if ok { say("Built ${archive}") }
+    ok
+}
+
+// Installs into ~/.local for the current user.
+pub fn install_linux(root: str, set_default_editor: bool) -> bool {
+    let work: str = make_temp_dir()
+    let ok: bool = stage_linux(root, join(work, "stage")) && sh(q(join(work, "stage/install.sh")))
+    drop_temp_dir(work)
+    if !ok || !set_default_editor { return ok }
+    if !have("xdg-mime") { return fail_with("installed, but xdg-mime is missing, so the default editor was not changed") }
+    sh("for t in png jpeg webp gif tiff bmp heic; do xdg-mime default ferro-capture.desktop image/\$t || exit 1; done")
+}
+
+test "linux_modules_skip_tests" {
+    let modules: Vec<str> = linux_modules(".")
+    let all: str = ""
+    let i: u64 = 0u64
+    while i < modules.len() { all.push("${modules[i]}\n"); i = i + 1u64 }
+    assert has(all, "/ferro_capture_cli.py\n") && has(all, "/ferro_capture_v04.py\n") && !has(all, "test_linux_host")
+}

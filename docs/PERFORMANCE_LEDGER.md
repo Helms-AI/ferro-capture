@@ -24,7 +24,7 @@ Measured on Apple Silicon (`arm64-apple-macos14.0`, Swift 6.4.2, pinned `Ferro v
 | **`ferro-capture help --llms`** | **`1,643 B` (macOS) / `1,594 B` (Linux) / `1,177 B` (Windows)** | One-shot agent context cheat sheet (`< 2 KB` budget) |
 | **MCP stdio JSON-RPC 2.0** | **Pass (`45` macOS / `45` Linux / `45` Windows tools)** | `initialize` (`0.4.0`), `tools/list`, fail-closed `mcp-policy.json`, 8 new agentic verbs |
 | **Live Media & WebP Smoke** | **Pass** | `capture-annotate --format webp`: real lossless `RIFF WEBP` (`isFallback: false`, `30,560 B`, `ImageIO` decoded `320×268`); `capture-assert-visual` (`passed: true, diffPercent: 0`); `vault-semantic-search`, `vault-dedupe`, `vault-retention`, `sop-generate` |
-| **Completeness Ratchet (`scripts/ratchet-completeness.sh`)** | **`46 / 46` pass (`0` gaps)** | Permanently locked at `.ratchet/full-implementation.json` `"currentCeiling": 0` |
+| **Completeness Ratchet (`ferro-capture-dev check gaps`)** | **`46 / 46` pass (`0` gaps)** | Permanently locked at `.ratchet/full-implementation.json` `"currentCeiling": 0` |
 | **Linux GTK4/Wayland + X11 Suite (`mass-laptop01`)** | **`30 / 30` pass (`0.151s`)** | Live Ubuntu 24.04 x86_64: 26 hotkeys, 45 CLI/MCP verbs (`1,594 B`), FTS5, `dHash`, pixel-diff, retention, event bus, Xvfb GTK4 mapped (PR #50) |
 | **Windows WinUI 3 Host (`hosts/windows-winui3/`)** | **`13 / 13` xUnit pass (`182 ms`)** | Verified on `mass-laptop01` (.NET 8.0.34, `0` warnings; PR #49): native WGC/MF interop, QR decoder, 26 hotkeys, 45 CLI/MCP verbs (`1,177 B`), `ferro-capture-windows-x86_64.exe` (`535 KB`); `win11-ide` GUI launch awaits `~/.ssh/vm_ed25519.pub` in `administrators_authorized_keys` |
 

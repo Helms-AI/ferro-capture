@@ -1,0 +1,91 @@
+// Child processes and progress output.
+// stdout carries only a command's result. Progress and child output go to stderr.
+namespace dev;
+
+// Single-quote a value so the shell passes it through unchanged.
+pub fn q(s: str) -> str {
+    let out: str = "'"
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == 39u8 { out.push("'\\''") } else { out.push_byte(s.byte(i)) }
+        i = i + 1u64
+    }
+    out.push("'")
+    out
+}
+
+pub fn say(s: str) {
+    std.sys.Stdio.write_err(s)
+    std.sys.Stdio.write_err("\n")
+}
+
+pub fn fail_with(s: str) -> bool {
+    say("ERROR: ${s}")
+    false
+}
+
+pub fn sh(cmd: str) -> bool { std.sys.Process.exec_sh("{ ${cmd}\n} 1>&2") == 0i32 }
+pub fn sh_quiet(cmd: str) -> bool { std.sys.Process.exec_sh("{ ${cmd}\n} >/dev/null 2>&1") == 0i32 }
+pub fn output(cmd: str) -> str { trim_ws(std.sys.Process.capture_sh(cmd)) }
+pub fn have(tool: str) -> bool { sh_quiet("command -v ${tool}") }
+pub fn env(name: str) -> str { std.sys.Env.var(name) }
+pub fn read(path: str) -> str { std.sys.Fs.read_str(path) }
+pub fn exists(path: str) -> bool { std.sys.Fs.exists(path) }
+
+pub fn write(path: str, text: str) -> bool {
+    let _ = std.sys.Fs.write_str(path, text)
+    if read(path) != text { return fail_with("could not write ${path}") }
+    true
+}
+
+pub fn make_temp_dir() -> str { output("mktemp -d \"\${TMPDIR:-/tmp}/ferro-capture-dev.XXXXXX\"") }
+
+// Removes only directories that make_temp_dir created.
+pub fn drop_temp_dir(dir: str) {
+    if has(dir, "/ferro-capture-dev.") && !has(dir, "..") { let _ = sh("rm -rf ${q(dir)}") }
+}
+
+pub fn join(a: str, b: str) -> str {
+    let out: str = a.clone()
+    out.push("/")
+    out.push(b)
+    out
+}
+
+// Files under root/rel whose name ends with one of the suffixes, as repo-relative paths.
+// An empty suffix list matches every file. Build output folders are skipped.
+pub fn walk(root: str, rel: str, suffixes: Vec<str>, mut out: Vec<str>) {
+    let names: Vec<str> = lines_of(std.sys.Fs.list_dir(join(root, rel)))
+    let i: u64 = 0u64
+    while i < names.len() {
+        let name: str = names[i]
+        let path: str = join(rel, name)
+        if std.sys.Fs.is_dir(join(root, path)) {
+            if name != "bin" && name != "obj" && name != ".build" && name != "." && name != ".." { walk(root, path, suffixes, mut out) }
+        } else {
+            let keep: bool = suffixes.len() == 0u64
+            let j: u64 = 0u64
+            while j < suffixes.len() {
+                if ends(name, suffixes[j]) { keep = true }
+                j = j + 1u64
+            }
+            if keep { out.push(path) }
+        }
+        i = i + 1u64
+    }
+}
+
+test "quoting_survives_the_shell" {
+    assert q("a'b") == "'a'\\''b'"
+    assert output("printf %s ${q("x y'z $(id) \"w\" `id`")}") == "x y'z $(id) \"w\" `id`"
+    assert sh("exit 0") && !sh("exit 3") && !sh_quiet("false")
+}
+
+test "temp_dir_guard_refuses_other_paths" {
+    let dir: str = make_temp_dir()
+    assert std.sys.Fs.is_dir(dir)
+    drop_temp_dir("/tmp")
+    assert std.sys.Fs.is_dir("/tmp")
+    drop_temp_dir(dir)
+    assert !std.sys.Fs.is_dir(dir)
+}

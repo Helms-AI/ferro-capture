@@ -1,0 +1,44 @@
+// Release files and the draft GitHub release. Publishing the draft stays a manual step.
+namespace dev;
+
+priv fn release_files() -> Vec<str> {
+    "ferro-capture,ferro-capture-linux-x86_64,ferro-capture-macos-arm64,ferro-capture-windows-x86_64.exe".split(",")
+}
+
+pub fn release_notes(root: str) -> str { changelog_section(read(join(root, "CHANGELOG.md")), current_version(root)) }
+
+// Copies the runtime files to out_dir and writes SHA256SUMS.txt beside them.
+pub fn pack_release(root: str, out_dir: str) -> bool {
+    if !check_version(root) || !check_runtime(root) { return false }
+    let files: Vec<str> = release_files()
+    if !sh("mkdir -p ${q(out_dir)}") { return false }
+    let names: str = ""
+    let i: u64 = 0u64
+    while i < files.len() {
+        let source: str = join(root, "plugin/runtime/${files[i]}")
+        if !exists(source) { return fail_with("${source} is missing. Run: ferro-capture-dev build macos") }
+        if !sh("cp ${q(source)} ${q(out_dir)}") { return false }
+        names.push(" ${files[i]}")
+        i = i + 1u64
+    }
+    if !sh("cd ${q(out_dir)} && if command -v shasum >/dev/null; then shasum -a 256${names}; else sha256sum${names}; fi > SHA256SUMS.txt") { return false }
+    say("Packed ${files.len()} files and SHA256SUMS.txt in ${out_dir}")
+    true
+}
+
+// Creates a draft for the commit at origin/main. Users cannot see a draft.
+pub fn draft_release(root: str, out_dir: str) -> bool {
+    let version: str = current_version(root)
+    let git: str = "git -C ${q(root)}"
+    if !sh("${git} fetch --quiet origin main") { return false }
+    if output("${git} status --porcelain --untracked-files=no").len() > 0u64 { return fail_with("the checkout has uncommitted changes") }
+    if !sh_quiet("${git} diff --quiet HEAD origin/main") { return fail_with("this checkout differs from origin/main. Merge the release first") }
+    if !pack_release(root, out_dir) { return false }
+    let work: str = make_temp_dir()
+    let notes: str = join(work, "notes.md")
+    let ok: bool = write(notes, release_notes(root))
+        && sh("cd ${q(root)} && gh release create v${version} --draft --target \"$(git rev-parse origin/main)\" --title v${version} --notes-file ${q(notes)} ${q(out_dir)}/ferro-capture* ${q(out_dir)}/SHA256SUMS.txt")
+    drop_temp_dir(work)
+    if ok { say("Draft v${version} created. Publish it with: gh release edit v${version} --draft=false") }
+    ok
+}

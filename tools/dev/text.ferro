@@ -1,0 +1,138 @@
+// String helpers that Ferro's str type does not provide.
+namespace dev;
+
+// Byte at i, or 0 past the end, so scanners can look ahead safely.
+pub fn at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0u8 } }
+
+pub fn slice(s: str, lo: u64, hi: u64) -> str {
+    let out: str = ""
+    let i: u64 = lo
+    while i < hi && i < s.len() { out.push_byte(s.byte(i)); i = i + 1u64 }
+    out
+}
+
+pub fn matches_at(s: str, i: u64, needle: str) -> bool {
+    if i + needle.len() > s.len() { return false }
+    let j: u64 = 0u64
+    while j < needle.len() {
+        if s.byte(i + j) != needle.byte(j) { return false }
+        j = j + 1u64
+    }
+    true
+}
+
+// Index of needle in s[from..to], or `to` when it is absent.
+pub fn index_in(s: str, needle: str, from: u64, to: u64) -> u64 {
+    let i: u64 = from
+    while i + needle.len() <= to {
+        if matches_at(s, i, needle) { return i }
+        i = i + 1u64
+    }
+    to
+}
+
+pub fn index_from(s: str, needle: str, from: u64) -> u64 { index_in(s, needle, from, s.len()) }
+
+pub fn has(s: str, needle: str) -> bool { index_from(s, needle, 0u64) < s.len() }
+
+pub fn ends(s: str, suffix: str) -> bool {
+    if suffix.len() > s.len() { return false }
+    matches_at(s, s.len() - suffix.len(), suffix)
+}
+
+pub fn replace_all(s: str, from: str, to: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < s.len() {
+        if matches_at(s, i, from) { out.push(to); i = i + from.len() }
+        else { out.push_byte(s.byte(i)); i = i + 1u64 }
+    }
+    out
+}
+
+pub fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+pub fn is_space(b: u8) -> bool { b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 }
+
+pub fn is_blank(s: str) -> bool {
+    let i: u64 = 0u64
+    while i < s.len() {
+        if !is_space(s.byte(i)) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn trim_ws(s: str) -> str {
+    let lo: u64 = 0u64
+    let hi: u64 = s.len()
+    while lo < hi && is_space(s.byte(lo)) { lo = lo + 1u64 }
+    while hi > lo && is_space(s.byte(hi - 1u64)) { hi = hi - 1u64 }
+    slice(s, lo, hi)
+}
+
+pub fn lines_of(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity<str>(16u64)
+    let start: u64 = 0u64
+    while start < s.len() {
+        let end: u64 = index_from(s, "\n", start)
+        out.push(slice(s, start, end))
+        start = end + 1u64
+    }
+    out
+}
+
+pub fn line_number(s: str, pos: u64) -> u64 {
+    let n: u64 = 1u64
+    let i: u64 = 0u64
+    while i < pos && i < s.len() {
+        if s.byte(i) == 10u8 { n = n + 1u64 }
+        i = i + 1u64
+    }
+    n
+}
+
+// Unsigned integer that starts at pos after optional spaces. 0 when there is none.
+pub fn number_at(s: str, pos: u64) -> u64 {
+    let i: u64 = pos
+    while is_space(at(s, i)) { i = i + 1u64 }
+    let n: u64 = 0u64
+    while is_digit(at(s, i)) { n = n * 10u64 + (at(s, i) - 48u8).to_u64(); i = i + 1u64 }
+    n
+}
+
+pub fn num(n: u64) -> str { "${n}" }
+
+// Interpolating a bool prints 0 or 1, which is not a JSON boolean.
+pub fn json_bool(b: bool) -> str { if b { "true" } else { "false" } }
+
+pub fn json_text(s: str) -> str {
+    let out: str = "\""
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == 34u8 { out.push("\\\"") }
+        else if b == 92u8 { out.push("\\\\") }
+        else if b == 10u8 { out.push("\\n") }
+        else if b == 13u8 { out.push("\\r") }
+        else if b == 9u8 { out.push("\\t") }
+        else if b < 32u8 { out.push(" ") }
+        else { out.push_byte(b) }
+        i = i + 1u64
+    }
+    out.push("\"")
+    out
+}
+
+test "text_helpers" {
+    assert slice("hello", 1u64, 3u64) == "el" && slice("hi", 1u64, 9u64) == "i"
+    assert index_from("abcabc", "ca", 0u64) == 2u64 && index_from("abc", "x", 0u64) == 3u64
+    assert has("abc", "bc") && !has("abc", "cb") && !has("", "a") && has("abc", "c")
+    assert ends("a.ferro", ".ferro") && !ends("o", ".ferro")
+    assert replace_all("a-b-c", "-", "::") == "a::b::c"
+    assert trim_ws(" \tx y\n") == "x y" && trim_ws("  ") == ""
+    assert lines_of("a\n\nb").len() == 3u64 && lines_of("").len() == 0u64
+    assert line_number("a\nb\nc", 4u64) == 3u64
+    assert number_at("x: 42,", 2u64) == 42u64 && number_at("none", 0u64) == 0u64
+    assert json_bool(true) == "true" && json_bool(false) == "false"
+    assert json_text("a\"b\\c\n") == "\"a\\\"b\\\\c\\n\""
+}

@@ -1,0 +1,97 @@
+// Line patterns for source checks.
+//   |  separates alternatives
+//   *  matches any text on the same line
+//   ~  matches any text on the same line except ")"
+// Everything else is literal and case-sensitive.
+namespace dev;
+
+priv struct Piece { text: str, stops_at_paren: bool }
+
+priv fn pieces_of(alt: str) -> Vec<Piece> {
+    let out: Vec<Piece> = Vec.with_capacity<Piece>(4u64)
+    let text: str = ""
+    let stops: bool = false
+    let i: u64 = 0u64
+    while i < alt.len() {
+        let b: u8 = alt.byte(i)
+        if b == 42u8 || b == 126u8 {
+            out.push(Piece { text: text, stops_at_paren: stops })
+            text = ""
+            stops = b == 126u8
+        } else { text.push_byte(b) }
+        i = i + 1u64
+    }
+    out.push(Piece { text: text, stops_at_paren: stops })
+    out
+}
+
+// True when the pieces occur in order in s[lo..hi], starting with the first piece at lo.
+priv fn rest_matches(s: str, pieces: Vec<Piece>, lo: u64, hi: u64) -> bool {
+    let pos: u64 = lo + pieces[0].text.len()
+    let k: u64 = 1u64
+    while k < pieces.len() {
+        let limit: u64 = if pieces[k].stops_at_paren { index_in(s, ")", pos, hi) } else { hi }
+        // The piece itself may hold ")", so only its start has to come before the limit.
+        let found: u64 = index_in(s, pieces[k].text, pos, hi)
+        if found >= hi || found > limit { return false }
+        pos = found + pieces[k].text.len()
+        k = k + 1u64
+    }
+    true
+}
+
+priv fn mark_alternative(s: str, alt: str, mut hits: Vec<u64>) {
+    let pieces: Vec<Piece> = pieces_of(alt)
+    let pos: u64 = index_from(s, pieces[0].text, 0u64)
+    while pos < s.len() {
+        let end: u64 = index_from(s, "\n", pos)
+        if rest_matches(s, pieces, pos, end) {
+            let line: u64 = line_number(s, pos)
+            let known: bool = false
+            let i: u64 = 0u64
+            while i < hits.len() {
+                if hits[i] == line { known = true }
+                i = i + 1u64
+            }
+            if !known { hits.push(line) }
+            pos = index_from(s, pieces[0].text, end)
+        } else { pos = index_from(s, pieces[0].text, pos + 1u64) }
+    }
+}
+
+// Number of lines in text that match any alternative.
+pub fn matching_lines(text: str, pattern: str) -> u64 {
+    let hits: Vec<u64> = Vec.with_capacity<u64>(8u64)
+    let start: u64 = 0u64
+    while start <= pattern.len() {
+        let end: u64 = index_from(pattern, "|", start)
+        mark_alternative(text, slice(pattern, start, end), mut hits)
+        start = end + 1u64
+    }
+    hits.len()
+}
+
+// True when any file at root/path (a file, or every file under a directory) matches.
+pub fn source_has(root: str, path: str, pattern: str) -> bool {
+    let full: str = join(root, path)
+    if !std.sys.Fs.is_dir(full) { return exists(full) && matching_lines(read(full), pattern) > 0u64 }
+    let none: Vec<str> = Vec.with_capacity<str>(1u64)
+    let files: Vec<str> = Vec.with_capacity<str>(64u64)
+    walk(root, path, none, mut files)
+    let i: u64 = 0u64
+    while i < files.len() {
+        if matching_lines(read(join(root, files[i])), pattern) > 0u64 { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+test "patterns_match_like_the_regexes_they_replace" {
+    assert matching_lines("a foo\nb\nfoo foo\n", "foo") == 2u64
+    assert matching_lines("x\n", "foo|x") == 1u64 && matching_lines("foo x\n", "foo|x") == 1u64
+    assert matching_lines("case .ocr: go(1)", "case .ocr:*go(1)") == 1u64
+    assert matching_lines("case .ocr:\ngo(1)", "case .ocr:*go(1)") == 0u64
+    assert matching_lines("func application(_ a: App, open urls", "func application(~open ") == 1u64
+    assert matching_lines("func application(_ a: App) { open urls", "func application(~open ") == 0u64
+    assert matching_lines("", "foo") == 0u64 && matching_lines("fo", "foo") == 0u64
+}
