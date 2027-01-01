@@ -24,7 +24,7 @@ public partial class App : Application
         {
             var engine = new WindowsCaptureEngine();
             var exitCode = WindowsCliMcpHost
-                .RunAsync(cliArgs, Console.In, Console.Out, captureEngine: engine)
+                .RunAsync(cliArgs, Console.Out, captureEngine: engine)
                 .GetAwaiter()
                 .GetResult();
             Environment.ExitCode = exitCode;

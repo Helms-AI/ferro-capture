@@ -122,10 +122,10 @@ public static class WindowsAiNativeHelp
         new("permissions", "capture_permissions", "Check Windows capture, OCR, ffmpeg, and audio prerequisites.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture permissions --json"]),
         new("list-displays", "capture_list_displays", "List active Windows monitors with logical dimensions and DPI scale.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture list-displays --json"]),
         new("list-windows", "capture_list_windows", "List visible on-screen windows with HWND handles and DWM bounds.", "read_only", [], [], new Dictionary<string, string> { ["limit"] = "optional integer" }, ["ferro-capture list-windows --limit 15 --json"]),
-        new("capture-region", "capture_region", "Capture a screen region to the local vault.", "local_write", [], [], new Dictionary<string, string> { ["region"] = "optional x,y,w,h", ["out"] = "optional directory" }, ["ferro-capture capture-region --region 100,100,640,480 --json"]),
+        new("capture-region", "capture_region", "Capture a screen region to the local vault.", "local_write", [], [], new Dictionary<string, string> { ["region"] = "required x,y,w,h", ["out"] = "optional folder" }, ["ferro-capture capture-region --region 100,100,640,480 --json"]),
         new("capture-window", "capture_window", "Capture a window by HWND handle.", "local_write", [], [], new Dictionary<string, string> { ["window_id"] = "optional integer handle", ["out"] = "optional directory" }, ["ferro-capture capture-window --window_id 42 --json"]),
         new("capture-display", "capture_display", "Capture the primary display to the local vault.", "local_write", [], [], new Dictionary<string, string> { ["out"] = "optional directory" }, ["ferro-capture capture-display --json"]),
-        new("record-start", "record_start", "Start segmented WGC/ffmpeg recording (mic/camera require allow_av).", "av_capture", [], ["allow_av (only when mic=true or camera=true)"], new Dictionary<string, string> { ["fps"] = "optional integer", ["codec"] = "optional h264|hevc", ["mic"] = "optional bool", ["camera"] = "optional bool" }, ["ferro-capture record-start --fps 60 --codec h264 --json"]),
+        new("record-start", "record_start", "Start segmented WGC/ffmpeg recording through MCP (mic requires allow_av).", "av_capture", [], ["allow_av (only when mic=true)"], new Dictionary<string, string> { ["fps"] = "optional integer", ["codec"] = "optional h264|hevc", ["mic"] = "optional bool", ["system_audio"] = "optional bool" }, ["ferro-capture record-start --fps 60 --codec h264 --json"]),
         new("record-stop", "record_stop", "Stop active recording session and merge segments into MP4.", "local_write", [], [], new Dictionary<string, string>(), ["ferro-capture record-stop --json"]),
         new("record-status", "record_status", "Inspect active recording, pause state, and rolling replay buffer.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture record-status --json"]),
         new("replay-save", "replay_save", "Save rolling replay ring buffer segments to MP4.", "local_write", [], [], new Dictionary<string, string> { ["out"] = "optional directory" }, ["ferro-capture replay-save --json"]),
@@ -148,21 +148,21 @@ public static class WindowsAiNativeHelp
         new("storage-queue-status", "storage_queue_status", "Inspect pending offline DLQ upload count and recent receipts.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture storage-queue-status --json"]),
         new("storage-retry-dlq", "storage_retry_dlq", "Retry queued offline uploads (requires allow_upload policy).", "network_upload", [], ["allow_upload"], new Dictionary<string, string>(), ["ferro-capture --allow-upload storage-retry-dlq --json"]),
         new("pipeline-list", "pipeline_list", "List persisted automation pipelines from pipelines.json.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture pipeline-list --json"]),
-        new("pipeline-run", "pipeline_run", "Execute a persisted pipeline end-to-end.", "local_write", [], [], new Dictionary<string, string> { ["id"] = "required pipeline id", ["path"] = "optional input path" }, ["ferro-capture pipeline-run --id p1 --json"]),
+        new("pipeline-run", "pipeline_run", "Not available on Windows yet. Run pipelines from the FerroCapture app.", "local_write", [], [], new Dictionary<string, string> { ["id"] = "required pipeline id" }, ["ferro-capture pipeline-run --id p1 --json"]),
         new("hotkeys-list", "hotkeys_list", "List all 25 global hotkey bindings and conflict status.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture hotkeys-list --json"]),
         new("hotkeys-set", "hotkeys_set", "Update and persist a global shortcut binding in hotkeys.json.", "local_write", [], [], new Dictionary<string, string> { ["action"] = "required action id", ["shortcut"] = "required combo" }, ["ferro-capture hotkeys-set --action capture_region_image --shortcut Alt+Win+4 --json"]),
         new("hotkeys-preset", "hotkeys_preset", "Switch and persist keymap preset (ferro|macos|cleanshot|sharex).", "local_write", [], [], new Dictionary<string, string> { ["preset"] = "required preset id" }, ["ferro-capture hotkeys-preset --preset cleanshot --json"]),
         new("ai-analyze", "ai_analyze", "Analyze text deterministically offline with PII redaction.", "read_only", [], [], new Dictionary<string, string> { ["mode"] = "bug-report|stacktrace-pack|design-xray", ["text"] = "required text" }, ["ferro-capture ai-analyze --mode stacktrace-pack --text err --json"]),
         new("settings-get", "settings_get", "Return persisted Windows app settings (all or single --key).", "read_only", [], [], new Dictionary<string, string> { ["key"] = "optional setting key" }, ["ferro-capture settings-get --json"]),
         new("settings-set", "settings_set", "Update and persist a Windows app setting in settings.json.", "local_write", [], [], new Dictionary<string, string> { ["key"] = "required setting key", ["value"] = "required value" }, ["ferro-capture settings-set --key quickShelfAutoDismissSeconds --value 10 --json"]),
-        new("capture-wait-for-change", "capture_wait_for_change", "Compare two BMP frames and report whether visual change exceeded threshold.", "read_only", [], [], new Dictionary<string, string> { ["left"] = "baseline BMP path", ["right"] = "candidate BMP path", ["threshold"] = "optional diff percent" }, ["ferro-capture capture-wait-for-change --left a.bmp --right b.bmp --json"]),
-        new("capture-assert-visual", "capture_assert_visual", "Assert two BMP images match within max pixel diff percent.", "read_only", [], [], new Dictionary<string, string> { ["left"] = "baseline BMP path", ["right"] = "actual BMP path", ["max_diff"] = "optional max diff percent" }, ["ferro-capture capture-assert-visual --left a.bmp --right b.bmp --json"]),
+        new("capture-wait-for-change", "capture_wait_for_change", "Compare two BMP images and report whether the change reached the threshold. Watching the screen is not available on Windows yet.", "read_only", [], [], new Dictionary<string, string> { ["left"] = "required baseline BMP path", ["right"] = "required new BMP path", ["threshold"] = "optional diff percent (default 1)" }, ["ferro-capture capture-wait-for-change --left a.bmp --right b.bmp --json"]),
+        new("capture-assert-visual", "capture_assert_visual", "Assert two BMP images match within max pixel diff percent.", "read_only", [], [], new Dictionary<string, string> { ["baseline"] = "baseline BMP path", ["path"] = "actual BMP path", ["max_diff_percent"] = "optional max diff percent" }, ["ferro-capture capture-assert-visual --baseline a.bmp --path b.bmp --json"]),
         new("capture-annotate", "capture_annotate", "Draw a rectangle annotation onto a BMP image and save output.", "local_write", [], [], new Dictionary<string, string> { ["path"] = "input BMP path", ["out"] = "output BMP path", ["x"] = "rect x", ["y"] = "rect y", ["width"] = "rect width", ["height"] = "rect height" }, ["ferro-capture capture-annotate --path in.bmp --out out.bmp --x 10 --y 10 --width 80 --height 40 --json"]),
         new("vault-semantic-search", "vault_semantic_search", "Search vault entries with offline synonym expansion and relevance scoring.", "read_only", [], [], new Dictionary<string, string> { ["query"] = "search text", ["limit"] = "optional max results" }, ["ferro-capture vault-semantic-search --query error --json"]),
         new("vault-dedupe", "vault_dedupe", "Cluster near-duplicate BMP vault captures using 64-bit dHash.", "read_only", [], [], new Dictionary<string, string> { ["max_distance"] = "optional Hamming distance (default 6)" }, ["ferro-capture vault-dedupe --json"]),
-        new("vault-retention", "vault_retention", "Plan or execute age-based vault cleanup (dry-run by default).", "local_write", [], [], new Dictionary<string, string> { ["max_age_days"] = "optional max age (default 90)", ["dry_run"] = "true|false (default true)" }, ["ferro-capture vault-retention --max_age_days 90 --json"]),
+        new("vault-retention", "vault_retention", "Plan or execute age-based vault cleanup (dry-run by default).", "local_write", [], [], new Dictionary<string, string> { ["max_age_days"] = "optional max age (default 30)", ["uploaded_only"] = "optional bool (default true; Windows does not record uploads yet)", ["apply"] = "optional bool, true deletes (default false)" }, ["ferro-capture vault-retention --max_age_days 30 --json"]),
         new("replay-ask-ai", "replay_ask_ai", "Analyze trailing replay notes/transcript offline with PII redaction.", "read_only", [], [], new Dictionary<string, string> { ["prompt"] = "optional question", ["text"] = "optional OCR/transcript context" }, ["ferro-capture replay-ask-ai --prompt \"why did it fail?\" --json"]),
-        new("sop-generate", "sop_generate", "Generate PII-scrubbed Markdown SOP, PR walkthrough, or bug ticket.", "read_only", [], [], new Dictionary<string, string> { ["format"] = "sop-guide|pr-walkthrough|bug-ticket", ["app"] = "optional app name", ["text"] = "optional transcript/notes" }, ["ferro-capture sop-generate --format sop-guide --app FerroCapture --json"]),
+        new("sop-generate", "sop_generate", "Generate PII-scrubbed Markdown SOP, PR walkthrough, or bug ticket.", "read_only", [], [], new Dictionary<string, string> { ["format"] = "sop-guide|pr-walkthrough|bug-ticket", ["app"] = "optional app name", ["notes"] = "optional transcript/notes" }, ["ferro-capture sop-generate --format sop-guide --app FerroCapture --json"]),
     ];
 
     public static readonly IReadOnlyList<HelpWorkflowSpec> Workflows =
@@ -197,40 +197,6 @@ public static class WindowsAiNativeHelp
 
     public static string RootHelpJson()
         => JsonSerializer.Serialize(BuildRootPayload(), new JsonSerializerOptions { WriteIndented = false });
-
-    public static string CommandHelpJson(string command)
-    {
-        var spec = CommandSpecs.FirstOrDefault(s =>
-            string.Equals(s.Command, command, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(s.McpTool, command, StringComparison.OrdinalIgnoreCase));
-        if (spec is null)
-        {
-            return CliEnvelope.Failure(command, new CliErrorDetail(
-                "UNKNOWN_COMMAND",
-                $"Unknown command '{command}'.",
-                "Run ferro-capture help --json to list all commands.")).ToJsonString();
-        }
-        return JsonSerializer.Serialize(spec);
-    }
-
-    public static string LlmsCheatSheet() => string.Join('\n',
-        "# ferro-capture Windows CLI & MCP (v0.5.0)",
-        "45 verbs, 26 hotkeys, WGC/MF+OCR+QR, dHash/diff, PII redaction & stdio MCP.",
-        "Discovery: `help --json` (`schema_version:1`), `<cmd> --help --json`, `mcp`.",
-        "",
-        "## Verbs (45)",
-        "- Info: `status`, `permissions`, `list-displays`, `list-windows`",
-        "- Settings: `settings-get`, `settings-set`",
-        "- Capture: `capture-region`, `capture-window`, `capture-display`, `capture-wait-for-change`, `capture-assert-visual`, `capture-annotate`",
-        "- Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `replay-ask-ai`, `video-reframe`, `video-silence-trim`",
-        "- Studio/Docs: `scroll-stitch`, `studio-export`, `sop-generate`",
-        "- Vision/PII: `ocr-extract`, `qr-decode`, `redact-scan-pii`",
-        "- Vault: `vault-search`, `vault-semantic-search`, `vault-dedupe`, `vault-retention`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`",
-        "- Storage: `storage-list-providers`, `storage-upload`, `storage-queue-status`, `storage-retry-dlq`",
-        "- Auto/AI: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `ai-analyze`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`",
-        "",
-        "## Policy",
-        "PII auto-redact ON; upload & mic/cam OFF (`--allow-upload`, `--allow-av`).");
 }
 
 public sealed class McpPolicyGuard
@@ -328,6 +294,7 @@ public sealed class WindowsCliDispatcher
         string harness = "CLI",
         bool allowUploadOverride = false,
         bool allowAvOverride = false,
+        bool disableRedaction = false,
         CancellationToken ct = default)
     {
         var rawNormalized = command.Trim().ToLowerInvariant();
@@ -341,6 +308,7 @@ public sealed class WindowsCliDispatcher
         {
             AllowUpload = loadedPolicy.AllowUpload || allowUploadOverride,
             AllowAv = loadedPolicy.AllowAv || allowAvOverride,
+            AutoRedactPii = loadedPolicy.AutoRedactPii && !disableRedaction,
         };
         var guard = new McpPolicyGuard(effectivePolicy, _auditStore);
 
@@ -349,6 +317,11 @@ public sealed class WindowsCliDispatcher
         {
             guard.RecordAudit(harness, normalized, denied.Code, "denied", isWarning: true);
             return CliEnvelope.Failure(normalized, denied);
+        }
+
+        if (matchedSpec is not null && UnsupportedArgument(matchedSpec, args) is { } unsupported)
+        {
+            return CliEnvelope.Failure(normalized, unsupported);
         }
 
         try
@@ -391,10 +364,20 @@ public sealed class WindowsCliDispatcher
                 case "capture-wait-for-change":
                 case "capture-assert-visual":
                 {
-                    if (!args.TryGetValue("left", out var leftPath) || !File.Exists(leftPath)) return MissingArg(normalized, "left");
-                    if (!args.TryGetValue("right", out var rightPath) || !File.Exists(rightPath)) return MissingArg(normalized, "right");
-                    var maxDiff = args.TryGetValue("max_diff", out var md) && double.TryParse(md, out var mdVal) ? mdVal
-                        : args.TryGetValue("threshold", out var th) && double.TryParse(th, out var thVal) ? thVal : 1.0;
+                    var waiting = normalized == "capture-wait-for-change";
+                    if (waiting && !args.ContainsKey("left") && !args.ContainsKey("right"))
+                    {
+                        return NotSupported(normalized, "Waiting for a change on screen is not available on Windows yet.", "Compare two images with --left and --right.");
+                    }
+                    var (leftName, rightName, limitName) = waiting ? ("left", "right", "threshold") : ("baseline", "path", "max_diff_percent");
+                    if (!args.TryGetValue(leftName, out var leftPath) || !File.Exists(leftPath)) return MissingArg(normalized, leftName);
+                    if (!args.TryGetValue(rightName, out var rightPath) || !File.Exists(rightPath)) return MissingArg(normalized, rightName);
+                    var maxDiff = 1.0;
+                    if (args.TryGetValue(limitName, out var md)
+                        && !double.TryParse(md, System.Globalization.CultureInfo.InvariantCulture, out maxDiff))
+                    {
+                        return InvalidArg(normalized, $"{limitName} must be a number.", "Example: 0.5");
+                    }
                     var left = BmpPixelCodec.DecodeToGray(await File.ReadAllBytesAsync(leftPath, ct));
                     var right = BmpPixelCodec.DecodeToGray(await File.ReadAllBytesAsync(rightPath, ct));
                     var diff = VisualDiffEngine.Compare(left, right, maxDiffPercent: maxDiff);
@@ -404,7 +387,7 @@ public sealed class WindowsCliDispatcher
                         diffPercent = diff.DiffPercent,
                         changedPixels = diff.ChangedPixels,
                         totalPixels = diff.TotalPixels,
-                        passed = normalized == "capture-wait-for-change" ? diff.DiffPercent >= maxDiff : diff.Passed,
+                        passed = waiting ? diff.DiffPercent >= maxDiff : diff.Passed,
                     });
                 }
                 case "capture-annotate":
@@ -449,17 +432,21 @@ public sealed class WindowsCliDispatcher
                 }
                 case "vault-retention":
                 {
-                    var maxAge = args.TryGetValue("max_age_days", out var ma) && int.TryParse(ma, out var mi) ? mi : 90;
-                    var dryRun = !args.TryGetValue("dry_run", out var dr) || !string.Equals(dr, "false", StringComparison.OrdinalIgnoreCase);
+                    var maxAge = args.TryGetValue("max_age_days", out var ma) && int.TryParse(ma, out var mi) ? mi : 30;
+                    var uploadedOnly = !args.TryGetValue("uploaded_only", out var only) || only != "false";
+                    var dryRun = !args.TryGetValue("apply", out var apply) || apply != "true";
                     var plan = RetentionPlanner.Plan(
                         _vaultStore.Load(),
                         new HashSet<string>(StringComparer.Ordinal),
                         DateTimeOffset.UtcNow,
-                        new RetentionPolicy(MaxAgeDays: maxAge));
+                        new RetentionPolicy(MaxAgeDays: maxAge, OnlyUploaded: uploadedOnly));
                     var deleted = RetentionPlanner.Execute(plan, dryRun, _vaultStore);
                     return CliEnvelope.Success(normalized, new
                     {
                         dryRun,
+                        maxAgeDays = maxAge,
+                        uploadedOnly,
+                        note = uploadedOnly ? "Windows does not record uploads yet, so nothing counts as uploaded. Use uploaded_only=false to include every capture." : null,
                         keepCount = plan.Keep.Count,
                         removeCount = plan.Remove.Count,
                         reclaimBytes = plan.ReclaimBytes,
@@ -486,7 +473,7 @@ public sealed class WindowsCliDispatcher
                 {
                     args.TryGetValue("format", out var fmt);
                     args.TryGetValue("app", out var app);
-                    args.TryGetValue("text", out var txt);
+                    args.TryGetValue("notes", out var txt);
                     var doc = WorkflowDocumentGenerator.Generate(fmt ?? "sop-guide", app ?? "FerroCapture", txt);
                     return CliEnvelope.Success(normalized, doc);
                 }
@@ -619,7 +606,7 @@ public sealed class WindowsCliDispatcher
                     if (!args.TryGetValue("id", out var pid) || string.IsNullOrWhiteSpace(pid)) return MissingArg(normalized, "id");
                     var pipeline = _pipelineStore.Load().FirstOrDefault(p => string.Equals(p.Id, pid, StringComparison.Ordinal));
                     if (pipeline is null) return CliEnvelope.Failure(normalized, new CliErrorDetail("NOT_FOUND", $"Pipeline '{pid}' not found.", "Run pipeline-list --json."));
-                    return CliEnvelope.Success(normalized, new { id = pipeline.Id, name = pipeline.Name, steps = pipeline.Steps, executed = true });
+                    return NotSupported(normalized, $"Running pipeline '{pipeline.Name}' from the command line is not available on Windows yet.", "Run each step as its own command.");
                 }
                 case "ai-build-pipeline":
                 {
@@ -719,6 +706,13 @@ public sealed class WindowsCliDispatcher
                     });
                 case "record-start":
                 {
+                    if (harness == "CLI")
+                    {
+                        return CliEnvelope.Failure(normalized, new CliErrorDetail(
+                            "RECORDING_NEEDS_SESSION",
+                            "A typed command ends at once, so on Windows it cannot keep a recording running.",
+                            "Use record_start through the MCP server, or record from the FerroCapture app."));
+                    }
                     EnsureEngine();
                     var settings = _settingsStore.Load();
                     var fps = args.TryGetValue("fps", out var fs) && int.TryParse(fs, out var fi) ? fi : 60;
@@ -728,7 +722,7 @@ public sealed class WindowsCliDispatcher
                     var mic = args.TryGetValue("mic", out var ms) && ms.Equals("true", StringComparison.OrdinalIgnoreCase);
                     await _captureEngine!.StartRecordingAsync(new WindowsRecordingConfig(
                         null, null, null, fps, codec,
-                        SystemAudioWasapiLoopback: settings.SystemAudioOn,
+                        SystemAudioWasapiLoopback: args.TryGetValue("system_audio", out var audio) ? audio == "true" : settings.SystemAudioOn,
                         MicrophoneWasapi: mic,
                         ReplayBufferSeconds: settings.ReplaySeconds), ct);
                     return CliEnvelope.Success(normalized, new { recording = true, fps, codec = codec.ToString().ToLowerInvariant(), mic });
@@ -744,15 +738,30 @@ public sealed class WindowsCliDispatcher
                     return CliEnvelope.Success(normalized, new { displays = await _captureEngine!.ListDisplaysAsync(ct) });
                 case "list-windows":
                     EnsureEngine();
-                    return CliEnvelope.Success(normalized, new { windows = await _captureEngine!.ListWindowsAsync(ct) });
+                    return CliEnvelope.Success(normalized, new { windows = (await _captureEngine!.ListWindowsAsync(ct)).Take(args.TryGetValue("limit", out var lim) && int.TryParse(lim, out var max) ? max : int.MaxValue).ToArray() });
                 case "capture-display":
                 case "capture-region":
                 case "capture-window":
                 {
                     EnsureEngine();
+                    WindowsCaptureRect? region = null;
+                    long? hwnd = null;
+                    if (normalized == "capture-region")
+                    {
+                        if (!args.TryGetValue("region", out var rawRegion)) return MissingArg(normalized, "region");
+                        region = ParseRegion(rawRegion);
+                        if (region is null) return InvalidArg(normalized, "region must be x,y,width,height in whole pixels.", "Example: 100,100,640,480");
+                    }
+                    else if (normalized == "capture-window")
+                    {
+                        if (!args.TryGetValue("window_id", out var rawWindow)) return MissingArg(normalized, "window_id");
+                        if (!long.TryParse(rawWindow, out var handle) || handle == 0) return InvalidArg(normalized, "window_id must be a window handle.", "Run ferro-capture list-windows --json.");
+                        hwnd = handle;
+                    }
                     var outDir = args.TryGetValue("out", out var d) && !string.IsNullOrWhiteSpace(d)
                         ? d
                         : WindowsAppPaths.GetDefaultCapturesDirectory();
+                    if (Path.HasExtension(outDir) && !Directory.Exists(outDir)) return InvalidArg(normalized, "On Windows, out must be a folder.", "The file name is chosen for you and returned in the reply.");
                     var settings = _settingsStore.Load();
                     var mode = normalized switch
                     {
@@ -760,10 +769,10 @@ public sealed class WindowsCliDispatcher
                         "capture-window" => WindowsCaptureMode.Window,
                         _ => WindowsCaptureMode.Display,
                     };
-                    long? hwnd = args.TryGetValue("window_id", out var ws) && long.TryParse(ws, out var wl) ? wl : null;
                     var artifact = await _captureEngine!.CaptureAsync(new WindowsCaptureRequest(
                         mode,
                         outDir,
+                        Region: region,
                         WindowHandle: hwnd,
                         CopyToClipboard: settings.AutoCopyToClipboard), ct);
                     guard.RecordAudit(harness, normalized, Path.GetFileName(artifact.FilePath), "ok", isWarning: false);
@@ -815,6 +824,44 @@ public sealed class WindowsCliDispatcher
                 ex.Message,
                 "Check prerequisites and retry with --help --json."));
         }
+    }
+
+    /// <summary>Records a refusal made by the shared front end.</summary>
+    public void AuditRefusal(string harness, string command, string target)
+        => new McpPolicyGuard(_policyStore.Load(), _auditStore).RecordAudit(harness, command, target, "denied", isWarning: true);
+
+    /// <summary>
+    /// Names an argument that the shared definition accepts but this platform would ignore. Ignoring one can do the
+    /// wrong thing without a message, such as recording the whole screen instead of a region.
+    /// </summary>
+    private static CliErrorDetail? UnsupportedArgument(HelpCommandSpec spec, IReadOnlyDictionary<string, string> args)
+    {
+        var name = args.Keys.FirstOrDefault(key =>
+            !spec.ArgsSchema.ContainsKey(key)
+            && !(spec.Command == "replay-ask-ai" && key == "text")
+            && !(spec.Command == "record-start" && key == "camera" && args[key] == "false"));
+        if (name is null) return null;
+        var supported = spec.ArgsSchema.Count == 0 ? "no arguments" : string.Join(", ", spec.ArgsSchema.Keys);
+        return new CliErrorDetail(
+            "UNSUPPORTED_ARGUMENT",
+            $"{spec.Command} does not support {name} on Windows yet.",
+            $"Supported on Windows: {supported}.",
+            $"ferro-capture {spec.Command} --help --json");
+    }
+
+    private static CliEnvelope NotSupported(string command, string message, string hint)
+        => CliEnvelope.Failure(command, new CliErrorDetail("NOT_SUPPORTED", message, hint));
+
+    private static WindowsCaptureRect? ParseRegion(string raw)
+    {
+        var parts = raw.Split(',', StringSplitOptions.TrimEntries);
+        var numbers = new int[4];
+        if (parts.Length != 4) return null;
+        for (var i = 0; i < 4; i++)
+        {
+            if (!int.TryParse(parts[i], System.Globalization.CultureInfo.InvariantCulture, out numbers[i])) return null;
+        }
+        return numbers[2] > 0 && numbers[3] > 0 ? new WindowsCaptureRect(numbers[0], numbers[1], numbers[2], numbers[3]) : null;
     }
 
     private CliEnvelope HandleSettingsGet(string normalized, IReadOnlyDictionary<string, string> args)
@@ -1016,6 +1063,9 @@ public sealed class WindowsCliDispatcher
     private static CliEnvelope MissingArg(string command, string argName)
         => CliEnvelope.Failure(command, new CliErrorDetail("MISSING_ARG", $"Missing required '--{argName}' argument.", $"Pass --{argName} <value>."));
 
+    private static CliEnvelope InvalidArg(string command, string message, string hint)
+        => CliEnvelope.Failure(command, new CliErrorDetail("INVALID_ARGUMENT", message, hint, $"ferro-capture {command} --help --json"));
+
     private void EnsureEngine()
     {
         if (_captureEngine is null)
@@ -1031,12 +1081,19 @@ public sealed class WindowsCliDispatcher
 public sealed class WindowsMcpServer
 {
     private readonly WindowsCliDispatcher _dispatcher;
+    private readonly bool _allowUpload;
+    private readonly bool _allowAv;
+    private readonly bool _disableRedaction;
 
-    public WindowsMcpServer(WindowsCliDispatcher dispatcher)
+    public WindowsMcpServer(WindowsCliDispatcher dispatcher, bool allowUpload = false, bool allowAv = false, bool disableRedaction = false)
     {
         _dispatcher = dispatcher;
+        _allowUpload = allowUpload;
+        _allowAv = allowAv;
+        _disableRedaction = disableRedaction;
     }
 
+    /// <summary>Reads lines from the shared relay (<c>cli/mcp.ferro</c>), never from the agent.</summary>
     public async Task RunLoopAsync(TextReader input, TextWriter output, CancellationToken ct = default)
     {
         while (!ct.IsCancellationRequested)
@@ -1045,13 +1102,27 @@ public sealed class WindowsMcpServer
             if (line is null) break;
             var trimmed = line.Trim();
             if (trimmed.Length == 0) continue;
-            var response = await HandleLineAsync(trimmed, ct);
+            var response = await HandleCheckedLineAsync(trimmed, ct);
             if (response is not null)
             {
                 await output.WriteLineAsync(response);
                 await output.FlushAsync(ct);
             }
         }
+    }
+
+    /// <summary>
+    /// Handles one line from the relay: <c>=reply</c> to print, <c>!command TAB target TAB reply</c> for a policy
+    /// refusal to audit and print, or a checked request to run.
+    /// </summary>
+    public async Task<string?> HandleCheckedLineAsync(string line, CancellationToken ct = default)
+    {
+        if (line.StartsWith('=')) return line[1..];
+        if (!line.StartsWith('!')) return await HandleLineAsync(line, ct);
+        var fields = line[1..].Split('\t', 3);
+        if (fields.Length != 3) return MakeError(null, -32603, "Internal error: malformed relay line");
+        _dispatcher.AuditRefusal("MCP", fields[0], fields[1]);
+        return fields[2];
     }
 
     public async Task<string?> HandleLineAsync(string line, CancellationToken ct = default)
@@ -1128,7 +1199,7 @@ public sealed class WindowsMcpServer
                         }
                     }
 
-                    var envelope = await _dispatcher.DispatchAsync(toolName, strArgs, harness: "MCP", ct: ct);
+                    var envelope = await _dispatcher.DispatchAsync(toolName, strArgs, "MCP", _allowUpload, _allowAv, _disableRedaction, ct);
                     return MakeResult(idRaw, new
                     {
                         isError = !envelope.Ok,
@@ -1170,77 +1241,58 @@ public static class WindowsCliMcpHost
 
     public static async Task<int> RunAsync(
         string[] rawArgs,
-        TextReader input,
         TextWriter output,
         string? stateDirectory = null,
         IWindowsCaptureEngine? captureEngine = null,
+        string? sharedProgram = null,
         CancellationToken ct = default)
     {
-        var args = rawArgs.Length > 0 && rawArgs[0] == "--cli"
-            ? rawArgs.Skip(1).ToArray()
-            : rawArgs;
-
-        if (args.Length == 0 || args[0] is "--help" or "-h" || (args[0] == "help" && args.Contains("--llms")))
-        {
-            await output.WriteLineAsync(WindowsAiNativeHelp.LlmsCheatSheet());
-            return 0;
-        }
-
-        if (args[0] is "--version" or "-v")
+        var args = rawArgs.Length > 0 && rawArgs[0] == "--cli" ? rawArgs[1..] : rawArgs;
+        if (args.Length > 0 && args[0] is "--version" or "-v")
         {
             await output.WriteLineAsync($"ferro-capture {WindowsAiNativeHelp.Version} (windows-x86_64)");
             return 0;
         }
 
-        if (args[0] == "help" && args.Contains("--json"))
+        // There is no way around the front end: without it, nothing runs.
+        var frontEnd = new SharedFrontEnd(sharedProgram ?? SharedFrontEnd.DefaultProgramPath);
+        if (!frontEnd.IsInstalled)
         {
-            await output.WriteLineAsync(WindowsAiNativeHelp.RootHelpJson());
-            return 0;
+            return await FailAsync(output, "RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-capture-dev build windows.");
         }
 
-        var dispatcher = new WindowsCliDispatcher(stateDirectory, captureEngine);
-        if (args[0] == "mcp")
+        var defaultFolder = stateDirectory ?? WindowsAppPaths.GetDefaultStateDirectory();
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (args.Contains("mcp"))
         {
-            var server = new WindowsMcpServer(dispatcher);
-            await server.RunLoopAsync(input, output, ct);
-            return 0;
+            // "mcp" may also be a value, such as `vault-search --query mcp`, so the front end decides.
+            var (code, route) = await frontEnd.RunAsync(["route", home, .. args], ct);
+            if (code != 0) return await FailAsync(output, "INVALID_ARGUMENT", "--vault-root needs one folder.", "Example: --vault-root C:\\Captures");
+            route = route.TrimEnd('\r', '\n');
+            if (route.StartsWith("mcp ", StringComparison.Ordinal))
+            {
+                var folder = route.Length > 4 ? route[4..] : defaultFolder;
+                var server = new WindowsMcpServer(
+                    new WindowsCliDispatcher(folder, captureEngine),
+                    args.Contains("--allow-upload"),
+                    args.Contains("--allow-av"),
+                    args.Contains("--no-auto-redact-pii"));
+                using var relay = frontEnd.Start(["relay", "--state-dir", folder, .. args]);
+                await server.RunLoopAsync(relay.StandardOutput, output, ct);
+                await relay.WaitForExitAsync(ct);
+                return relay.ExitCode;
+            }
         }
 
-        var allowUpload = args.Contains("--allow-upload");
-        var allowAv = args.Contains("--allow-av");
-        var positional = args.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).FirstOrDefault() ?? "help";
-
-        if (args.Contains("--help"))
-        {
-            await output.WriteLineAsync(WindowsAiNativeHelp.CommandHelpJson(positional));
-            return 0;
-        }
-
-        var parsed = ParseKeyValueFlags(args);
-        var envelope = await dispatcher.DispatchAsync(positional, parsed, "CLI", allowUpload, allowAv, ct);
-        await output.WriteLineAsync(envelope.ToJsonString());
-        return envelope.Ok ? 0 : 1;
+        var (_, plan) = await frontEnd.RunAsync(["plan", defaultFolder, home, .. args], ct);
+        var outcome = await CheckedCommand.RunAsync(plan, defaultFolder, captureEngine, ct);
+        await output.WriteLineAsync(outcome.Reply);
+        return outcome.ExitCode;
     }
 
-    private static Dictionary<string, string> ParseKeyValueFlags(string[] args)
+    private static async Task<int> FailAsync(TextWriter output, string code, string message, string hint)
     {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < args.Length; i++)
-        {
-            var token = args[i];
-            if (!token.StartsWith("--", StringComparison.Ordinal)) continue;
-            var key = token[2..];
-            if (key is "json" or "allow-upload" or "allow-av" or "help") continue;
-            if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
-            {
-                map[key] = args[i + 1];
-                i++;
-            }
-            else
-            {
-                map[key] = "true";
-            }
-        }
-        return map;
+        await output.WriteLineAsync(CliEnvelope.Failure("ferro-capture", new CliErrorDetail(code, message, hint)).ToJsonString());
+        return 1;
     }
 }

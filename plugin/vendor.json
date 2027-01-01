@@ -15,6 +15,7 @@
     "runtime/ferro-capture-linux-x86_64",
     "runtime/ferro-capture-macos-arm64",
     "runtime/ferro-capture-shared-macos-arm64",
+    "runtime/ferro-capture-shared-windows-x86_64.exe",
     "runtime/ferro-capture-windows-x86_64.exe",
     "skills",
     "README.md"

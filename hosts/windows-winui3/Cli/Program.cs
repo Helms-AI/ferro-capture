@@ -1,5 +1,8 @@
+using System.Text;
 using FerroCapture.Windows;
 
-var engine = new WindowsCaptureEngine();
-var exitCode = await WindowsCliMcpHost.RunAsync(args, Console.In, Console.Out, captureEngine: engine);
-return exitCode;
+// Agents start this program without a console window, where setting Console.OutputEncoding throws.
+await using var output = new StreamWriter(
+    Console.OpenStandardOutput(),
+    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
+return await WindowsCliMcpHost.RunAsync(args, output, captureEngine: new WindowsCaptureEngine());
