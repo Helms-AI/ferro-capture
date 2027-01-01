@@ -1,4 +1,4 @@
 namespace capture;
 
 // Kept in step with VERSION by `ferro-capture-dev version set`.
-pub fn version() -> str { "0.4.2" }
+pub fn version() -> str { "0.5.0" }

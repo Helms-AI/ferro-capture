@@ -20,6 +20,7 @@
     <Compile Include="..\WindowsVaultAndAutomation.cs" Link="Src\WindowsVaultAndAutomation.cs" />
     <Compile Include="..\WindowsSettingsStore.cs" Link="Src\WindowsSettingsStore.cs" />
     <Compile Include="..\WindowsCliMcpHost.cs" Link="Src\WindowsCliMcpHost.cs" />
+    <Compile Include="..\SharedFrontEnd.cs" Link="Src\SharedFrontEnd.cs" />
   </ItemGroup>
 
   <ItemGroup>

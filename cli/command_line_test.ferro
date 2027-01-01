@@ -62,3 +62,10 @@ test "the_launcher_learns_which_mode_to_start" {
     assert route("mcp|--vault-root".split("|"), "/home/me") == "" && route("mcp|--vault-root=".split("|"), "/home/me") == ""
     assert route("mcp|--vault-root|/a|--vault-root|/b".split("|"), "/home/me") == ""
 }
+
+test "folders_may_be_windows_paths" {
+    assert is_absolute("/home/me") && is_absolute("C:\\Users\\me") && is_absolute("D:/caps") && is_absolute("\\\\server\\share")
+    assert !is_absolute("") && !is_absolute("caps") && !is_absolute("C:") && !is_absolute("C:caps") && !is_absolute("~/caps")
+    assert named_state_dir("status|--vault-root|~\\caps".split("|"), "C:\\Users\\me") == "C:\\Users\\me\\caps"
+    assert route("mcp|--vault-root|D:\\caps".split("|"), "C:\\Users\\me") == "mcp D:\\caps"
+}

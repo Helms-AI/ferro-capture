@@ -6,6 +6,21 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 ## [Unreleased]
 
 ### Changed
+
+- **Windows uses the shared command rules.** Every typed command and agent request on Windows now goes through the same argument and policy checks as on macOS. Unknown, repeated or unclear arguments return an error instead of being ignored. Older argument names still work.
+- **Windows says what it cannot do.** An argument that Windows used to ignore now returns `UNSUPPORTED_ARGUMENT`. `pipeline-run` no longer reports a run that did not happen. A typed `record-start` returns an error, because the recording ended with the command; agents can still record through the MCP server.
+- **Windows cleanup keeps captures that were not uploaded.** `vault-retention` follows the shared default of 30 days and `uploaded_only=true`. Windows does not record uploads yet, so cleanup needs `uploaded_only=false` to remove anything.
+- **Linux uses the shared command rules.** Every typed command and agent request on Linux now goes through the same argument and policy checks as on macOS and Windows. Arguments that Linux would ignore return `UNSUPPORTED_ARGUMENT`. Older argument names still work. The plugin ships one small checking program for each processor type (`x86_64` and `aarch64`).
+- **Linux cleanup keeps captures that were not uploaded.** `vault-retention` now defaults to `uploaded_only=true`, as on macOS. A capture counts as uploaded when it has a share link. Use `uploaded_only=false` to include every capture.
+
+### Fixed
+
+- `capture-region` on Windows captures the region you name. It used to capture the whole screen.
+- A Linux policy file with a value in quotes, such as `"allow_upload": "false"`, no longer counts as permission.
+
+## [0.5.0] - 2027-01-01
+
+### Changed
 - **macOS uses the shared CLI:** the plugin launcher now starts `ferro-capture-shared-macos-arm64`, which checks each typed command and agent request before the macOS program runs it. If either program is missing, nothing runs. Linux and Windows are unchanged.
 - **Mistakes on the macOS command line return an error.** Unknown arguments, missing values, stray text and repeated arguments were mostly ignored before. For example, `record-start --mic=on` used to record without the microphone. `--name=value` now works.
 
@@ -21,6 +36,10 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - **Shared argument and policy rules** (`cli/`): the CLI and MCP read arguments the same way on every platform. Older Linux and Windows names, such as `dry_run`, still work. Unknown, repeated and unclear arguments are refused. Uploads, the microphone and the camera stay off unless the policy file clearly allows them.
 - **Shared MCP relay** (`cli/`): checks every agent request before the platform program sees it. The macOS program checks policy again and records refusals in the audit log. `ferro-capture-dev check relay` runs both together.
 - **Shared command line** (`cli/`): typed commands go through the same checks. Mistyped arguments, missing values and stray text return an error instead of being ignored.
+
+### Verified
+- **Test suites:** `204/204` macOS Swift tests, `31/31` Linux host tests, `13/13` Windows `.NET 8` xUnit tests, `20/20` developer CLI tests, `39/39` shared CLI tests, and `46/46` completeness checks (`0` gaps).
+- **macOS, signed build:** a screenshot and a short recording work through the new launcher. With the microphone policy off, `record-start --mic=on` is refused.
 
 ## [0.4.2] - 2027-01-01
 
