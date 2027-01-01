@@ -3,6 +3,13 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
+## [Unreleased]
+
+### Fixed
+- **Microphone and camera in the signed macOS app:** the Developer ID build turned on the hardened runtime but did not declare microphone or camera entitlements, which macOS requires before it allows either. The app and CLI now declare them.
+- **Signed macOS CLI:** `ferro-capture-dev build macos` now signs `ferro-capture-macos-arm64` with the same identity as the app. `release draft` refuses a CLI without a Developer ID signature, hardened runtime and both entitlements. The marketplace copy is built in CI and is still signed ad hoc.
+- **Signing status in the CLI:** `permissions` reported a signed CLI as unsigned, because it checked the folder instead of the program.
+
 ## [0.4.2] - 2027-01-01
 
 ### Fixed
