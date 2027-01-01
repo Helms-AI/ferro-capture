@@ -1,0 +1,7 @@
+// The shared ferro-capture front end. It prints the command definition. It is not shipped yet.
+namespace capture;
+
+pub fn main() -> u8 {
+    std.sys.Stdio.write_out("${help_json()}\n")
+    0u8
+}
