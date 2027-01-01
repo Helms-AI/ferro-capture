@@ -8,9 +8,9 @@ Compare a picture with a baseline, get the exact difference, and fail a test whe
 ferro-capture capture-assert-visual --baseline bench.png --path bench-after.png --pixel-threshold 40 --heatmap-out heat.png
 ```
 
-These are the two pictures on the FerroCapture home page. One stack of washers is missing from the second. The heat map shows where:
+These are the two pictures on the FerroCapture home page. A mug with pencils is missing from the second. The heat map shows where:
 
-![FerroCapture's heat map. Only the place of the missing washers is red](../../images/bench-heat.avif)
+![FerroCapture's heat map. Only the place of the missing mug is red](../../images/bench-heat.avif)
 
 And this is the reply, shortened:
 
@@ -20,8 +20,8 @@ And this is the reply, shortened:
   "command": "capture-assert-visual",
   "data": {
     "passed": false,
-    "diffPercent": 1.197052001953125,
-    "changedPixels": 18828,
+    "diffPercent": 0.9159088134765625,
+    "changedPixels": 14406,
     "totalPixels": 1572864,
     "maxDiffPercent": 0,
     "ocrAdded": [],

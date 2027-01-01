@@ -2,7 +2,7 @@
 
 Get the command-line tool with one line, add it to your coding agent, or build the desktop app.
 
-Version 0.4.0 comes in two parts. The **command-line tool** is ready to download for macOS. It also runs the MCP server for coding agents. The **desktop app** has no download yet, so you build it from source.
+Version 0.4.1 comes in two parts. The **command-line tool** is ready to download for macOS. It also runs the MCP server for coding agents. The **desktop app** has no download yet, so you build it from source.
 
 ## macOS command line
 

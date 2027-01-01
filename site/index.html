@@ -16,7 +16,7 @@
     <a class="skip" href="#main">Skip to content</a>
     <div id="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <main id="main">
-      <section class="hero">
+      <section class="hero" data-theme="dark">
         <header class="bar">
           <a class="name" href="#main"><svg viewBox="0 0 64 64" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M6 6H28L23 17H17V23L6 28ZM58 6V28L47 23V17H41L36 6ZM58 58H36L41 47H47V41L58 36ZM6 58V36L17 41V47H23L28 58Z"/><path fill="var(--color-accent)" d="M24 24H43L40 40H24Z"/></svg>FerroCapture</a>
           <nav aria-label="Site"><a href="#app">The app</a><a href="#agents">Agents</a><a href="docs/">Docs</a><a href="https://github.com/Helms-AI/ferro-capture">Source</a></nav>
@@ -29,10 +29,10 @@
           </div>
         </div>
         <div class="bench" id="bench">
-          <img src="/images/bench.avif" alt="Steel tools on a steel bench. One small gear glows red." width="1536" height="1024" draggable="false" />
+          <img src="/images/bench.avif" alt="Four small workers with steel heads at a steel bench. The one with four corner pieces for a head holds a caliper." width="1536" height="1024" draggable="false" />
           <div id="pick" tabindex="0" role="application" aria-label="Capture frame. Arrow keys move it, and Shift with arrow keys resizes it."></div>
           <div id="tag"><output id="measure"></output><button id="save" type="button">Save PNG</button></div>
-          <p class="hint" id="hint">Drag across the bench to frame something else</p>
+          <p class="hint" id="hint">Drag across the workshop to frame something else</p>
         </div>
       </section>
 
@@ -45,7 +45,7 @@
         </div>
       </section>
 
-      <section id="install" class="install" data-theme="light">
+      <section id="install" class="install" data-theme="dark">
         <div class="words">
           <h2>One line, then capture</h2>
           <p>The command-line tool is ready to download. The macOS desktop app <a href="docs/build/">builds from source</a> for now.</p>
@@ -63,11 +63,12 @@
         </div>
       </section>
 
-      <section id="hide" class="hide" data-theme="light">
+      <section id="hide" class="hide" data-theme="dark">
         <div class="words">
           <h2>Hide it before you send it</h2>
           <p>These are FerroCapture's own patterns for private text, running on this page. Type something of yours. It stays here.</p>
           <p class="found" id="found" aria-live="polite"></p>
+          <img class="scene" src="/images/mask.avif" alt="The FerroCapture character slides a steel plate over one line on a sheet of glass." width="1536" height="1024" loading="lazy" />
         </div>
         <div class="note" data-frame>
           <label for="text">Sample message</label>
@@ -82,14 +83,14 @@ Thanks!</textarea></div>
         </div>
       </section>
 
-      <section id="compare" class="compare" data-theme="light">
+      <section id="compare" class="compare" data-theme="dark">
         <div class="words">
           <h2>Something changed. What?</h2>
           <p>Put two captures side by side, or let the heat map point at the change. This is the heat map that FerroCapture made from these two pictures. <a href="docs/visual-tests/">Test your own screen</a></p>
         </div>
         <figure class="pair" id="pair" data-frame>
-          <img src="/images/bench.avif" alt="The bench before" width="1536" height="1024" loading="lazy" draggable="false" />
-          <img class="after" src="/images/bench-after.avif" alt="The bench after. One thing is missing." width="1536" height="1024" loading="lazy" draggable="false" />
+          <img src="/images/bench.avif" alt="The workshop before" width="1536" height="1024" loading="lazy" draggable="false" />
+          <img class="after" src="/images/bench-after.avif" alt="The workshop after. The mug with pencils is missing." width="1536" height="1024" loading="lazy" draggable="false" />
           <img class="heat" src="/images/bench-heat.avif" alt="" width="1536" height="1024" loading="lazy" draggable="false" />
           <i class="edge" aria-hidden="true"></i>
         </figure>
@@ -100,7 +101,7 @@ Thanks!</textarea></div>
             <label><input type="radio" name="view" value="split" checked /><span>Split</span></label>
             <label><input type="radio" name="view" value="heat" /><span>Heat map</span></label>
           </div>
-          <p>FerroCapture measures <strong>1.2%</strong> changed</p>
+          <p>FerroCapture measures <strong>0.9%</strong> changed</p>
         </div>
       </section>
 
@@ -138,6 +139,7 @@ Thanks!</textarea></div>
             <p>By default, keys, tokens and email addresses are masked before a result goes back. Uploads, the microphone and the camera stay off until you allow them.</p>
             <p><a class="more" href="docs/agents/">Connect an agent</a></p>
           </div>
+          <img class="scene" src="/images/look.avif" alt="The FerroCapture character holds up a glass viewfinder. Claude and Codex look through it from the other side." width="1536" height="1024" loading="lazy" />
           <div class="call" data-frame>
             <div class="line"><pre tabindex="0"><code>ferro-capture redact-scan-pii --text "Log in as ops@example.com with sk-test-4f9aQ2xLw81c"</code></pre><button type="button" data-copy>Copy</button></div>
             <pre tabindex="0">"redactedText":
@@ -158,6 +160,6 @@ Thanks!</textarea></div>
         <p><a class="button" data-frame href="#install">Install</a></p>
       </section>
     </main>
-    <footer data-theme="light"><p>FerroCapture is made by Helms AI.</p><nav aria-label="More"><a href="docs/">Docs</a><a href="docs/commands/">Commands</a><a href="https://github.com/Helms-AI/ferro-capture/releases">Releases</a><a href="https://github.com/Helms-AI/ferro-capture/issues">Problems</a><a href="https://github.com/Helms-AI/ferro-capture">Source</a></nav></footer>
+    <footer data-theme="dark"><p>FerroCapture is made by Helms AI. Other names and logos belong to their owners.</p><nav aria-label="More"><a href="docs/">Docs</a><a href="docs/commands/">Commands</a><a href="https://github.com/Helms-AI/ferro-capture/releases">Releases</a><a href="https://github.com/Helms-AI/ferro-capture/issues">Problems</a><a href="https://github.com/Helms-AI/ferro-capture">Source</a></nav></footer>
   </body>
 </html>

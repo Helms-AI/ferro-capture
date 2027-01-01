@@ -1,4 +1,6 @@
 :root { --step-hero: clamp(2.9rem, 8.6vw, 9.4rem); --step-head: clamp(2.1rem, 4.4vw, 4.4rem); --step-lead: clamp(1.1rem, 1.4vw, 1.4rem); --inset: clamp(20px, 5vw, 96px); --room: clamp(96px, 15vh, 190px); --wide: 1560px; }
+/* The home page is the night shift: blue-black, with the cyan of the screens. */
+[data-theme="dark"] { --color-canvas: #05070f; --color-surface: #0e1422; --color-elevated: #182135; }
 [hidden] { display: none !important; }
 html, body { overflow-x: clip; }
 body { font-size: 1.125rem; }
@@ -108,10 +110,12 @@ figcaption h3 { margin-bottom: 6px; font-size: 1.35rem; line-height: 1.25; color
 .all dt a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration-color: transparent; }
 .all dt a:hover { text-decoration-color: currentColor; }
 .all dd { color: var(--color-ink-muted); }
-.call { display: grid; gap: 12px; }
+.call { display: grid; gap: 12px; min-width: 0; }
 
 .agents { display: grid; gap: 88px; padding-block: var(--room); }
-.columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 88px; align-items: start; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 56px 88px; align-items: center; }
+.columns .call { grid-column: 1 / -1; }
+.scene { display: block; width: 100%; height: auto; border-radius: var(--radius-sm); }
 pre { line-height: 2.1; white-space: pre-wrap; overflow-wrap: anywhere; padding: 24px 28px; background: var(--color-surface); color: var(--color-ink-muted); border-radius: var(--radius-sm); }
 pre b { font-weight: 400; color: var(--color-ink); }
 .end { position: relative; display: grid; gap: 28px; align-content: center; justify-items: start; min-height: 100svh; padding-block: var(--room); overflow: clip; isolation: isolate; }
@@ -121,7 +125,7 @@ pre b { font-weight: 400; color: var(--color-ink); }
 .end::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, var(--color-canvas) 12%, color-mix(in oklab, var(--color-canvas), transparent 12%) 34%, transparent 56%); }
 /* The last picture comes into focus as it arrives, like a lens that finds its subject. */
 .shot { position: absolute; inset: 0; z-index: -2; background: var(--color-canvas); transform: scale(calc(1.1 - 0.1 * min(1, var(--progress, 1) * 2))); }
-.shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 60% 50%; }
+.shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 70% 50%; }
 .shot .sharp img { opacity: clamp(0, calc((var(--progress, 1) - 0.22) * 5), 1); }
 footer nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
 footer p { display: flex; align-items: center; min-height: 44px; }
@@ -146,9 +150,11 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12
   pre { font-size: 0.86rem; padding: 20px; }
 }
 @media (max-aspect-ratio: 5/4) {
-  .end::before { background: linear-gradient(var(--color-canvas) 20%, transparent 50%); }
-  .end { min-height: 130svh; align-content: start; }
-  .shot img { object-position: 50% 100%; }
+  /* The words come first, and the picture starts below them. */
+  .end { min-height: 0; padding-bottom: 0; align-content: start; }
+  .end::before { display: none; }
+  .shot { position: relative; inset: auto; order: 1; justify-self: stretch; margin-inline: calc(-1 * var(--inset)); aspect-ratio: 765 / 936; max-height: 110svh; overflow: hidden; transform: none; mask-image: linear-gradient(transparent, #000 14%); }
+  .shot img { object-position: 50% 30%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .shot { transform: none; }

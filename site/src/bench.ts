@@ -21,8 +21,8 @@ export function startBench(moved: () => void): Bench {
   const save = find('#save', HTMLButtonElement);
   const listeners: (() => void)[] = [];
   const photo = { width: 1536, height: 1024 };
-  // The opening frame holds the hot gear.
-  let crop: Crop = { x: 612, y: 334, w: 268, h: 268 };
+  // The opening frame fits the head of the capturer, whose corners are the same shape.
+  let crop: Crop = { x: 440, y: 248, w: 268, h: 272 };
 
   /** Scale and offset of the photograph, which fills its area and is cut at the edges. */
   const fit = (): { scale: number; left: number; top: number } => {
@@ -94,7 +94,7 @@ export function startBench(moved: () => void): Bench {
       if (!blob) { save.textContent = 'Could not save'; return; }
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
-      link.download = 'bench.png';
+      link.download = 'workshop.png';
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       save.textContent = `Saved, ${Math.round(blob.size / 1024)} KB`;
