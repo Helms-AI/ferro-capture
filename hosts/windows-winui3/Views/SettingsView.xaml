@@ -48,12 +48,32 @@
                         <StackPanel Spacing="12">
                             <TextBlock Text="Post-Capture Behavior" FontSize="14" FontWeight="SemiBold"
                                        Foreground="{ThemeResource FerroTextPrimary}"/>
-                            <ToggleSwitch x:Name="OpenInEditorToggle" Header="Open in Studio after capture"
+                            <ToggleSwitch x:Name="OpenInEditorToggle" Header="Open screenshots in Image Studio after capture"
+                                          Toggled="OnCaptureSettingChanged"/>
+                            <ToggleSwitch x:Name="OpenVideoInEditorToggle" Header="Open recordings in Video Studio after recording"
+                                          Toggled="OnCaptureSettingChanged"/>
+                            <ToggleSwitch x:Name="IncludeCursorStillToggle" Header="Include cursor in still captures"
+                                          Toggled="OnCaptureSettingChanged"/>
+                            <ToggleSwitch x:Name="PlayCaptureSoundToggle" Header="Play capture confirmation sound"
                                           Toggled="OnCaptureSettingChanged"/>
                             <ToggleSwitch x:Name="AutoCopyImageToggle" Header="Auto-copy images to clipboard"
                                           Toggled="OnCaptureSettingChanged"/>
                             <ToggleSwitch x:Name="AutoCopyVideoToggle" Header="Auto-copy recorded videos to clipboard"
                                           Toggled="OnCaptureSettingChanged"/>
+                            <ToggleSwitch x:Name="AutoUploadToggle" Header="Auto-upload after capture"
+                                          Toggled="OnCaptureSettingChanged"/>
+                            <ToggleSwitch x:Name="ShowQuickShelfToggle" Header="Show Quick Shelf after capture"
+                                          Toggled="OnCaptureSettingChanged"/>
+                            <ComboBox x:Name="QuickShelfDurationCombo" Header="Quick Shelf auto-dismiss"
+                                      SelectionChanged="OnCaptureSettingChanged" MinWidth="180">
+                                <ComboBoxItem Content="3 s" Tag="3"/>
+                                <ComboBoxItem Content="5 s" Tag="5"/>
+                                <ComboBoxItem Content="6 s" Tag="6"/>
+                                <ComboBoxItem Content="10 s" Tag="10"/>
+                                <ComboBoxItem Content="15 s" Tag="15"/>
+                                <ComboBoxItem Content="30 s" Tag="30"/>
+                                <ComboBoxItem Content="Never" Tag="0"/>
+                            </ComboBox>
                             <ToggleSwitch x:Name="IncludeShadowToggle" Header="Include window shadow"
                                           Toggled="OnCaptureSettingChanged"/>
                             <ToggleSwitch x:Name="HideIconsToggle" Header="Hide desktop icons during capture"
@@ -69,6 +89,8 @@
                                        Foreground="{ThemeResource FerroTextPrimary}"/>
                             <ToggleSwitch x:Name="SeparateTracksToggle" Header="Record separate audio tracks"
                                           Toggled="OnCaptureSettingChanged"/>
+                            <ToggleSwitch x:Name="ShowCursorVideoToggle" Header="Show cursor in recorded video"
+                                          Toggled="OnCaptureSettingChanged"/>
                             <ToggleSwitch x:Name="SystemAudioToggle" Header="Include system audio (WASAPI loopback)"
                                           Toggled="OnCaptureSettingChanged"/>
                             <ToggleSwitch x:Name="MicAudioToggle" Header="Include microphone audio"
@@ -76,6 +98,23 @@
                             <Slider x:Name="ReplaySecondsSlider" Header="Rolling replay buffer (seconds)"
                                     Minimum="15" Maximum="300" StepFrequency="15"
                                     ValueChanged="OnReplaySecondsChanged"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="{ThemeResource FerroBgSurface}"
+                            BorderBrush="{ThemeResource FerroBorderSubtle}"
+                            BorderThickness="1" CornerRadius="8" Padding="20">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="Live Privacy Rules" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource FerroTextPrimary}"/>
+                            <TextBlock Text="Exclude matching sensitive windows from captures and recordings."
+                                       FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource FerroTextSecondary}"/>
+                            <ToggleSwitch x:Name="PrivacyEnvToggle" Header=".env &amp; API key buffers"
+                                          Toggled="OnCaptureSettingChanged"/>
+                            <ToggleSwitch x:Name="PrivacySlackToggle" Header="Slack DM windows &amp; toasts"
+                                          Toggled="OnCaptureSettingChanged"/>
+                            <ToggleSwitch x:Name="PrivacyToastToggle" Header="Incoming OS notification banners"
+                                          Toggled="OnCaptureSettingChanged"/>
                         </StackPanel>
                     </Border>
 

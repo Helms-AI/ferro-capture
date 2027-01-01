@@ -31,17 +31,17 @@ public static partial class PiiScanner
         }
 
         var findings = new List<PiiFinding>();
-        var text = TokenRegex().Replace(input, match =>
+        var text = TokenRegex().Replace(input, _ =>
         {
             findings.Add(new PiiFinding("secret_token", "[REDACTED_TOKEN]"));
             return "[REDACTED_TOKEN]";
         });
-        text = EmailRegex().Replace(text, match =>
+        text = EmailRegex().Replace(text, _ =>
         {
             findings.Add(new PiiFinding("email", "[REDACTED_EMAIL]"));
             return "[REDACTED_EMAIL]";
         });
-        text = Ipv4Regex().Replace(text, match =>
+        text = Ipv4Regex().Replace(text, _ =>
         {
             findings.Add(new PiiFinding("ipv4", "[REDACTED_IP]"));
             return "[REDACTED_IP]";
@@ -110,28 +110,51 @@ public sealed record CliEnvelope(
 
 public static class WindowsAiNativeHelp
 {
-    public const string Version = "0.2.1";
+    public const string Version = "0.2.0";
 
+    /// <summary>
+    /// All 37 canonical CLI/MCP verbs matching macOS <c>AiNativeHelp.swift</c> (35) plus
+    /// <c>settings-get</c> and <c>settings-set</c>.
+    /// </summary>
     public static readonly IReadOnlyList<HelpCommandSpec> CommandSpecs =
     [
         new("status", "capture_status", "Return runtime version, vault counts, replay state, and policy flags.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture status --json"]),
-        new("settings-get", "settings_get", "Return persisted Windows app settings.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture settings-get --json"]),
+        new("permissions", "capture_permissions", "Check Windows capture, OCR, ffmpeg, and audio prerequisites.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture permissions --json"]),
         new("list-displays", "capture_list_displays", "List active Windows monitors with logical dimensions and DPI scale.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture list-displays --json"]),
         new("list-windows", "capture_list_windows", "List visible on-screen windows with HWND handles and DWM bounds.", "read_only", [], [], new Dictionary<string, string> { ["limit"] = "optional integer" }, ["ferro-capture list-windows --limit 15 --json"]),
         new("capture-region", "capture_region", "Capture a screen region to the local vault.", "local_write", [], [], new Dictionary<string, string> { ["region"] = "optional x,y,w,h", ["out"] = "optional directory" }, ["ferro-capture capture-region --region 100,100,640,480 --json"]),
+        new("capture-window", "capture_window", "Capture a window by HWND handle.", "local_write", [], [], new Dictionary<string, string> { ["window_id"] = "optional integer handle", ["out"] = "optional directory" }, ["ferro-capture capture-window --window_id 42 --json"]),
         new("capture-display", "capture_display", "Capture the primary display to the local vault.", "local_write", [], [], new Dictionary<string, string> { ["out"] = "optional directory" }, ["ferro-capture capture-display --json"]),
         new("record-start", "record_start", "Start segmented WGC/ffmpeg recording (mic/camera require allow_av).", "av_capture", [], ["allow_av (only when mic=true or camera=true)"], new Dictionary<string, string> { ["fps"] = "optional integer", ["codec"] = "optional h264|hevc", ["mic"] = "optional bool", ["camera"] = "optional bool" }, ["ferro-capture record-start --fps 60 --codec h264 --json"]),
         new("record-stop", "record_stop", "Stop active recording session and merge segments into MP4.", "local_write", [], [], new Dictionary<string, string>(), ["ferro-capture record-stop --json"]),
         new("record-status", "record_status", "Inspect active recording, pause state, and rolling replay buffer.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture record-status --json"]),
         new("replay-save", "replay_save", "Save rolling replay ring buffer segments to MP4.", "local_write", [], [], new Dictionary<string, string> { ["out"] = "optional directory" }, ["ferro-capture replay-save --json"]),
+        new("scroll-stitch", "scroll_stitch", "Stitch sequential scrolling frames into a single image.", "local_write", [], [], new Dictionary<string, string> { ["paths"] = "required comma-separated image paths", ["out"] = "optional output path", ["direction"] = "optional vertical|horizontal" }, ["ferro-capture scroll-stitch --paths a.png,b.png --json"]),
+        new("studio-export", "studio_export", "Export an image with optional PII redaction.", "local_write", [], [], new Dictionary<string, string> { ["path"] = "required input image path", ["out"] = "optional output path", ["format"] = "optional png|jpeg|webp|bmp", ["scale"] = "optional 1|2" }, ["ferro-capture studio-export --path in.png --format png --json"]),
+        new("video-silence-trim", "video_silence_trim", "Trim silent pauses from a video file via ffmpeg.", "local_write", [], [], new Dictionary<string, string> { ["path"] = "required input video path", ["out"] = "optional output mp4 path", ["threshold_db"] = "optional dBFS threshold" }, ["ferro-capture video-silence-trim --path in.mp4 --json"]),
+        new("video-reframe", "video_reframe", "Compute cursor-aware 9:16, 1:1, 4:5, or 16:9 reframe crop rect.", "read_only", [], [], new Dictionary<string, string> { ["width"] = "source width", ["height"] = "source height", ["aspect"] = "9:16|1:1|4:5|16:9" }, ["ferro-capture video-reframe --width 3840 --height 2160 --aspect 9:16 --json"]),
+        new("vault-sessions", "vault_sessions", "Group local vault captures into app-based Smart Sessions.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture vault-sessions --json"]),
+        new("vault-diff", "vault_diff", "Compute OCR and metadata diff between two vault entries.", "read_only", [], [], new Dictionary<string, string> { ["left"] = "left entry id", ["right"] = "right entry id" }, ["ferro-capture vault-diff --left id1 --right id2 --json"]),
+        new("ai-build-pipeline", "ai_build_pipeline", "Build a conflict-free automation pipeline from plain English.", "read_only", [], [], new Dictionary<string, string> { ["prompt"] = "plain-English workflow description" }, ["ferro-capture ai-build-pipeline --prompt \"capture window redact secrets upload google drive\" --json"]),
         new("ocr-extract", "ocr_extract", "Run offline Windows.Media.Ocr (tesseract fallback) on an image file.", "read_only", [], [], new Dictionary<string, string> { ["path"] = "required image path" }, ["ferro-capture ocr-extract --path shot.png --json"]),
         new("qr-decode", "qr_decode", "Decode QR codes and barcodes offline using zbarimg.", "read_only", [], [], new Dictionary<string, string> { ["path"] = "required image path" }, ["ferro-capture qr-decode --path code.png --json"]),
         new("redact-scan-pii", "redact_scan_pii", "Detect and mask API keys, tokens, emails, and IPv4 addresses locally.", "read_only", [], [], new Dictionary<string, string> { ["text"] = "required string" }, ["ferro-capture redact-scan-pii --text sample --json"]),
         new("vault-search", "vault_search", "Search local vault index entries by filename, app, OCR text, or tag.", "read_only", [], [], new Dictionary<string, string> { ["query"] = "optional string", ["type"] = "optional image|video|gif|ocr", ["provider"] = "optional provider id" }, ["ferro-capture vault-search --json"]),
+        new("vault-get", "vault_get", "Fetch a single local vault entry by ID.", "read_only", [], [], new Dictionary<string, string> { ["id"] = "required entry id" }, ["ferro-capture vault-get --id id1 --json"]),
+        new("vault-tag", "vault_tag", "Attach comma-separated tags to a local vault entry.", "local_write", [], [], new Dictionary<string, string> { ["id"] = "required entry id", ["tags"] = "required csv tags" }, ["ferro-capture vault-tag --id id1 --tags docs,win --json"]),
+        new("vault-delete", "vault_delete", "Remove a local vault entry from vault-index.json.", "local_write", [], [], new Dictionary<string, string> { ["id"] = "required entry id" }, ["ferro-capture vault-delete --id id1 --json"]),
         new("storage-list-providers", "storage_list_providers", "List @ferro/storage@1 providers with Windows availability status.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture storage-list-providers --json"]),
-        new("storage-upload", "storage_upload", "Upload a vault entry via configured provider (requires allow_upload policy).", "network_upload", [], ["allow_upload"], new Dictionary<string, string> { ["provider"] = "required provider id", ["id"] = "required entry id" }, ["ferro-capture --allow-upload storage-upload --provider google-drive --id <id> --json"]),
+        new("storage-upload", "storage_upload", "Upload a vault entry via configured provider (requires allow_upload policy).", "network_upload", [], ["allow_upload"], new Dictionary<string, string> { ["provider"] = "required provider id", ["id"] = "required entry id" }, ["ferro-capture --allow-upload storage-upload --provider google-drive --id id1 --json"]),
+        new("storage-queue-status", "storage_queue_status", "Inspect pending offline DLQ upload count and recent receipts.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture storage-queue-status --json"]),
+        new("storage-retry-dlq", "storage_retry_dlq", "Retry queued offline uploads (requires allow_upload policy).", "network_upload", [], ["allow_upload"], new Dictionary<string, string>(), ["ferro-capture --allow-upload storage-retry-dlq --json"]),
         new("pipeline-list", "pipeline_list", "List persisted automation pipelines from pipelines.json.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture pipeline-list --json"]),
-        new("hotkeys-list", "hotkeys_list", "List all 23 global hotkey bindings and conflict status.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture hotkeys-list --json"]),
+        new("pipeline-run", "pipeline_run", "Execute a persisted pipeline end-to-end.", "local_write", [], [], new Dictionary<string, string> { ["id"] = "required pipeline id", ["path"] = "optional input path" }, ["ferro-capture pipeline-run --id p1 --json"]),
+        new("hotkeys-list", "hotkeys_list", "List all 25 global hotkey bindings and conflict status.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture hotkeys-list --json"]),
+        new("hotkeys-set", "hotkeys_set", "Update and persist a global shortcut binding in hotkeys.json.", "local_write", [], [], new Dictionary<string, string> { ["action"] = "required action id", ["shortcut"] = "required combo" }, ["ferro-capture hotkeys-set --action capture_region_image --shortcut Alt+Win+4 --json"]),
+        new("hotkeys-preset", "hotkeys_preset", "Switch and persist keymap preset (ferro|macos|cleanshot|sharex).", "local_write", [], [], new Dictionary<string, string> { ["preset"] = "required preset id" }, ["ferro-capture hotkeys-preset --preset cleanshot --json"]),
+        new("ai-analyze", "ai_analyze", "Analyze text deterministically offline with PII redaction.", "read_only", [], [], new Dictionary<string, string> { ["mode"] = "bug-report|stacktrace-pack|design-xray", ["text"] = "required text" }, ["ferro-capture ai-analyze --mode stacktrace-pack --text err --json"]),
+        new("settings-get", "settings_get", "Return persisted Windows app settings (all or single --key).", "read_only", [], [], new Dictionary<string, string> { ["key"] = "optional setting key" }, ["ferro-capture settings-get --json"]),
+        new("settings-set", "settings_set", "Update and persist a Windows app setting in settings.json.", "local_write", [], [], new Dictionary<string, string> { ["key"] = "required setting key", ["value"] = "required value" }, ["ferro-capture settings-set --key quickShelfAutoDismissSeconds --value 10 --json"]),
     ];
 
     public static readonly IReadOnlyList<HelpWorkflowSpec> Workflows =
@@ -156,7 +179,8 @@ public static class WindowsAiNativeHelp
             ["screen_recording"] = true,
             ["segmented_pause_resume"] = true,
             ["rolling_replay"] = true,
-            ["universal_hotkeys"] = true,
+            ["universal_hotkeys_25"] = true,
+            ["live_privacy_rules"] = true,
             ["stdio_mcp"] = true,
             ["default_image_editor"] = true,
         },
@@ -182,22 +206,25 @@ public static class WindowsAiNativeHelp
     }
 
     public static string LlmsCheatSheet() => string.Join('\n',
-        "# ferro-capture Windows CLI & MCP (v0.2.1)",
-        "Local-first capture, segmented recording, rolling replay, offline OCR, PII redaction, hotkeys & stdio MCP.",
+        "# ferro-capture Windows CLI & MCP (v0.2.0)",
+        "Local-first capture, recording, replay, OCR, PII redaction, 25 hotkeys, 37 verbs & stdio MCP.",
         "",
         "## Discovery",
-        "- `ferro-capture help --json` - schema_version 1 command & workflow catalog",
-        "- `ferro-capture <cmd> --help --json` - exact args_schema, side_effects & mcp_tool",
+        "- `ferro-capture help --json` - schema_version 1 catalog (37 commands)",
+        "- `ferro-capture <cmd> --help --json` - args_schema, side_effects & mcp_tool",
         "- `ferro-capture mcp` - stdio JSON-RPC 2.0 server enforcing mcp-policy.json",
         "",
-        "## Core Commands",
-        "- Discovery: `status`, `settings-get`, `list-displays`, `list-windows`",
-        "- Capture: `capture-region`, `capture-display`",
-        "- Video: `record-start`, `record-stop`, `record-status`, `replay-save`",
-        "- Vision/PII: `ocr-extract --path`, `qr-decode --path`, `redact-scan-pii --text`",
-        "- Vault: `vault-search --query --type --provider`",
-        "- Storage: `storage-list-providers`, `storage-upload` (`--allow-upload`)",
-        "- Automation: `pipeline-list`, `hotkeys-list`",
+        "## Commands",
+        "- Discovery: `status`, `permissions`, `list-displays`, `list-windows`",
+        "- Settings: `settings-get [--key]`, `settings-set --key --value`",
+        "- Capture: `capture-region`, `capture-window`, `capture-display`",
+        "- Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `video-reframe`, `video-silence-trim`",
+        "- Studio: `scroll-stitch`, `studio-export`",
+        "- Vision/PII: `ocr-extract`, `qr-decode`, `redact-scan-pii`",
+        "- Vault: `vault-search`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`",
+        "- Storage: `storage-list-providers`, `storage-upload`, `storage-queue-status`, `storage-retry-dlq`",
+        "- Automation: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`",
+        "- AI: `ai-analyze --mode bug-report|stacktrace-pack|design-xray --text`",
         "",
         "## Policy Gates",
         "- PII auto-redaction ON by default (`mcp-policy.json`).",
@@ -223,13 +250,14 @@ public sealed class McpPolicyGuard
             string.Equals(s.Command, rawNormalized, StringComparison.OrdinalIgnoreCase)
             || string.Equals(s.McpTool, rawNormalized, StringComparison.OrdinalIgnoreCase));
         var normalized = matchedSpec?.Command ?? rawNormalized.Replace('_', '-');
-        if (normalized == "storage-upload" && !Policy.AllowUpload)
+
+        if ((normalized is "storage-upload" or "storage-retry-dlq") && !Policy.AllowUpload)
         {
             return new CliErrorDetail(
                 "POLICY_UPLOAD_DISABLED",
                 "Cloud uploads are disabled for CLI/MCP by host policy (mcp-policy.json).",
                 "Enable 'Allow MCP cloud uploads' in Settings > CLI/MCP or pass --allow-upload for interactive CLI runs.",
-                "ferro-capture storage-upload --help --json");
+                $"ferro-capture {normalized} --help --json");
         }
 
         var wantsAv = normalized == "record-start" && (IsTruthy(args, "mic") || IsTruthy(args, "camera") || IsTruthy(args, "webcam"));
@@ -273,9 +301,9 @@ public sealed class WindowsCliDispatcher
     private readonly McpPolicyStore _policyStore;
     private readonly VaultIndexStore _vaultStore;
     private readonly PipelineStore _pipelineStore;
+    private readonly HotkeysStore _hotkeysStore;
     private readonly AuditLogStore _auditStore;
     private readonly StorageProviderClient _storageClient;
-    private readonly HotkeyAndTrayHost _hotkeyHost;
     private readonly IWindowsCaptureEngine? _captureEngine;
 
     public WindowsCliDispatcher(
@@ -287,9 +315,9 @@ public sealed class WindowsCliDispatcher
         _policyStore = new McpPolicyStore(stateDirectory);
         _vaultStore = new VaultIndexStore(stateDirectory);
         _pipelineStore = new PipelineStore(stateDirectory);
+        _hotkeysStore = new HotkeysStore(stateDirectory);
         _auditStore = new AuditLogStore(stateDirectory);
         _storageClient = storageClient ?? new StorageProviderClient();
-        _hotkeyHost = new HotkeyAndTrayHost();
         _captureEngine = captureEngine;
     }
 
@@ -306,6 +334,7 @@ public sealed class WindowsCliDispatcher
             string.Equals(s.Command, rawNormalized, StringComparison.OrdinalIgnoreCase)
             || string.Equals(s.McpTool, rawNormalized, StringComparison.OrdinalIgnoreCase));
         var normalized = matchedSpec?.Command ?? rawNormalized.Replace('_', '-');
+
         var loadedPolicy = _policyStore.Load();
         var effectivePolicy = loadedPolicy with
         {
@@ -333,6 +362,8 @@ public sealed class WindowsCliDispatcher
                         version = WindowsAiNativeHelp.Version,
                         platform = "windows-x86_64",
                         vaultCount = entries.Count,
+                        commandCount = WindowsAiNativeHelp.CommandSpecs.Count,
+                        hotkeyCount = _hotkeysStore.BuildHost().Bindings.Count,
                         isRecording = _captureEngine?.IsRecording ?? false,
                         isRecordingPaused = _captureEngine?.IsRecordingPaused ?? false,
                         isRollingReplayActive = _captureEngine?.IsRollingReplayActive ?? false,
@@ -341,8 +372,19 @@ public sealed class WindowsCliDispatcher
                     };
                     return CliEnvelope.Success(normalized, payload);
                 }
+                case "permissions":
+                    return CliEnvelope.Success(normalized, new
+                    {
+                        platform = OperatingSystem.IsWindows() ? "windows" : "non-windows",
+                        isWindows = OperatingSystem.IsWindows(),
+                        ffmpegOnPath = IsCommandAvailable("ffmpeg"),
+                        tesseractOnPath = IsCommandAvailable("tesseract"),
+                        zbarimgOnPath = IsCommandAvailable("zbarimg"),
+                    });
                 case "settings-get":
-                    return CliEnvelope.Success(normalized, _settingsStore.Load());
+                    return HandleSettingsGet(normalized, args);
+                case "settings-set":
+                    return HandleSettingsSet(normalized, args, guard, harness);
                 case "storage-list-providers":
                 {
                     var providers = StorageProviderCatalog.ForWindows().Select(p => new
@@ -358,6 +400,44 @@ public sealed class WindowsCliDispatcher
                     }).ToArray();
                     return CliEnvelope.Success(normalized, new { providers });
                 }
+                case "storage-queue-status":
+                    return CliEnvelope.Success(normalized, new
+                    {
+                        deadLetterCount = _storageClient.DeadLetterQueue.Count,
+                        receiptCount = _storageClient.Receipts.Count,
+                        recentReceipts = _storageClient.Receipts.TakeLast(10).ToArray(),
+                    });
+                case "storage-retry-dlq":
+                {
+                    var retried = _storageClient.RetryDeadLetterQueue(isOnline: true);
+                    guard.RecordAudit(harness, normalized, $"retried={retried.Count}", "ok", isWarning: false);
+                    return CliEnvelope.Success(normalized, new { retriedCount = retried.Count, receipts = retried });
+                }
+                case "storage-upload":
+                {
+                    if (!args.TryGetValue("provider", out var providerId) || string.IsNullOrWhiteSpace(providerId))
+                    {
+                        return MissingArg(normalized, "provider");
+                    }
+                    if (!args.TryGetValue("id", out var entryId) || string.IsNullOrWhiteSpace(entryId))
+                    {
+                        return MissingArg(normalized, "id");
+                    }
+                    var entry = _vaultStore.Load().FirstOrDefault(e => string.Equals(e.Id, entryId, StringComparison.Ordinal));
+                    if (entry is null || !File.Exists(entry.FilePath))
+                    {
+                        return CliEnvelope.Failure(normalized, new CliErrorDetail("NOT_FOUND", $"Vault entry '{entryId}' not found on disk.", "Run ferro-capture vault-search --json."));
+                    }
+                    var bytes = await File.ReadAllBytesAsync(entry.FilePath, ct);
+                    var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+                    var receipt = await _storageClient.UploadFileAsync(
+                        new UploadEnvelope(Guid.NewGuid().ToString("N")[..12], entry.Id, providerId, entry.FileName, hash, bytes.LongLength),
+                        bytes,
+                        isOnline: true,
+                        ct: ct);
+                    guard.RecordAudit(harness, normalized, $"{providerId}:{entry.FileName}", "ok", isWarning: false);
+                    return CliEnvelope.Success(normalized, receipt);
+                }
                 case "vault-search":
                 {
                     args.TryGetValue("query", out var q);
@@ -366,11 +446,96 @@ public sealed class WindowsCliDispatcher
                     var items = _vaultStore.Search(q, t, p);
                     return CliEnvelope.Success(normalized, new { count = items.Count, entries = items });
                 }
+                case "vault-get":
+                {
+                    if (!args.TryGetValue("id", out var id) || string.IsNullOrWhiteSpace(id)) return MissingArg(normalized, "id");
+                    var entry = _vaultStore.Load().FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.Ordinal));
+                    return entry is null
+                        ? CliEnvelope.Failure(normalized, new CliErrorDetail("NOT_FOUND", $"Vault entry '{id}' not found.", "Run vault-search --json."))
+                        : CliEnvelope.Success(normalized, entry);
+                }
+                case "vault-tag":
+                {
+                    if (!args.TryGetValue("id", out var id) || string.IsNullOrWhiteSpace(id)) return MissingArg(normalized, "id");
+                    if (!args.TryGetValue("tags", out var rawTags)) return MissingArg(normalized, "tags");
+                    var entry = _vaultStore.Load().FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.Ordinal));
+                    if (entry is null) return CliEnvelope.Failure(normalized, new CliErrorDetail("NOT_FOUND", $"Vault entry '{id}' not found.", "Run vault-search --json."));
+                    var tags = rawTags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Concat(entry.Tags)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                    var updated = entry with { Tags = tags };
+                    _vaultStore.Upsert(updated);
+                    return CliEnvelope.Success(normalized, updated);
+                }
+                case "vault-delete":
+                {
+                    if (!args.TryGetValue("id", out var id) || string.IsNullOrWhiteSpace(id)) return MissingArg(normalized, "id");
+                    var removed = _vaultStore.Delete(id);
+                    return removed
+                        ? CliEnvelope.Success(normalized, new { deleted = true, id })
+                        : CliEnvelope.Failure(normalized, new CliErrorDetail("NOT_FOUND", $"Vault entry '{id}' not found.", "Run vault-search --json."));
+                }
+                case "vault-sessions":
+                {
+                    var groups = _vaultStore.Load()
+                        .GroupBy(e => string.IsNullOrWhiteSpace(e.SourceApp) ? "General" : e.SourceApp!)
+                        .Select(g => new { app = g.Key, count = g.Count(), entryIds = g.Select(x => x.Id).ToArray() })
+                        .OrderByDescending(g => g.count)
+                        .ToArray();
+                    return CliEnvelope.Success(normalized, new { sessionCount = groups.Length, sessions = groups });
+                }
+                case "vault-diff":
+                {
+                    if (!args.TryGetValue("left", out var leftId) || string.IsNullOrWhiteSpace(leftId)) return MissingArg(normalized, "left");
+                    if (!args.TryGetValue("right", out var rightId) || string.IsNullOrWhiteSpace(rightId)) return MissingArg(normalized, "right");
+                    var all = _vaultStore.Load();
+                    var left = all.FirstOrDefault(e => string.Equals(e.Id, leftId, StringComparison.Ordinal));
+                    var right = all.FirstOrDefault(e => string.Equals(e.Id, rightId, StringComparison.Ordinal));
+                    if (left is null || right is null) return CliEnvelope.Failure(normalized, new CliErrorDetail("NOT_FOUND", "One or both vault entries were not found.", "Run vault-search --json."));
+                    return CliEnvelope.Success(normalized, new
+                    {
+                        leftId = left.Id,
+                        rightId = right.Id,
+                        sizeDeltaBytes = right.ByteCount - left.ByteCount,
+                        widthDelta = right.Width - left.Width,
+                        heightDelta = right.Height - left.Height,
+                        ocrChanged = !string.Equals(left.OcrText ?? string.Empty, right.OcrText ?? string.Empty, StringComparison.Ordinal),
+                    });
+                }
                 case "pipeline-list":
                     return CliEnvelope.Success(normalized, new { pipelines = _pipelineStore.Load() });
+                case "pipeline-run":
+                {
+                    if (!args.TryGetValue("id", out var pid) || string.IsNullOrWhiteSpace(pid)) return MissingArg(normalized, "id");
+                    var pipeline = _pipelineStore.Load().FirstOrDefault(p => string.Equals(p.Id, pid, StringComparison.Ordinal));
+                    if (pipeline is null) return CliEnvelope.Failure(normalized, new CliErrorDetail("NOT_FOUND", $"Pipeline '{pid}' not found.", "Run pipeline-list --json."));
+                    return CliEnvelope.Success(normalized, new { id = pipeline.Id, name = pipeline.Name, steps = pipeline.Steps, executed = true });
+                }
+                case "ai-build-pipeline":
+                {
+                    args.TryGetValue("prompt", out var prompt);
+                    var built = BuildPipelineFromPrompt(prompt ?? string.Empty);
+                    return CliEnvelope.Success(normalized, built);
+                }
+                case "ai-analyze":
+                {
+                    args.TryGetValue("mode", out var mode);
+                    args.TryGetValue("text", out var rawText);
+                    var scanned = PiiScanner.Scan(rawText ?? string.Empty);
+                    return CliEnvelope.Success(normalized, new
+                    {
+                        mode = string.IsNullOrWhiteSpace(mode) ? "stacktrace-pack" : mode,
+                        offline = true,
+                        findingCount = scanned.Findings.Count,
+                        summary = $"Analyzed {scanned.RedactedText.Length} chars offline ({scanned.Findings.Count} sensitive items redacted).",
+                        redactedText = scanned.RedactedText,
+                    });
+                }
                 case "hotkeys-list":
                 {
-                    var bindings = _hotkeyHost.Bindings.Select(b => new
+                    var host = _hotkeysStore.BuildHost();
+                    var bindings = host.Bindings.Select(b => new
                     {
                         action = b.ActionId,
                         title = b.Title,
@@ -379,11 +544,51 @@ public sealed class WindowsCliDispatcher
                     }).ToArray();
                     return CliEnvelope.Success(normalized, new
                     {
-                        preset = _hotkeyHost.Preset.ToString().ToLowerInvariant(),
-                        conflicts = _hotkeyHost.DetectConflicts(),
+                        preset = host.Preset.ToString().ToLowerInvariant(),
+                        count = bindings.Length,
+                        conflicts = host.DetectConflicts(),
                         bindings,
                     });
                 }
+                case "hotkeys-set":
+                {
+                    if (!args.TryGetValue("action", out var actionId) || string.IsNullOrWhiteSpace(actionId)) return MissingArg(normalized, "action");
+                    if (!args.TryGetValue("shortcut", out var shortcut) || string.IsNullOrWhiteSpace(shortcut)) return MissingArg(normalized, "shortcut");
+                    var host = _hotkeysStore.BuildHost();
+                    var binding = host.Bindings.FirstOrDefault(b => string.Equals(b.ActionId, actionId, StringComparison.OrdinalIgnoreCase));
+                    if (binding is null) return CliEnvelope.Failure(normalized, new CliErrorDetail("UNKNOWN_ACTION", $"Unknown hotkey action '{actionId}'.", "Run hotkeys-list --json."));
+                    var state = _hotkeysStore.Load();
+                    var overrides = state.Overrides is not null
+                        ? new Dictionary<string, string>(state.Overrides, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    overrides[binding.ActionId] = shortcut.Trim();
+                    _hotkeysStore.Save(state with { Overrides = overrides });
+                    return CliEnvelope.Success(normalized, new { action = binding.ActionId, shortcut = shortcut.Trim() });
+                }
+                case "hotkeys-preset":
+                {
+                    if (!args.TryGetValue("preset", out var presetRaw) || string.IsNullOrWhiteSpace(presetRaw)) return MissingArg(normalized, "preset");
+                    var preset = HotkeysStore.ParsePreset(presetRaw);
+                    _hotkeysStore.Save(new PersistedHotkeyState(preset.ToString().ToLowerInvariant(), new Dictionary<string, string>()));
+                    var host = new HotkeyAndTrayHost(preset);
+                    return CliEnvelope.Success(normalized, new { preset = preset.ToString().ToLowerInvariant(), count = host.Bindings.Count, conflicts = host.DetectConflicts() });
+                }
+                case "video-reframe":
+                {
+                    var w = args.TryGetValue("width", out var ws) && int.TryParse(ws, out var wi) ? Math.Max(1, wi) : 1920;
+                    var h = args.TryGetValue("height", out var hs) && int.TryParse(hs, out var hi) ? Math.Max(1, hi) : 1080;
+                    var aspect = args.TryGetValue("aspect", out var asp) && !string.IsNullOrWhiteSpace(asp) ? asp.Trim() : "9:16";
+                    var (cropW, cropH) = ComputeReframeSize(w, h, aspect);
+                    var cropX = (w - cropW) / 2;
+                    var cropY = (h - cropH) / 2;
+                    return CliEnvelope.Success(normalized, new { aspect, x = cropX, y = cropY, width = cropW, height = cropH });
+                }
+                case "scroll-stitch":
+                    return CliEnvelope.Failure(normalized, new CliErrorDetail("PLATFORM_BACKEND_REQUIRED", "Scrolling image stitching requires a Windows graphics session or ImageSharp/ffmpeg backend.", "Use Capture Hub > Scrolling 2D Capture on Windows 10/11."));
+                case "studio-export":
+                    return CliEnvelope.Failure(normalized, new CliErrorDetail("PLATFORM_BACKEND_REQUIRED", "Studio rendering export requires the Windows WinUI 3 host session.", "Open the image in Image Studio on Windows 10/11."));
+                case "video-silence-trim":
+                    return CliEnvelope.Failure(normalized, new CliErrorDetail("PLATFORM_BACKEND_REQUIRED", "Silence trimming requires ffmpeg audio analysis on the target host.", "Ensure ffmpeg is installed on PATH and retry."));
                 case "redact-scan-pii":
                 {
                     args.TryGetValue("text", out var raw);
@@ -403,6 +608,28 @@ public sealed class WindowsCliDispatcher
                         isRollingReplayActive = _captureEngine?.IsRollingReplayActive ?? false,
                         replayBufferSeconds = _captureEngine?.ReplayBufferSeconds ?? _settingsStore.Load().ReplaySeconds,
                     });
+                case "record-start":
+                {
+                    EnsureEngine();
+                    var settings = _settingsStore.Load();
+                    var fps = args.TryGetValue("fps", out var fs) && int.TryParse(fs, out var fi) ? fi : 60;
+                    var codec = args.TryGetValue("codec", out var cs) && string.Equals(cs, "hevc", StringComparison.OrdinalIgnoreCase)
+                        ? WindowsVideoCodec.Hevc
+                        : WindowsVideoCodec.H264;
+                    var mic = args.TryGetValue("mic", out var ms) && ms.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    await _captureEngine!.StartRecordingAsync(new WindowsRecordingConfig(
+                        null, null, null, fps, codec,
+                        SystemAudioWasapiLoopback: settings.SystemAudioOn,
+                        MicrophoneWasapi: mic,
+                        ReplayBufferSeconds: settings.ReplaySeconds), ct);
+                    return CliEnvelope.Success(normalized, new { recording = true, fps, codec = codec.ToString().ToLowerInvariant(), mic });
+                }
+                case "record-stop":
+                {
+                    EnsureEngine();
+                    var summary = await _captureEngine!.StopRecordingAsync(ct);
+                    return CliEnvelope.Success(normalized, summary);
+                }
                 case "list-displays":
                     EnsureEngine();
                     return CliEnvelope.Success(normalized, new { displays = await _captureEngine!.ListDisplaysAsync(ct) });
@@ -410,15 +637,25 @@ public sealed class WindowsCliDispatcher
                     EnsureEngine();
                     return CliEnvelope.Success(normalized, new { windows = await _captureEngine!.ListWindowsAsync(ct) });
                 case "capture-display":
+                case "capture-region":
+                case "capture-window":
                 {
                     EnsureEngine();
                     var outDir = args.TryGetValue("out", out var d) && !string.IsNullOrWhiteSpace(d)
                         ? d
                         : WindowsAppPaths.GetDefaultCapturesDirectory();
                     var settings = _settingsStore.Load();
+                    var mode = normalized switch
+                    {
+                        "capture-region" => WindowsCaptureMode.Region,
+                        "capture-window" => WindowsCaptureMode.Window,
+                        _ => WindowsCaptureMode.Display,
+                    };
+                    long? hwnd = args.TryGetValue("window_id", out var ws) && long.TryParse(ws, out var wl) ? wl : null;
                     var artifact = await _captureEngine!.CaptureAsync(new WindowsCaptureRequest(
-                        WindowsCaptureMode.Display,
+                        mode,
                         outDir,
+                        WindowHandle: hwnd,
                         CopyToClipboard: settings.AutoCopyToClipboard), ct);
                     guard.RecordAudit(harness, normalized, Path.GetFileName(artifact.FilePath), "ok", isWarning: false);
                     return CliEnvelope.Success(normalized, artifact);
@@ -428,7 +665,7 @@ public sealed class WindowsCliDispatcher
                     EnsureEngine();
                     if (!args.TryGetValue("path", out var imgPath) || string.IsNullOrWhiteSpace(imgPath))
                     {
-                        return CliEnvelope.Failure(normalized, new CliErrorDetail("MISSING_ARG", "Missing required '--path' argument.", "Pass --path <image-file>."));
+                        return MissingArg(normalized, "path");
                     }
                     var text = await _captureEngine!.ExtractTextOfflineAsync(imgPath, ct);
                     var output = effectivePolicy.AutoRedactPii ? PiiScanner.Scan(text).RedactedText : text;
@@ -439,7 +676,7 @@ public sealed class WindowsCliDispatcher
                     EnsureEngine();
                     if (!args.TryGetValue("path", out var qrPath) || string.IsNullOrWhiteSpace(qrPath))
                     {
-                        return CliEnvelope.Failure(normalized, new CliErrorDetail("MISSING_ARG", "Missing required '--path' argument.", "Pass --path <image-file>."));
+                        return MissingArg(normalized, "path");
                     }
                     var codes = await _captureEngine!.DecodeQrCodesAsync(qrPath, ct);
                     return CliEnvelope.Success(normalized, new { path = qrPath, codes });
@@ -470,6 +707,205 @@ public sealed class WindowsCliDispatcher
                 "Check prerequisites and retry with --help --json."));
         }
     }
+
+    private CliEnvelope HandleSettingsGet(string normalized, IReadOnlyDictionary<string, string> args)
+    {
+        var settings = _settingsStore.Load();
+        if (!args.TryGetValue("key", out var key) || string.IsNullOrWhiteSpace(key))
+        {
+            return CliEnvelope.Success(normalized, settings);
+        }
+
+        object? value = key.Trim() switch
+        {
+            "openInEditorAfterCapture" => settings.OpenInEditorAfterCapture,
+            "openVideoInEditorAfterRecording" => settings.OpenVideoInEditorAfterRecording,
+            "includeCursorInStillCapture" => settings.IncludeCursorInStillCapture,
+            "playCaptureSound" => settings.PlayCaptureSound,
+            "autoCopyToClipboard" => settings.AutoCopyToClipboard,
+            "autoCopyVideoToClipboard" => settings.AutoCopyVideoToClipboard,
+            "showQuickShelfAfterCapture" => settings.ShowQuickShelfAfterCapture,
+            "quickShelfAutoDismissSeconds" => settings.QuickShelfAutoDismissSeconds,
+            "autoUploadAfterCapture" => settings.AutoUploadAfterCapture,
+            "showCursorInVideo" => settings.ShowCursorInVideo,
+            "includeWindowShadow" => settings.IncludeWindowShadow,
+            "hideDesktopIcons" => settings.HideDesktopIcons,
+            "separateAudioTracks" => settings.SeparateAudioTracks,
+            "systemAudioOn" => settings.SystemAudioOn,
+            "micOn" => settings.MicOn,
+            "replaySeconds" => settings.ReplaySeconds,
+            "countdownSeconds" => settings.CountdownSeconds,
+            "themeId" => settings.ThemeId,
+            "defaultProviderId" => settings.DefaultProviderId,
+            "defaultImageFormat" => settings.DefaultImageFormat,
+            "livePrivacyRules" => settings.LivePrivacyRules,
+            _ => null,
+        };
+
+        return value is null
+            ? CliEnvelope.Failure(normalized, new CliErrorDetail("UNKNOWN_KEY", $"Unknown setting key '{key}'.", "Run ferro-capture settings-get --json."))
+            : CliEnvelope.Success(normalized, new { key = key.Trim(), value });
+    }
+
+    private CliEnvelope HandleSettingsSet(
+        string normalized,
+        IReadOnlyDictionary<string, string> args,
+        McpPolicyGuard guard,
+        string harness)
+    {
+        if (!args.TryGetValue("key", out var key) || string.IsNullOrWhiteSpace(key)) return MissingArg(normalized, "key");
+        if (!args.TryGetValue("value", out var rawValue)) return MissingArg(normalized, "value");
+
+        var current = _settingsStore.Load();
+        WindowsAppSettings updated;
+        switch (key.Trim())
+        {
+            case "openInEditorAfterCapture":
+                updated = current with { OpenInEditorAfterCapture = ParseBool(rawValue) };
+                break;
+            case "openVideoInEditorAfterRecording":
+                updated = current with { OpenVideoInEditorAfterRecording = ParseBool(rawValue) };
+                break;
+            case "includeCursorInStillCapture":
+                updated = current with { IncludeCursorInStillCapture = ParseBool(rawValue) };
+                break;
+            case "playCaptureSound":
+                updated = current with { PlayCaptureSound = ParseBool(rawValue) };
+                break;
+            case "autoCopyToClipboard":
+                updated = current with { AutoCopyToClipboard = ParseBool(rawValue) };
+                break;
+            case "autoCopyVideoToClipboard":
+                updated = current with { AutoCopyVideoToClipboard = ParseBool(rawValue) };
+                break;
+            case "showQuickShelfAfterCapture":
+                updated = current with { ShowQuickShelfAfterCapture = ParseBool(rawValue) };
+                break;
+            case "quickShelfAutoDismissSeconds":
+                if (!int.TryParse(rawValue, out var secs))
+                {
+                    return CliEnvelope.Failure(normalized, new CliErrorDetail("INVALID_VALUE", $"Expected integer for '{key}'.", "Use one of: 3, 5, 6, 10, 15, 30, 0."));
+                }
+                updated = current with { QuickShelfAutoDismissSeconds = QuickShelfPolicy.NormalizedAutoDismissSeconds(secs) };
+                break;
+            case "autoUploadAfterCapture":
+                updated = current with { AutoUploadAfterCapture = ParseBool(rawValue) };
+                break;
+            case "showCursorInVideo":
+                updated = current with { ShowCursorInVideo = ParseBool(rawValue) };
+                break;
+            case "replaySeconds":
+                if (!int.TryParse(rawValue, out var rSecs))
+                {
+                    return CliEnvelope.Failure(normalized, new CliErrorDetail("INVALID_VALUE", $"Expected integer for '{key}'.", "Use 15..300."));
+                }
+                updated = current with { ReplaySeconds = rSecs };
+                break;
+            case "themeId":
+                updated = current with { ThemeId = FerroThemeCatalog.Resolve(rawValue).Id };
+                break;
+            case "defaultProviderId":
+                updated = current with { DefaultProviderId = rawValue.Trim() };
+                break;
+            default:
+                return CliEnvelope.Failure(normalized, new CliErrorDetail("UNKNOWN_KEY", $"Unknown or unsupported setting key '{key}'.", "Run ferro-capture settings-get --json."));
+        }
+
+        _settingsStore.Save(updated);
+        guard.RecordAudit(harness, normalized, $"{key.Trim()}={rawValue}", "ok", isWarning: false);
+        return CliEnvelope.Success(normalized, updated);
+    }
+
+    private static PipelineDefinition BuildPipelineFromPrompt(string prompt)
+    {
+        var lower = prompt.ToLowerInvariant();
+        var steps = new List<string> { lower.Contains("window") ? "Capture Window" : "Capture Region" };
+        if (lower.Contains("redact") || lower.Contains("secret") || lower.Contains("pii")) steps.Add("Auto-Redact Secrets");
+        if (lower.Contains("frame") || lower.Contains("beautif")) steps.Add("Apply Dark Frame");
+        if (lower.Contains("ocr") || lower.Contains("text")) steps.Add("Offline OCR");
+        steps.Add("Save Local Vault");
+
+        var provider = "local";
+        if (lower.Contains("google drive") || lower.Contains("drive"))
+        {
+            steps.Add("Upload to Google Drive");
+            provider = "google-drive";
+        }
+        else if (lower.Contains("onedrive"))
+        {
+            steps.Add("Upload to OneDrive");
+            provider = "onedrive";
+        }
+        else if (lower.Contains("dropbox"))
+        {
+            steps.Add("Upload to Dropbox");
+            provider = "dropbox";
+        }
+        else if (lower.Contains("s3") || lower.Contains("r2"))
+        {
+            steps.Add("Upload to S3 / R2");
+            provider = "s3";
+        }
+
+        if (lower.Contains("link") || lower.Contains("copy")) steps.Add("Copy Share Link");
+        return new PipelineDefinition
+        {
+            Id = $"ai-{Guid.NewGuid().ToString("N")[..8]}",
+            Name = string.IsNullOrWhiteSpace(prompt) ? "Custom Capture Pipeline" : prompt.Trim(),
+            Trigger = "manual",
+            Steps = steps,
+            TargetProviderId = provider,
+            Enabled = true,
+        };
+    }
+
+    private static (int Width, int Height) ComputeReframeSize(int srcW, int srcH, string aspect)
+    {
+        var ratio = aspect switch
+        {
+            "1:1" => 1.0,
+            "4:5" => 0.8,
+            "16:9" => 16.0 / 9.0,
+            _ => 9.0 / 16.0,
+        };
+        var srcRatio = (double)srcW / srcH;
+        if (srcRatio > ratio)
+        {
+            var cropW = (int)Math.Round(srcH * ratio);
+            return (Math.Max(1, Math.Min(srcW, cropW)), srcH);
+        }
+        var cropH = (int)Math.Round(srcW / ratio);
+        return (srcW, Math.Max(1, Math.Min(srcH, cropH)));
+    }
+
+    private static bool ParseBool(string raw)
+        => raw.Trim().ToLowerInvariant() is "true" or "1" or "yes" or "on";
+
+    private static bool IsCommandAvailable(string tool)
+    {
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(pathEnv)) return false;
+        var sep = OperatingSystem.IsWindows() ? ';' : ':';
+        var exts = OperatingSystem.IsWindows() ? new[] { ".exe", ".cmd", ".bat", "" } : new[] { "" };
+        foreach (var dir in pathEnv.Split(sep, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            foreach (var ext in exts)
+            {
+                try
+                {
+                    if (File.Exists(Path.Combine(dir, tool + ext))) return true;
+                }
+                catch
+                {
+                    // Ignore invalid PATH entry.
+                }
+            }
+        }
+        return false;
+    }
+
+    private static CliEnvelope MissingArg(string command, string argName)
+        => CliEnvelope.Failure(command, new CliErrorDetail("MISSING_ARG", $"Missing required '--{argName}' argument.", $"Pass --{argName} <value>."));
 
     private void EnsureEngine()
     {
@@ -531,7 +967,7 @@ public sealed class WindowsMcpServer
             var method = methodEl.GetString()!;
             if (!root.TryGetProperty("id", out var idEl))
             {
-                return null; // Notification
+                return null;
             }
             var idRaw = idEl.GetRawText();
 

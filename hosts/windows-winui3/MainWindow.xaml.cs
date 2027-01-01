@@ -119,7 +119,7 @@ public sealed partial class MainWindow : Window
             _ = _clipboard.CopyFileDrop([summary.FilePath]);
         }
 
-        if (_settings.OpenInEditorAfterCapture)
+        if (_settings.OpenVideoInEditorAfterRecording)
         {
             _videoStudioView.LoadVideo(summary.FilePath);
             ShowScreen("studio_video");
