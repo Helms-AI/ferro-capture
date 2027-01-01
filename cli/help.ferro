@@ -53,6 +53,35 @@ pub fn help_json() -> str {
     out
 }
 
+// A short overview for language models.
+pub fn llms_card() -> str {
+    let out: str = ""
+    out.push("# ferro-capture CLI & MCP (v${version()})\n")
+    out.push("Local-first screen capture, recording, Vision OCR, PII redaction, 9 OAuth providers, 26 hotkeys, 45 1:1 CLI/MCP verbs.\n")
+    out.push("Core binary: `ferro-capture-core` (distinct from external `ferro` compiler).\n")
+    out.push("\n")
+    out.push("## Discovery\n")
+    out.push("- `ferro-capture help --json` — command/workflow catalog (schema_version: 1)\n")
+    out.push("- `ferro-capture <cmd> --help --json` — args, side_effects & mcp_tool\n")
+    out.push("- `ferro-capture mcp` — stdio JSON-RPC 2.0 server (1:1 with CLI)\n")
+    out.push("\n")
+    out.push("## 45 Commands\n")
+    out.push("- Discovery: `status`, `permissions`, `list-displays`, `list-windows`\n")
+    out.push("- Capture: `capture-region`, `capture-window`, `capture-display`, `capture-wait-for-change`, `capture-assert-visual`, `capture-annotate`\n")
+    out.push("- Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `replay-ask-ai`, `video-reframe`, `video-silence-trim`, `sop-generate`\n")
+    out.push("- Studio: `scroll-stitch`, `studio-export` (`png|png-optimized|webp|heic|jpeg|pdf`)\n")
+    out.push("- Vision/PII: `ocr-extract`, `qr-decode`, `redact-scan-pii`\n")
+    out.push("- Vault: `vault-search`, `vault-semantic-search`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`, `vault-dedupe`, `vault-retention`\n")
+    out.push("- Storage: `storage-list-providers`, `storage-upload` (`--allow-upload`), `storage-queue-status`, `storage-retry-dlq`\n")
+    out.push("- Automation: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`\n")
+    out.push("- Settings & AI: `settings-get`, `settings-set`, `ai-analyze`\n")
+    out.push("\n")
+    out.push("## Policy Gates\n")
+    out.push("- PII redaction ON (`--no-auto-redact-pii` disables). Uploads & mic/camera OFF (`--allow-upload`, `--allow-av`).\n")
+    out.push("- Errors: `{ ok: false, error: { code, message, hint, fix_command, docs_command } }`.")
+    out
+}
+
 test "every_command_is_complete_and_unique" {
     let all: Vec<CommandSpec> = all_commands()
     assert all.len() == 45u64

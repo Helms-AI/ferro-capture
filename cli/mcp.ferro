@@ -16,6 +16,9 @@ pub fn slice_from(s: str, start: u64) -> str {
     out
 }
 
+// find() returns 0 for an empty text, which is not a match.
+pub fn starts_with(s: str, start: str) -> bool { s.len() >= start.len() && s.find(start) == 0u64 }
+
 priv fn reply(id: str, result: str) -> str { "={\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":${result}}" }
 priv fn protocol_error(id: str, code: str, message: str) -> str { "={\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":${code},\"message\":${json_text(message)}}}" }
 
@@ -60,7 +63,7 @@ priv fn count_path(d: json.Document, path: str) -> u64 {
 priv fn has_child(d: json.Document, path: str) -> bool {
     let i: u64 = 0u64
     while i < d.entries.len() {
-        if d.entries[i].path.find("${path}.") == 0u64 { return true }
+        if starts_with(d.entries[i].path, "${path}.") { return true }
         i = i + 1u64
     }
     false
@@ -78,10 +81,22 @@ priv fn id_json(d: json.Document) -> str {
 }
 
 // Spaces replace control bytes, so the text cannot end its field or its line.
-priv fn one_field(s: str) -> str {
+pub fn one_field(s: str) -> str {
     let out: str = ""
     let i: u64 = 0u64
     while i < s.len() { out.push_byte(if s.byte(i) < 32u8 { 32u8 } else { s.byte(i) }); i = i + 1u64 }
+    out
+}
+
+pub fn values_json(values: Vec<Value>) -> str {
+    let out: str = "{"
+    let i: u64 = 0u64
+    while i < values.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("${json_text(values[i].name)}:${json_text(values[i].value)}")
+        i = i + 1u64
+    }
+    out.push("}")
     out
 }
 
@@ -93,15 +108,7 @@ priv fn checked_call(id: str, r: Request) -> str {
         if all[i].name == r.command { tool = all[i].mcp_tool }
         i = i + 1u64
     }
-    let out: str = "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"tools/call\",\"params\":{\"name\":${json_text(tool)},\"arguments\":{"
-    i = 0u64
-    while i < r.values.len() {
-        if i > 0u64 { out.push(",") }
-        out.push("${json_text(r.values[i].name)}:${json_text(r.values[i].value)}")
-        i = i + 1u64
-    }
-    out.push("}}}")
-    out
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"tools/call\",\"params\":{\"name\":${json_text(tool)},\"arguments\":${values_json(r.values)}}}"
 }
 
 priv fn relay_call(id: str, d: json.Document, policy: Policy) -> str {
@@ -113,7 +120,7 @@ priv fn relay_call(id: str, d: json.Document, policy: Policy) -> str {
     let i: u64 = 0u64
     while i < d.entries.len() {
         let path: str = d.entries[i].path
-        if path.find(prefix) == 0u64 {
+        if starts_with(path, prefix) {
             let name: str = slice_from(path, prefix.len())
             if name.find(".") < name.len() { return tool_error(id, tool, Problem { code: "INVALID_ARGUMENT", message: "Arguments must be text, numbers or booleans, not lists or objects.", hint: "Pass structured values as JSON text.", fix_command: "ferro-capture help --json" }) }
             if d.entries[i].quoted || d.entries[i].value != "null" { values.push(Value { name: name, value: d.entries[i].value }) }
