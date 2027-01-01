@@ -19,24 +19,26 @@ public enum HotkeyPreset
 }
 
 /// <summary>
-/// Canonical 23 global hotkey actions matching <c>@ferro/hotkeys@1</c> and macOS <c>HotkeyAction</c> 1:1.
+/// Canonical 25 global hotkey actions matching <c>@ferro/hotkeys@1</c> and macOS <c>HotkeyAction</c> 1:1.
 /// </summary>
 public enum HotkeyAction
 {
-    // Still Capture (6)
+    // Still Capture (7)
     CaptureRegion,
     CaptureWindow,
     CaptureDisplay,
     CaptureScroll,
     RepeatLastRegion,
     SelfTimerCapture,
-    // Video & Replay (6)
+    CaptureRegionImage,
+    // Video & Replay (7)
     RecordVideo,
     RecordGif,
     SaveReplay,
     PauseResumeRecord,
     PresenterDraw,
     ToggleMic,
+    RecordRegionVideo,
     // Tools, OCR & Pins (6)
     AskAiRegion,
     GrabTextOcr,
@@ -115,7 +117,7 @@ public sealed class Win32GlobalHotkeyBackend : IGlobalHotkeyBackend
 }
 
 /// <summary>
-/// Complete <c>@ferro/hotkeys@1</c> registry (all 23 actions, 4 presets, conflict detector)
+/// Complete <c>@ferro/hotkeys@1</c> registry (all 25 actions, 4 presets, conflict detector)
 /// plus Win32 <c>RegisterHotKey</c> backend and full NotifyIcon categorized tray menu builder.
 /// </summary>
 public sealed class HotkeyAndTrayHost
@@ -123,6 +125,7 @@ public sealed class HotkeyAndTrayHost
     private const uint ModAlt = 0x0001;
     private const uint ModControl = 0x0002;
     private const uint ModShift = 0x0004;
+    private const uint ModWin = 0x0008;
     private const uint ModNoRepeat = 0x4000;
 
     private readonly IGlobalHotkeyBackend? _backend;
@@ -146,12 +149,14 @@ public sealed class HotkeyAndTrayHost
         HotkeyAction.CaptureScroll => "capture_scroll",
         HotkeyAction.RepeatLastRegion => "repeat_last_region",
         HotkeyAction.SelfTimerCapture => "self_timer_capture",
+        HotkeyAction.CaptureRegionImage => "capture_region_image",
         HotkeyAction.RecordVideo => "record_video",
         HotkeyAction.RecordGif => "record_gif",
         HotkeyAction.SaveReplay => "save_replay",
         HotkeyAction.PauseResumeRecord => "pause_resume_record",
         HotkeyAction.PresenterDraw => "presenter_draw",
         HotkeyAction.ToggleMic => "toggle_mic",
+        HotkeyAction.RecordRegionVideo => "record_region_video",
         HotkeyAction.AskAiRegion => "ask_ai_region",
         HotkeyAction.GrabTextOcr => "grab_text_ocr",
         HotkeyAction.DecodeQr => "decode_qr",
@@ -248,6 +253,7 @@ public sealed class HotkeyAndTrayHost
             new("still", "Capture Still",
             [
                 new("capture_region", "Capture Region", ShortcutFor(HotkeyAction.CaptureRegion)),
+                new("capture_region_image", "Capture Region to Image Editor", ShortcutFor(HotkeyAction.CaptureRegionImage)),
                 new("capture_window", "Smart Window", ShortcutFor(HotkeyAction.CaptureWindow)),
                 new("capture_display", "Fullscreen / Display", ShortcutFor(HotkeyAction.CaptureDisplay)),
                 new("capture_scroll", "Scrolling 2D Capture", ShortcutFor(HotkeyAction.CaptureScroll)),
@@ -257,6 +263,7 @@ public sealed class HotkeyAndTrayHost
             new("video", "Video & Motion",
             [
                 new("record_video", "Record Video 4K", ShortcutFor(HotkeyAction.RecordVideo)),
+                new("record_region_video", "Record Region Video", ShortcutFor(HotkeyAction.RecordRegionVideo)),
                 new("record_gif", "Record GIF / WebP", ShortcutFor(HotkeyAction.RecordGif)),
                 new("save_replay", $"Save Rolling Replay ({replaySeconds}s)", ShortcutFor(HotkeyAction.SaveReplay)),
                 new("pause_resume_record", "Pause / Resume Recording", ShortcutFor(HotkeyAction.PauseResumeRecord)),
@@ -288,20 +295,22 @@ public sealed class HotkeyAndTrayHost
     {
         var baseList = new List<HotkeyBinding>
         {
-            // Still Capture (6)
+            // Still Capture (7)
             Make(HotkeyAction.CaptureRegion, "Capture Region", HotkeyCategory.Still, "Ctrl+Shift+4", ModControl | ModShift, 0x34),
             Make(HotkeyAction.CaptureWindow, "Smart Window", HotkeyCategory.Still, "Ctrl+Shift+W", ModControl | ModShift, 0x57),
             Make(HotkeyAction.CaptureDisplay, "Fullscreen / Display", HotkeyCategory.Still, "Ctrl+Shift+3", ModControl | ModShift, 0x33),
             Make(HotkeyAction.CaptureScroll, "Scrolling 2D Capture", HotkeyCategory.Still, "Ctrl+Shift+S", ModControl | ModShift, 0x53),
             Make(HotkeyAction.RepeatLastRegion, "Repeat Last Region", HotkeyCategory.Still, "Ctrl+Shift+L", ModControl | ModShift, 0x4C),
             Make(HotkeyAction.SelfTimerCapture, "Self-Timer Capture", HotkeyCategory.Still, "Ctrl+Shift+T", ModControl | ModShift, 0x54),
-            // Video & Replay (6)
+            Make(HotkeyAction.CaptureRegionImage, "Capture Region to Image Editor", HotkeyCategory.Still, "Alt+Win+4", ModAlt | ModWin, 0x34),
+            // Video & Replay (7)
             Make(HotkeyAction.RecordVideo, "Record Video 4K", HotkeyCategory.Video, "Ctrl+Shift+5", ModControl | ModShift, 0x35),
             Make(HotkeyAction.RecordGif, "Record GIF / WebP", HotkeyCategory.Video, "Ctrl+Shift+G", ModControl | ModShift, 0x47),
             Make(HotkeyAction.SaveReplay, "Save Rolling Replay", HotkeyCategory.Video, "Ctrl+Shift+R", ModControl | ModShift, 0x52),
             Make(HotkeyAction.PauseResumeRecord, "Pause / Resume Recording", HotkeyCategory.Video, "Ctrl+Shift+Space", ModControl | ModShift, 0x20),
             Make(HotkeyAction.PresenterDraw, "Presenter Draw & Laser", HotkeyCategory.Video, "Ctrl+Shift+D", ModControl | ModShift, 0x44),
             Make(HotkeyAction.ToggleMic, "Toggle Microphone", HotkeyCategory.Video, "Ctrl+Shift+M", ModControl | ModShift, 0x4D),
+            Make(HotkeyAction.RecordRegionVideo, "Record Region Video", HotkeyCategory.Video, "Alt+Win+5", ModAlt | ModWin, 0x35),
             // Tools, OCR & Pins (6)
             Make(HotkeyAction.AskAiRegion, "Ask AI About Region", HotkeyCategory.Tools, "Ctrl+Shift+A", ModControl | ModShift, 0x41),
             Make(HotkeyAction.GrabTextOcr, "Grab Text (Offline OCR)", HotkeyCategory.Tools, "Ctrl+Shift+O", ModControl | ModShift, 0x4F),

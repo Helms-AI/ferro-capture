@@ -3,9 +3,50 @@ using System.Text.Json.Serialization;
 
 namespace FerroCapture.Windows;
 
+public sealed record LivePrivacyRule(
+    string Id,
+    string Label,
+    string MatchPattern,
+    bool Enabled = true);
+
+public static class LivePrivacyEngine
+{
+    public static readonly IReadOnlyList<LivePrivacyRule> DefaultRules =
+    [
+        new("env-secrets", ".env & API key buffers", ".env", true),
+        new("slack-dms", "Slack DM windows & toasts", "slack", true),
+        new("os-toasts", "Incoming OS notification banners", "notification", true),
+    ];
+
+    public static LivePrivacyRule? ShouldMaskWindow(
+        string title,
+        string ownerName,
+        IReadOnlyList<LivePrivacyRule> rules)
+    {
+        var haystack = $"{ownerName} {title}".ToLowerInvariant();
+        return rules.FirstOrDefault(r =>
+            r.Enabled
+            && !string.IsNullOrWhiteSpace(r.MatchPattern)
+            && haystack.Contains(r.MatchPattern.ToLowerInvariant(), StringComparison.Ordinal));
+    }
+}
+
+public static class QuickShelfPolicy
+{
+    public const int DefaultAutoDismissSeconds = 6;
+    public static readonly IReadOnlyList<int> AllowedAutoDismissSeconds = [3, 5, 6, 10, 15, 30, 0];
+
+    public static int NormalizedAutoDismissSeconds(int seconds)
+        => seconds <= 0 ? 0 : Math.Min(300, seconds);
+
+    public static string DurationLabel(int seconds)
+        => seconds <= 0 ? "Never" : $"{seconds} s";
+}
+
 /// <summary>
 /// Persistent application settings stored atomically at <c>&lt;stateDir&gt;\settings.json</c>.
-/// Mirrors macOS <c>AppSettings</c> keys plus <c>openInEditorAfterCapture</c> and <c>autoCopyVideoToClipboard</c>.
+/// Mirrors macOS <c>AppSettings</c> keys including split editor toggles, Quick Shelf auto-hide,
+/// cursor/sound options, auto-upload, and live privacy rules.
 /// </summary>
 public sealed record WindowsAppSettings
 {
@@ -18,20 +59,28 @@ public sealed record WindowsAppSettings
     public string DefaultImageFormat { get; init; } = "PNG";
     public string DefaultRetinaScale { get; init; } = "2x";
     public bool IncludeWindowShadow { get; init; } = true;
+    public bool IncludeCursorInStillCapture { get; init; } = false;
+    public bool PlayCaptureSound { get; init; } = false;
     public bool AutoCopyToClipboard { get; init; } = true;
-    public bool OpenInEditorAfterCapture { get; init; } = false;
+    public bool OpenInEditorAfterCapture { get; init; } = true;
+    public bool OpenVideoInEditorAfterRecording { get; init; } = true;
+    public bool ShowQuickShelfAfterCapture { get; init; } = true;
+    public int QuickShelfAutoDismissSeconds { get; init; } = QuickShelfPolicy.DefaultAutoDismissSeconds;
+    public bool AutoUploadAfterCapture { get; init; } = false;
     public string FilenameTemplate { get; init; } = "{date}_{time}_{app}.{ext}";
 
     // Video & Audio Defaults
     public string VideoCodec { get; init; } = "H.264 Hardware";
     public string VideoFps { get; init; } = "60 fps";
     public bool SeparateAudioTracks { get; init; } = true;
+    public bool ShowCursorInVideo { get; init; } = true;
     public bool AutoCopyVideoToClipboard { get; init; } = false;
     public bool SystemAudioOn { get; init; } = true;
     public bool MicOn { get; init; } = false;
     public int ReplaySeconds { get; init; } = 60;
     public int CountdownSeconds { get; init; } = 0;
     public bool HideDesktopIcons { get; init; } = false;
+    public IReadOnlyList<LivePrivacyRule> LivePrivacyRules { get; init; } = LivePrivacyEngine.DefaultRules;
 
     // Appearance & Storage
     public string ThemeId { get; init; } = "ferro";
@@ -198,7 +247,11 @@ public sealed class WindowsSettingsStore
         {
             ReplaySeconds = Math.Clamp(settings.ReplaySeconds, 15, 300),
             CountdownSeconds = Math.Clamp(settings.CountdownSeconds, 0, 10),
+            QuickShelfAutoDismissSeconds = QuickShelfPolicy.NormalizedAutoDismissSeconds(settings.QuickShelfAutoDismissSeconds),
             VideoCursorSmoothing = Math.Clamp(settings.VideoCursorSmoothing, 0.0, 1.0),
+            LivePrivacyRules = settings.LivePrivacyRules.Count == 0
+                ? LivePrivacyEngine.DefaultRules
+                : settings.LivePrivacyRules,
         };
         AtomicJsonFile.SaveAtomic(FilePath, clamped);
     }
@@ -304,6 +357,57 @@ public sealed class PipelineStore
 
     public void Save(IEnumerable<PipelineDefinition> pipelines)
         => AtomicJsonFile.SaveAtomic(FilePath, pipelines.ToList());
+}
+
+public sealed record PersistedHotkeyState(
+    string Preset = "ferro",
+    Dictionary<string, string>? Overrides = null);
+
+public sealed class HotkeysStore
+{
+    public string FilePath { get; }
+
+    public HotkeysStore(string? stateDirectory = null)
+    {
+        var dir = string.IsNullOrWhiteSpace(stateDirectory)
+            ? WindowsAppPaths.GetDefaultStateDirectory()
+            : stateDirectory;
+        FilePath = Path.Combine(dir, "hotkeys.json");
+    }
+
+    public PersistedHotkeyState Load()
+        => AtomicJsonFile.LoadOrDefault(FilePath, new PersistedHotkeyState());
+
+    public void Save(PersistedHotkeyState state)
+        => AtomicJsonFile.SaveAtomic(FilePath, state);
+
+    public HotkeyAndTrayHost BuildHost()
+    {
+        var state = Load();
+        var preset = ParsePreset(state.Preset);
+        var host = new HotkeyAndTrayHost(preset);
+        if (state.Overrides is not null)
+        {
+            foreach (var (actionId, shortcut) in state.Overrides)
+            {
+                var binding = host.Bindings.FirstOrDefault(b =>
+                    string.Equals(b.ActionId, actionId, StringComparison.OrdinalIgnoreCase));
+                if (binding is not null)
+                {
+                    host.UpdateBinding(binding.Action, shortcut);
+                }
+            }
+        }
+        return host;
+    }
+
+    public static HotkeyPreset ParsePreset(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "macos" or "macosnative" or "macos_native" => HotkeyPreset.MacosNative,
+        "cleanshot" => HotkeyPreset.CleanShot,
+        "sharex" => HotkeyPreset.ShareX,
+        _ => HotkeyPreset.Ferro,
+    };
 }
 
 public sealed class AuditLogStore

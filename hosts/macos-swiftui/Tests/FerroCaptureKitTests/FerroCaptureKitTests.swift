@@ -8,9 +8,9 @@ final class FerroCaptureKitTests: XCTestCase {
 
     // MARK: - Hotkeys & Full Tray Menu (@ferro/hotkeys@1)
 
-    func testHotkeyRegistryHasAll23ActionsWithZeroDefaultConflicts() {
+    func testHotkeyRegistryHasAll25ActionsWithZeroDefaultConflicts() {
         let registry = HotkeyRegistry()
-        XCTAssertEqual(registry.bindings.count, 23)
+        XCTAssertEqual(registry.bindings.count, 25)
         XCTAssertTrue(registry.detectConflicts().isEmpty, "Default preset must have zero shortcut conflicts")
         XCTAssertNotNil(registry.binding(for: .askAiRegion))
         XCTAssertEqual(registry.binding(for: .askAiRegion)?.displayString, "⇧⌘A")
@@ -341,7 +341,7 @@ final class FerroCaptureKitTests: XCTestCase {
 
     func testHotkeyRebindConflictsAndShortcutRoundTrip() throws {
         var registry = HotkeyRegistry()
-        XCTAssertEqual(registry.bindings.count, 23)
+        XCTAssertEqual(registry.bindings.count, 25)
 
         let parsed = try XCTUnwrap(HotkeyRegistry.parseShortcut("⇧⌘4"))
         let formatted = HotkeyRegistry.formatShortcut(modifiers: parsed.modifiers, keyToken: parsed.keyToken)
@@ -351,13 +351,13 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertTrue(prospectiveConflicts.contains(.captureRegion))
 
         registry.updateBinding(action: .captureWindow, shortcut: "⌃⌥W")
-        XCTAssertEqual(registry.bindings.count, 23)
+        XCTAssertEqual(registry.bindings.count, 25)
         XCTAssertEqual(registry.binding(for: .captureWindow)?.displayString, "⌃⌥W")
         XCTAssertTrue(registry.detectConflicts().isEmpty)
 
         // Reset back to default preset cleanly
         registry.applyPreset(.ferro)
-        XCTAssertEqual(registry.bindings.count, 23)
+        XCTAssertEqual(registry.bindings.count, 25)
         XCTAssertTrue(registry.detectConflicts().isEmpty)
     }
 
@@ -750,6 +750,31 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertFalse(regionArgs.contains("-o"))
         XCTAssertTrue(regionArgs.contains("-R"))
         XCTAssertTrue(regionArgs.contains("10,20,300,200"))
+    }
+
+    func testScreenCaptureArgumentsIncludeCursorAndPlaySoundFlags() {
+        let outURL = URL(fileURLWithPath: "/tmp/test-flags.png")
+
+        let defaults = CaptureEngine.screenCaptureArguments(outputURL: outURL, mode: "display")
+        XCTAssertTrue(defaults.contains("-x"))
+        XCTAssertFalse(defaults.contains("-C"))
+
+        let withCursor = CaptureEngine.screenCaptureArguments(
+            outputURL: outURL,
+            mode: "region",
+            region: "0,0,100,100",
+            includeCursor: true
+        )
+        XCTAssertTrue(withCursor.contains("-x"))
+        XCTAssertTrue(withCursor.contains("-C"))
+
+        let withSound = CaptureEngine.screenCaptureArguments(
+            outputURL: outURL,
+            mode: "display",
+            playSound: true
+        )
+        XCTAssertFalse(withSound.contains("-x"))
+        XCTAssertFalse(withSound.contains("-C"))
     }
 
     func testCaptureDefaultsProcessorFormatsScaleAndTemplate() throws {
@@ -2024,6 +2049,60 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertTrue(legacy.openInEditorAfterCapture)
         XCTAssertTrue(legacy.autoCopyToClipboard)
         XCTAssertTrue(legacy.autoCopyVideoToClipboard)
+    }
+
+    func testAppSettingsIndependentEditorAndNewCaptureOptionsRoundTrip() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-opts-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = AppSettingsStore(stateDirectory: tmpDir)
+        let defaults = store.load()
+        XCTAssertTrue(defaults.openInEditorAfterCapture)
+        XCTAssertTrue(defaults.openVideoInEditorAfterRecording)
+        XCTAssertTrue(defaults.showQuickShelfAfterCapture)
+        XCTAssertEqual(defaults.quickShelfAutoDismissSeconds, 6)
+        XCTAssertFalse(defaults.autoUploadAfterCapture)
+        XCTAssertFalse(defaults.includeCursorInStillCapture)
+        XCTAssertFalse(defaults.playCaptureSound)
+        XCTAssertTrue(defaults.showCursorInVideo)
+
+        var custom = AppSettings.default
+        custom.openInEditorAfterCapture = true
+        custom.openVideoInEditorAfterRecording = false
+        custom.showQuickShelfAfterCapture = false
+        custom.quickShelfAutoDismissSeconds = 10
+        custom.autoUploadAfterCapture = true
+        custom.includeCursorInStillCapture = true
+        custom.playCaptureSound = true
+        custom.showCursorInVideo = false
+        try store.save(custom)
+
+        let reloaded = store.load()
+        XCTAssertTrue(reloaded.openInEditorAfterCapture)
+        XCTAssertFalse(reloaded.openVideoInEditorAfterRecording)
+        XCTAssertFalse(reloaded.showQuickShelfAfterCapture)
+        XCTAssertEqual(reloaded.quickShelfAutoDismissSeconds, 10)
+        XCTAssertTrue(reloaded.autoUploadAfterCapture)
+        XCTAssertTrue(reloaded.includeCursorInStillCapture)
+        XCTAssertTrue(reloaded.playCaptureSound)
+        XCTAssertFalse(reloaded.showCursorInVideo)
+
+        custom.quickShelfAutoDismissSeconds = 0
+        try store.save(custom)
+        XCTAssertEqual(store.load().quickShelfAutoDismissSeconds, 0)
+
+        // Legacy JSON missing openVideoInEditorAfterRecording inherits openInEditorAfterCapture
+        try Data(#"{"openInEditorAfterCapture":false}"#.utf8).write(to: store.fileURL, options: .atomic)
+        let legacyInheritedFalse = store.load()
+        XCTAssertFalse(legacyInheritedFalse.openInEditorAfterCapture)
+        XCTAssertFalse(legacyInheritedFalse.openVideoInEditorAfterRecording)
+        XCTAssertTrue(legacyInheritedFalse.showQuickShelfAfterCapture)
+        XCTAssertEqual(legacyInheritedFalse.quickShelfAutoDismissSeconds, 6)
+        XCTAssertFalse(legacyInheritedFalse.autoUploadAfterCapture)
+        XCTAssertFalse(legacyInheritedFalse.includeCursorInStillCapture)
+        XCTAssertFalse(legacyInheritedFalse.playCaptureSound)
+        XCTAssertTrue(legacyInheritedFalse.showCursorInVideo)
     }
 
     func testDefaultImageEditorServiceTypesRoutingAndStatus() {

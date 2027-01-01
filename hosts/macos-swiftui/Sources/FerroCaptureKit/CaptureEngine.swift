@@ -150,6 +150,65 @@ public enum CaptureEngine {
         listWindows(limit: limit)
     }
 
+    /// Pure testable filter returning IDs of windows matching any enabled `LivePrivacyRule`.
+    public static func matchingPrivacyWindowIDs(
+        windows: [WindowDescriptor],
+        rules: [LivePrivacyRule]
+    ) -> [CGWindowID] {
+        guard rules.contains(where: \.enabled) else { return [] }
+        return windows.compactMap { win in
+            guard LivePrivacyEngine.shouldMaskWindow(title: win.title, ownerName: win.ownerName, rules: rules) != nil else {
+                return nil
+            }
+            return CGWindowID(win.id)
+        }
+    }
+
+    /// Returns on-screen `CGWindowID`s that match active `LivePrivacyRule`s.
+    public static func excludedWindowIDs(for rules: [LivePrivacyRule]) -> [CGWindowID] {
+        guard rules.contains(where: \.enabled) else { return [] }
+        return matchingPrivacyWindowIDs(windows: listWindows(limit: 200), rules: rules)
+    }
+
+    /// Fast 16×16 downsample returning the average/dominant `#rrggbb` color of an image file, or `nil` if unreadable.
+    public static func sampleDominantHex(at url: URL) -> String? {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            return nil
+        }
+        let dim = 16
+        let bytesPerRow = dim * 4
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * dim)
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: &pixels,
+                  width: dim,
+                  height: dim,
+                  bitsPerComponent: 8,
+                  bytesPerRow: bytesPerRow,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dim, height: dim))
+        var totalR: UInt64 = 0
+        var totalG: UInt64 = 0
+        var totalB: UInt64 = 0
+        let count = UInt64(dim * dim)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            totalR += UInt64(pixels[i])
+            totalG += UInt64(pixels[i + 1])
+            totalB += UInt64(pixels[i + 2])
+        }
+        let r = Int((totalR / count) & 0xFF)
+        let g = Int((totalG / count) & 0xFF)
+        let b = Int((totalB / count) & 0xFF)
+        return String(format: "#%02x%02x%02x", r, g, b)
+    }
+
     public static func hasScreenRecordingPermission() -> Bool {
         CGPreflightScreenCaptureAccess()
     }
@@ -158,7 +217,9 @@ public enum CaptureEngine {
     public static func captureRegionToFile(
         rect: CGRect,
         outputURL: URL,
-        includeWindowShadow: Bool = true
+        includeWindowShadow: Bool = true,
+        includeCursor: Bool = false,
+        playSound: Bool = false
     ) throws {
         let std = rect.standardized
         let x = Int(std.origin.x.rounded())
@@ -173,12 +234,18 @@ public enum CaptureEngine {
             outputURL: outputURL,
             mode: "region",
             region: "\(x),\(y),\(w),\(h)",
-            includeWindowShadow: includeWindowShadow
+            includeWindowShadow: includeWindowShadow,
+            includeCursor: includeCursor,
+            playSound: playSound
         )
     }
 
     /// Captures an in-memory Retina snapshot of the specified (or main) display via `ScreenCaptureKit`.
-    public static func captureDisplaySnapshot(displayID: CGDirectDisplayID? = nil) async throws -> CGImage {
+    public static func captureDisplaySnapshot(
+        displayID: CGDirectDisplayID? = nil,
+        includeCursor: Bool = false,
+        excludedWindowNumbers: [CGWindowID] = []
+    ) async throws -> CGImage {
         let targetId = displayID ?? CGMainDisplayID()
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == targetId }) ?? content.displays.first else {
@@ -191,17 +258,23 @@ public enum CaptureEngine {
         let scale = max(1.0, CGDisplayCopyDisplayMode(display.displayID).map {
             $0.width > 0 ? Double($0.pixelWidth) / Double($0.width) : 1.0
         } ?? 1.0)
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let excludedSet = Set(excludedWindowNumbers)
+        let excludedWindows = excludedSet.isEmpty ? [] : content.windows.filter { excludedSet.contains($0.windowID) }
+        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
         let config = SCStreamConfiguration()
         config.width = max(1, Int((Double(display.width) * scale).rounded()))
         config.height = max(1, Int((Double(display.height) * scale).rounded()))
-        config.showsCursor = false
+        config.showsCursor = includeCursor
         config.capturesAudio = false
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
     /// Captures a specific screen-space rectangle directly into a `CGImage` via `ScreenCaptureKit`.
-    public static func captureRegionImage(rect: CGRect) async throws -> CGImage {
+    public static func captureRegionImage(
+        rect: CGRect,
+        includeCursor: Bool = false,
+        excludedWindowNumbers: [CGWindowID] = []
+    ) async throws -> CGImage {
         let std = rect.standardized
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.frame.intersects(std) }) ?? content.displays.first else {
@@ -218,14 +291,58 @@ public enum CaptureEngine {
         let localY = max(0, std.origin.y - display.frame.origin.y)
         let w = max(1, min(Double(display.width) - localX, std.size.width))
         let h = max(1, min(Double(display.height) - localY, std.size.height))
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let excludedSet = Set(excludedWindowNumbers)
+        let excludedWindows = excludedSet.isEmpty ? [] : content.windows.filter { excludedSet.contains($0.windowID) }
+        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
         let config = SCStreamConfiguration()
         config.sourceRect = CGRect(x: localX, y: localY, width: w, height: h)
         config.width = max(1, Int((w * scale).rounded()))
         config.height = max(1, Int((h * scale).rounded()))
-        config.showsCursor = false
+        config.showsCursor = includeCursor
         config.capturesAudio = false
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    /// Captures a single window directly into a `CGImage` via `ScreenCaptureKit`.
+    public static func captureWindowImage(
+        windowID: Int,
+        includeWindowShadow: Bool = true,
+        includeCursor: Bool = false
+    ) async throws -> CGImage {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let targetID = CGWindowID(windowID)
+        guard let scWindow = content.windows.first(where: { $0.windowID == targetID }) else {
+            throw NSError(
+                domain: "FerroCapture.ScreenCapture",
+                code: 404,
+                userInfo: [NSLocalizedDescriptionKey: "Window \(windowID) is no longer available"]
+            )
+        }
+        let matchingDisplay = content.displays.first(where: { $0.frame.intersects(scWindow.frame) }) ?? content.displays.first
+        let scale = matchingDisplay.flatMap { d in
+            CGDisplayCopyDisplayMode(d.displayID).map {
+                $0.width > 0 ? Double($0.pixelWidth) / Double($0.width) : 1.0
+            }
+        } ?? 2.0
+        let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+        let config = SCStreamConfiguration()
+        let widthPoints = max(1.0, Double(scWindow.frame.width))
+        let heightPoints = max(1.0, Double(scWindow.frame.height))
+        config.width = max(1, Int((widthPoints * max(1.0, scale)).rounded()))
+        config.height = max(1, Int((heightPoints * max(1.0, scale)).rounded()))
+        config.showsCursor = includeCursor
+        config.ignoreShadowsSingleWindow = !includeWindowShadow
+        config.capturesAudio = false
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    /// Plays the macOS screenshot shutter sound without spawning `/usr/sbin/screencapture`.
+    @MainActor
+    public static func playShutterSound() {
+        let path = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif"
+        if let sound = NSSound(contentsOfFile: path, byReference: true) {
+            sound.play()
+        }
     }
 
     /// Returns `true` when macOS Finder desktop icons are currently hidden (`CreateDesktop = false`).
@@ -290,9 +407,18 @@ public enum CaptureEngine {
         mode: String,
         region: String? = nil,
         windowId: Int? = nil,
-        includeWindowShadow: Bool = true
+        includeWindowShadow: Bool = true,
+        includeCursor: Bool = false,
+        playSound: Bool = false
     ) -> [String] {
-        var args = ["-x", "-t", "png"]
+        var args: [String] = []
+        if !playSound {
+            args.append("-x")
+        }
+        args.append(contentsOf: ["-t", "png"])
+        if includeCursor {
+            args.append("-C")
+        }
         if mode == "window" && !includeWindowShadow {
             args.append("-o")
         }
@@ -315,7 +441,9 @@ public enum CaptureEngine {
         mode: String,
         region: String? = nil,
         windowId: Int? = nil,
-        includeWindowShadow: Bool = true
+        includeWindowShadow: Bool = true,
+        includeCursor: Bool = false,
+        playSound: Bool = false
     ) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -324,7 +452,9 @@ public enum CaptureEngine {
             mode: mode,
             region: region,
             windowId: windowId,
-            includeWindowShadow: includeWindowShadow
+            includeWindowShadow: includeWindowShadow,
+            includeCursor: includeCursor,
+            playSound: playSound
         )
         try proc.run()
         proc.waitUntilExit()

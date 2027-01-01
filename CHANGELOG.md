@@ -3,6 +3,32 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
+## [0.3.0] - 2026-12-31
+
+### Added
+- **Crosshair Magnifier, 25 Global Hotkeys & Live Recording HUD (PR #31, #32, #33, #35, #36, #38):**
+  - Added mouse-following crosshair region selection with persistent offset magnifier loupe and live modifier preview with Command key-equivalent interception.
+  - Expanded universal `@ferro/hotkeys@1` registry to **25 actions** across all 3 platforms (including dedicated `capture_region_image` and `record_region_video` bindings) and preserved pipeline hotkey registration with compact Settings toolbar layout.
+  - Added live recording frame border, floating stop HUD, menu-bar/top-bar stop controls, and full Capture & Audio Settings controls.
+- **Full-Size Studio Viewers, Instant Clipboard & Quick Shelf Auto-Hide (PR #34, #37, #41):**
+  - Sized Image and Video Studio viewers proportionally full-size with instant clipboard copy on capture.
+  - Fixed Capture Hub bar wrapping and pipeline step clipping; bounded Quick-Access shelf preview with configurable auto-hide timer.
+- **Memory-First `ScreenCaptureKit` Capture Pipeline (PR #40):**
+  - Implemented memory-first `ScreenCaptureKit` capture pipeline with bounded `CaptureMemoryPool` spill cleanup, removing `screencapture` subprocess calls from CLI capture paths.
+- **Live Privacy, Webcam Corners, 37 CLI/MCP Verbs & `replay-save` IPC (PR #43, #44, #45):**
+  - Added Live Privacy exclusions (`SCContentFilter` + Settings and Video Studio toggles), configurable webcam corner positioning, honest `HEIC (Small)` format labeling on macOS (where native WebP encoding is unavailable), and `replay-save` IPC bridge.
+  - Reached exact 1:1 **`37` CLI/MCP verb parity** across macOS (`help --llms` `1,796 B`), Linux (`1,530 B`), and Windows (`1,421 B`).
+  - **Linux (`hosts/linux-gtk4-wayland/`, PR #44):** 25 hotkeys, 37 CLI/MCP verbs, split editor, Quick Shelf auto-hide, Live Privacy, and `29/29` unit tests passing.
+  - **Windows (`hosts/windows-winui3/`, PR #45):** 25 hotkeys, 37 CLI/MCP verbs, Live Privacy, Quick Shelf, `12/12` `.NET 8` xUnit tests passing, and vendored `plugin/runtime/ferro-capture-windows-x86_64.exe` (`473 KB`).
+- **CI Upgrade & Pre-Release Fixes (PR #39, #42, #46):**
+  - Upgraded CI to `ferro-workflows@v1.4.0`, pinned `Ferro v0.5.2` / `ferro-ui@v0.4.0`, and enabled auto-backmerge.
+  - Updated Studio cloud upload (`StudioUploadResolver`) to upload the currently loaded image (indexing external files directly instead of falling back to `vaultEntries.first`), and isolated `testReplaySaveIpcContractRoundTrip` from live running `FerroCapture.app` instances.
+
+### Verified
+- **Test suites:** `164/164` macOS Swift tests (`137` Kit + `18` CLI + `9` ACP), `29/29` Linux host tests, `12/12` Windows `.NET 8` xUnit tests, and `39/39` completeness ratchet checks (`0` gaps).
+- **Live OAuth & media:** Developer ID signed `dist/FerroCapture.app` verified Google Drive & Google Photos OAuth token auto-refresh, Drive upload with share link copied, and Photos upload with `supportsShareLink: false`.
+- **Linux & Windows:** Live Linux (`mass-laptop01`) `29/29` + Xvfb `capture-display` + GTK4 mapped; Windows cross-compiled `ferro-capture-windows-x86_64.exe` (`473 KB`) + `12/12` `dotnet test` on `mass-laptop01`. Native `win11-ide` GUI launch awaits adding `~/.ssh/vm_ed25519.pub` to `administrators_authorized_keys`.
+
 ## [0.2.1] - 2026-12-30
 
 ### Added

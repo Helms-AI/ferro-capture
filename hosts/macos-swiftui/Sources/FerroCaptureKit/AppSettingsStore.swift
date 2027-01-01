@@ -15,15 +15,22 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var defaultImageFormat: String
     public var defaultRetinaScale: String
     public var includeWindowShadow: Bool
+    public var includeCursorInStillCapture: Bool
+    public var playCaptureSound: Bool
     public var openInEditorAfterCapture: Bool
+    public var openVideoInEditorAfterRecording: Bool
     public var autoCopyToClipboard: Bool
     public var autoCopyVideoToClipboard: Bool
+    public var showQuickShelfAfterCapture: Bool
+    public var quickShelfAutoDismissSeconds: Int
+    public var autoUploadAfterCapture: Bool
     public var filenameTemplate: String
 
     // Video & Audio Defaults
     public var videoCodec: String
     public var videoFps: String
     public var separateAudioTracks: Bool
+    public var showCursorInVideo: Bool
     public var systemAudioOn: Bool
     public var micOn: Bool
     public var replaySeconds: Int
@@ -47,6 +54,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var videoWebcamLayout: String
     public var videoExportFormat: String
     public var videoSizeTarget: String
+    public var livePrivacyRules: [LivePrivacyRule]
 
     public static let `default` = AppSettings()
 
@@ -57,13 +65,20 @@ public struct AppSettings: Codable, Sendable, Equatable {
         defaultImageFormat: String = "PNG",
         defaultRetinaScale: String = "2×",
         includeWindowShadow: Bool = true,
+        includeCursorInStillCapture: Bool = false,
+        playCaptureSound: Bool = false,
         openInEditorAfterCapture: Bool = true,
+        openVideoInEditorAfterRecording: Bool = true,
         autoCopyToClipboard: Bool = true,
         autoCopyVideoToClipboard: Bool = true,
+        showQuickShelfAfterCapture: Bool = true,
+        quickShelfAutoDismissSeconds: Int = QuickShelfPolicy.defaultAutoDismissSeconds,
+        autoUploadAfterCapture: Bool = false,
         filenameTemplate: String = "{date}_{time}_{app}.{ext}",
         videoCodec: String = "H.264 Hardware",
         videoFps: String = "60 fps",
         separateAudioTracks: Bool = true,
+        showCursorInVideo: Bool = true,
         systemAudioOn: Bool = true,
         micOn: Bool = true,
         replaySeconds: Int = 60,
@@ -80,7 +95,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         videoCursorSmoothing: Double = 0.78,
         videoWebcamLayout: String = "Circle · Bottom Right",
         videoExportFormat: String = "MP4 · H.264 Hardware",
-        videoSizeTarget: String = "GitHub ≤ 10 MB"
+        videoSizeTarget: String = "GitHub ≤ 10 MB",
+        livePrivacyRules: [LivePrivacyRule] = LivePrivacyEngine.defaultRules
     ) {
         self.launchAtLogin = launchAtLogin
         self.keepInTray = keepInTray
@@ -88,13 +104,20 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.defaultImageFormat = defaultImageFormat
         self.defaultRetinaScale = defaultRetinaScale
         self.includeWindowShadow = includeWindowShadow
+        self.includeCursorInStillCapture = includeCursorInStillCapture
+        self.playCaptureSound = playCaptureSound
         self.openInEditorAfterCapture = openInEditorAfterCapture
+        self.openVideoInEditorAfterRecording = openVideoInEditorAfterRecording
         self.autoCopyToClipboard = autoCopyToClipboard
         self.autoCopyVideoToClipboard = autoCopyVideoToClipboard
+        self.showQuickShelfAfterCapture = showQuickShelfAfterCapture
+        self.quickShelfAutoDismissSeconds = QuickShelfPolicy.normalizedAutoDismissSeconds(quickShelfAutoDismissSeconds)
+        self.autoUploadAfterCapture = autoUploadAfterCapture
         self.filenameTemplate = filenameTemplate
         self.videoCodec = videoCodec
         self.videoFps = videoFps
         self.separateAudioTracks = separateAudioTracks
+        self.showCursorInVideo = showCursorInVideo
         self.systemAudioOn = systemAudioOn
         self.micOn = micOn
         self.replaySeconds = replaySeconds
@@ -112,6 +135,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.videoWebcamLayout = videoWebcamLayout
         self.videoExportFormat = videoExportFormat
         self.videoSizeTarget = videoSizeTarget
+        self.livePrivacyRules = livePrivacyRules
     }
 
     public init(from decoder: Decoder) throws {
@@ -123,13 +147,22 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.defaultImageFormat = try c.decodeIfPresent(String.self, forKey: .defaultImageFormat) ?? d.defaultImageFormat
         self.defaultRetinaScale = try c.decodeIfPresent(String.self, forKey: .defaultRetinaScale) ?? d.defaultRetinaScale
         self.includeWindowShadow = try c.decodeIfPresent(Bool.self, forKey: .includeWindowShadow) ?? d.includeWindowShadow
-        self.openInEditorAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .openInEditorAfterCapture) ?? d.openInEditorAfterCapture
+        self.includeCursorInStillCapture = try c.decodeIfPresent(Bool.self, forKey: .includeCursorInStillCapture) ?? d.includeCursorInStillCapture
+        self.playCaptureSound = try c.decodeIfPresent(Bool.self, forKey: .playCaptureSound) ?? d.playCaptureSound
+        let openImg = try c.decodeIfPresent(Bool.self, forKey: .openInEditorAfterCapture) ?? d.openInEditorAfterCapture
+        self.openInEditorAfterCapture = openImg
+        self.openVideoInEditorAfterRecording = try c.decodeIfPresent(Bool.self, forKey: .openVideoInEditorAfterRecording) ?? openImg
         self.autoCopyToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyToClipboard) ?? d.autoCopyToClipboard
         self.autoCopyVideoToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyVideoToClipboard) ?? d.autoCopyVideoToClipboard
+        self.showQuickShelfAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .showQuickShelfAfterCapture) ?? d.showQuickShelfAfterCapture
+        let rawShelfDismiss = try c.decodeIfPresent(Int.self, forKey: .quickShelfAutoDismissSeconds) ?? d.quickShelfAutoDismissSeconds
+        self.quickShelfAutoDismissSeconds = QuickShelfPolicy.normalizedAutoDismissSeconds(rawShelfDismiss)
+        self.autoUploadAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .autoUploadAfterCapture) ?? d.autoUploadAfterCapture
         self.filenameTemplate = try c.decodeIfPresent(String.self, forKey: .filenameTemplate) ?? d.filenameTemplate
         self.videoCodec = try c.decodeIfPresent(String.self, forKey: .videoCodec) ?? d.videoCodec
         self.videoFps = try c.decodeIfPresent(String.self, forKey: .videoFps) ?? d.videoFps
         self.separateAudioTracks = try c.decodeIfPresent(Bool.self, forKey: .separateAudioTracks) ?? d.separateAudioTracks
+        self.showCursorInVideo = try c.decodeIfPresent(Bool.self, forKey: .showCursorInVideo) ?? d.showCursorInVideo
         self.systemAudioOn = try c.decodeIfPresent(Bool.self, forKey: .systemAudioOn) ?? d.systemAudioOn
         self.micOn = try c.decodeIfPresent(Bool.self, forKey: .micOn) ?? d.micOn
         self.replaySeconds = try c.decodeIfPresent(Int.self, forKey: .replaySeconds) ?? d.replaySeconds
@@ -147,6 +180,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.videoWebcamLayout = try c.decodeIfPresent(String.self, forKey: .videoWebcamLayout) ?? d.videoWebcamLayout
         self.videoExportFormat = try c.decodeIfPresent(String.self, forKey: .videoExportFormat) ?? d.videoExportFormat
         self.videoSizeTarget = try c.decodeIfPresent(String.self, forKey: .videoSizeTarget) ?? d.videoSizeTarget
+        self.livePrivacyRules = try c.decodeIfPresent([LivePrivacyRule].self, forKey: .livePrivacyRules) ?? d.livePrivacyRules
     }
 }
 
@@ -222,6 +256,58 @@ public enum CaptureDefaultsProcessor {
         return 2.0
     }
 
+    /// Memory-first finalization: encodes an in-memory `CGImage` directly to the final Vault path with zero temp files.
+    public static func finalizeImage(
+        _ sourceCG: CGImage,
+        targetDirectory: URL,
+        filenameTemplate: String,
+        appSlug: String,
+        formatLabel: String,
+        retinaScaleLabel: String,
+        sourceBackingScale: Double = 2.0,
+        date: Date = Date(),
+        memoryPool: CaptureMemoryPool = .shared
+    ) throws -> FinalizedCapture {
+        let pooled = memoryPool.store(sourceCG)
+        defer { pooled.release() }
+
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: targetDirectory.path) {
+            try fm.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+        }
+
+        let targetScale = resolveScale(from: retinaScaleLabel)
+        let ratio: Double = (sourceBackingScale > 1.0 && targetScale < sourceBackingScale)
+            ? (targetScale / sourceBackingScale)
+            : 1.0
+
+        let workingCG = scaledImage(sourceCG, ratio: ratio)
+        let format = ImageStudioRenderer.ExportFormat.from(displayLabel: formatLabel)
+        guard let encoded = ImageStudioRenderer.encodeWithMetadata(workingCG, format: format) else {
+            throw NSError(
+                domain: "FerroCapture.CaptureDefaults",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Failed to encode capture as \(formatLabel)"]
+            )
+        }
+        let fileName = LocalVaultStore.formatFilename(
+            template: filenameTemplate,
+            app: appSlug,
+            ext: encoded.fileExtension,
+            date: date
+        )
+        let finalURL = targetDirectory.appendingPathComponent(fileName)
+        try encoded.data.write(to: finalURL, options: .atomic)
+        return FinalizedCapture(
+            finalURL: finalURL,
+            data: encoded.data,
+            width: workingCG.width,
+            height: workingCG.height,
+            fileExtension: encoded.fileExtension,
+            isFallback: encoded.isFallback
+        )
+    }
+
     public static func finalizeCapture(
         tempPNGURL: URL,
         targetDirectory: URL,
@@ -248,39 +334,8 @@ public enum CaptureDefaultsProcessor {
         let ratio: Double = (sourceBackingScale > 1.0 && targetScale < sourceBackingScale)
             ? (targetScale / sourceBackingScale)
             : 1.0
-
-        let workingCG: CGImage
-        let didResize: Bool
-        if ratio < 0.99 {
-            let newW = max(1, Int((Double(sourceCG.width) * ratio).rounded()))
-            let newH = max(1, Int((Double(sourceCG.height) * ratio).rounded()))
-            let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-            if let ctx = CGContext(
-                data: nil,
-                width: newW,
-                height: newH,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) {
-                ctx.interpolationQuality = .high
-                ctx.draw(sourceCG, in: CGRect(x: 0, y: 0, width: newW, height: newH))
-                if let scaled = ctx.makeImage() {
-                    workingCG = scaled
-                    didResize = true
-                } else {
-                    workingCG = sourceCG
-                    didResize = false
-                }
-            } else {
-                workingCG = sourceCG
-                didResize = false
-            }
-        } else {
-            workingCG = sourceCG
-            didResize = false
-        }
+        let workingCG = scaledImage(sourceCG, ratio: ratio)
+        let didResize = (workingCG.width != sourceCG.width || workingCG.height != sourceCG.height)
 
         let format = ImageStudioRenderer.ExportFormat.from(displayLabel: formatLabel)
         let encodedData: Data
@@ -323,6 +378,27 @@ public enum CaptureDefaultsProcessor {
             fileExtension: ext,
             isFallback: isFallback
         )
+    }
+
+    private static func scaledImage(_ sourceCG: CGImage, ratio: Double) -> CGImage {
+        guard ratio < 0.99 else { return sourceCG }
+        let newW = max(1, Int((Double(sourceCG.width) * ratio).rounded()))
+        let newH = max(1, Int((Double(sourceCG.height) * ratio).rounded()))
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: newW,
+            height: newH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return sourceCG
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(sourceCG, in: CGRect(x: 0, y: 0, width: newW, height: newH))
+        return ctx.makeImage() ?? sourceCG
     }
 }
 
@@ -468,6 +544,10 @@ public enum CaptureClipboard {
             if let img = NSImage(contentsOf: url) ?? NSImage(data: data),
                let tiff = img.tiffRepresentation {
                 item.setData(tiff, forType: .tiff)
+                if let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:]) {
+                    item.setData(png, forType: .png)
+                }
             }
             if lowerExt == "gif" {
                 item.setData(data, forType: NSPasteboard.PasteboardType(UTType.gif.identifier))
@@ -484,5 +564,114 @@ public enum CaptureClipboard {
     ) {
         pasteboard.clearContents()
         pasteboard.writeObjects([url.standardizedFileURL as NSURL])
+    }
+}
+
+// MARK: - Webcam Bubble Corner Positioning
+
+public enum WebcamCorner: String, Sendable, Equatable {
+    case bottomRight
+    case bottomLeft
+    case topRight
+    case topLeft
+
+    public static func from(layoutLabel: String) -> WebcamCorner {
+        let lower = layoutLabel.lowercased()
+        let isTop = lower.contains("top")
+        let isLeft = lower.contains("left")
+        switch (isTop, isLeft) {
+        case (true, true): return .topLeft
+        case (true, false): return .topRight
+        case (false, true): return .bottomLeft
+        case (false, false): return .bottomRight
+        }
+    }
+}
+
+// MARK: - Cross-Process Rolling Replay Save IPC Contract
+
+public enum ReplaySaveIpcContract {
+    public static let notificationName = Notification.Name("ai.helms.ferrocapture.saveReplay")
+}
+
+public struct ReplaySaveIpcRequest: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let responsePath: String
+    public let outputPath: String?
+    public let lastSeconds: Double?
+
+    public init(
+        requestId: String,
+        responsePath: String,
+        outputPath: String? = nil,
+        lastSeconds: Double? = nil
+    ) {
+        self.requestId = requestId
+        self.responsePath = responsePath
+        self.outputPath = outputPath
+        self.lastSeconds = lastSeconds
+    }
+}
+
+public struct ReplaySaveIpcResponse: Codable, Sendable, Equatable {
+    public let schemaVersion: Int
+    public let requestId: String
+    public let ok: Bool
+    public let filePath: String?
+    public let byteCount: Int64?
+    public let durationSec: Double?
+    public let width: Int?
+    public let height: Int?
+    public let error: String?
+
+    public init(
+        schemaVersion: Int = 1,
+        requestId: String,
+        ok: Bool,
+        filePath: String? = nil,
+        byteCount: Int64? = nil,
+        durationSec: Double? = nil,
+        width: Int? = nil,
+        height: Int? = nil,
+        error: String? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.requestId = requestId
+        self.ok = ok
+        self.filePath = filePath
+        self.byteCount = byteCount
+        self.durationSec = durationSec
+        self.width = width
+        self.height = height
+        self.error = error
+    }
+}
+
+// MARK: - Studio Active Image Upload Resolver
+
+public enum StudioUploadTarget: Equatable, Sendable {
+    case existingVaultEntry(VaultEntry)
+    case externalFile(URL)
+    case none
+}
+
+public enum StudioUploadResolver {
+    public static func resolve(
+        activeStudioImagePath: String?,
+        vaultEntries: [VaultEntry]
+    ) -> StudioUploadTarget {
+        guard let rawPath = activeStudioImagePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawPath.isEmpty,
+              FileManager.default.fileExists(atPath: rawPath) else {
+            return .none
+        }
+        let activeURL = URL(fileURLWithPath: rawPath).standardizedFileURL
+        if let matched = vaultEntries.first(where: { entry in
+            guard let ep = entry.filePath else { return false }
+            return URL(fileURLWithPath: ep).standardizedFileURL == activeURL
+        }) {
+            return .existingVaultEntry(matched)
+        }
+        return .externalFile(activeURL)
     }
 }

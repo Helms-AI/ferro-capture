@@ -50,16 +50,70 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
         }
     }
 
+    public mutating func clearBinding(action: HotkeyAction) {
+        if let idx = bindings.firstIndex(where: { $0.action == action }) {
+            bindings[idx].displayString = ""
+        } else {
+            bindings.append(HotkeyBinding(action: action, displayString: ""))
+        }
+    }
+
+    public mutating func restore(from profile: PersistedHotkeyProfile) {
+        applyPreset(profile.preset)
+        for binding in profile.bindings {
+            if binding.displayString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                clearBinding(action: binding.action)
+            } else {
+                updateBinding(action: binding.action, shortcut: binding.displayString)
+            }
+        }
+    }
+
     public mutating func applyPreset(_ newPreset: HotkeyPreset) {
         preset = newPreset
         bindings = Self.presetBindings(for: newPreset)
     }
 
+    /// Normalizes a shortcut string into canonical modifier order (`⌃⌥⇧⌘<key>`).
+    /// Returns `nil` when empty; returns trimmed raw text for non-macOS chords (e.g. `Ctrl+Print`).
+    public static func canonicalShortcut(_ displayString: String) -> String? {
+        let trimmed = displayString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let parsed = parseShortcut(trimmed) {
+            return formatShortcut(modifiers: parsed.modifiers, keyToken: parsed.keyToken)
+        }
+        return trimmed
+    }
+
+    /// Bare single-Command OS app shortcuts must stay app-local so global Carbon registration never hijacks other apps.
+    public static func isAppLocalOnlyShortcut(_ displayString: String) -> Bool {
+        guard let parsed = parseShortcut(displayString) else { return false }
+        guard parsed.modifiers == [.command] else { return false }
+        switch parsed.keyToken.uppercased() {
+        case ",", "Q", "W", "H", "M":
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Human-readable advisory when a chord matches a standard macOS system shortcut.
+    public static func knownMacOSSystemShortcutNote(for displayString: String) -> String? {
+        guard let canonical = canonicalShortcut(displayString) else { return nil }
+        switch canonical {
+        case "⇧⌘3", "⇧⌘4", "⇧⌘5", "⌃⇧⌘3", "⌃⇧⌘4":
+            return "macOS Screenshot"
+        case "⇧⌘Q":
+            return "macOS Log Out"
+        default:
+            return nil
+        }
+    }
+
     public func detectConflicts() -> [HotkeyConflict] {
         var grouped: [String: [HotkeyAction]] = [:]
         for b in bindings {
-            let key = b.displayString.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !key.isEmpty else { continue }
+            guard let key = Self.canonicalShortcut(b.displayString) else { continue }
             grouped[key, default: []].append(b.action)
         }
         return grouped
@@ -68,13 +122,63 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
             .sorted { $0.shortcut < $1.shortcut }
     }
 
-    /// Returns any other actions currently bound to `shortcut`.
+    /// Returns any other actions currently bound to the canonical equivalent of `shortcut`.
     public func conflicts(ifSetting action: HotkeyAction, to shortcut: String) -> [HotkeyAction] {
-        let key = shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return [] }
+        guard let key = Self.canonicalShortcut(shortcut) else { return [] }
         return bindings
-            .filter { $0.action != action && $0.displayString.trimmingCharacters(in: .whitespacesAndNewlines) == key }
+            .filter { $0.action != action && Self.canonicalShortcut($0.displayString) == key }
             .map(\.action)
+    }
+
+    /// Detects collisions involving enabled custom pipelines (against built-in actions or other enabled pipelines).
+    /// `"share-safe-capture"` is linked to `.runPipelineSafeShare` when their canonical chords match.
+    public func detectPipelineConflicts(pipelines: [PipelineDefinition]) -> [PipelineHotkeyConflict] {
+        var actionsByKey: [String: [HotkeyAction]] = [:]
+        for b in bindings {
+            guard let key = Self.canonicalShortcut(b.displayString) else { continue }
+            actionsByKey[key, default: []].append(b.action)
+        }
+
+        let safeShareKey = Self.canonicalShortcut(shortcut(for: .runPipelineSafeShare))
+        var pipelinesByKey: [String: [String]] = [:]
+        for pipe in pipelines where pipe.enabled {
+            guard let key = Self.canonicalShortcut(pipe.shortcut) else { continue }
+            if pipe.id == "share-safe-capture", let safeShareKey, key == safeShareKey {
+                continue
+            }
+            pipelinesByKey[key, default: []].append(pipe.id)
+        }
+
+        return pipelinesByKey
+            .compactMap { key, pipeIds -> PipelineHotkeyConflict? in
+                let matchedActions = actionsByKey[key] ?? []
+                guard (matchedActions.count + pipeIds.count) > 1 else { return nil }
+                return PipelineHotkeyConflict(shortcut: key, pipelineIds: pipeIds, actions: matchedActions)
+            }
+            .sorted { $0.shortcut < $1.shortcut }
+    }
+
+    /// Counts distinct actively registered global hotkey slots across built-in actions and custom pipelines,
+    /// avoiding double-counting `"share-safe-capture"` when it mirrors `.runPipelineSafeShare`.
+    public static func countActiveGlobalBindings(
+        actionStates: [HotkeyAction: HotkeyRegistrationState],
+        pipelineStates: [String: HotkeyRegistrationState],
+        pipelines: [PipelineDefinition],
+        safeShareShortcut: String
+    ) -> Int {
+        let activeBuiltIn = actionStates.values.filter(\.isRegistered).count
+        let activePipelines = pipelineStates.values.filter(\.isRegistered).count
+        let safeShareKey = canonicalShortcut(safeShareShortcut)
+        let mirrorsSafeShare = pipelines.contains { pipe in
+            pipe.id == "share-safe-capture" &&
+            pipe.enabled &&
+            safeShareKey != nil &&
+            canonicalShortcut(pipe.shortcut) == safeShareKey
+        }
+        let subtractMirror = mirrorsSafeShare &&
+            actionStates[.runPipelineSafeShare]?.isRegistered == true &&
+            pipelineStates["share-safe-capture"]?.isRegistered == true
+        return max(0, activeBuiltIn + activePipelines - (subtractMirror ? 1 : 0))
     }
 
     /// Parses macOS glyph chords (`⇧⌘4`, `⌃⇧⌘Space`, `⌘,`, `⌥F5`). Returns `nil` for non-macOS chords (e.g. `Ctrl+Print`).
@@ -121,6 +225,12 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
         return out
     }
 
+    /// Formats currently held modifiers as a live key-capture preview (e.g. `"⌘…"`, `"⇧⌘…"`).
+    public static func formatModifierPreview(modifiers: ShortcutModifiers) -> String {
+        guard !modifiers.isEmpty else { return "" }
+        return formatShortcut(modifiers: modifiers, keyToken: "…")
+    }
+
     public func bindings(in category: HotkeyCategory) -> [HotkeyBinding] {
         bindings.filter { $0.action.category == category }
     }
@@ -134,15 +244,38 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
         recentCount: Int,
         screenRecordingGranted: Bool = true
     ) -> [TrayMenuSection] {
+        func nonEmptyShortcut(for action: HotkeyAction) -> String? {
+            let value = shortcut(for: action).trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
+        }
+
         let needsScreenSuffix: String? = screenRecordingGranted ? nil : "Permissions needed"
-        var appItems: [TrayMenuItem] = [
+        var appItems: [TrayMenuItem] = []
+        if isRecording {
+            appItems.append(
+                TrayMenuItem(
+                    id: "stop_recording",
+                    title: "Stop Recording",
+                    shortcut: nonEmptyShortcut(for: .recordVideo),
+                    statusSuffix: "Active"
+                )
+            )
+            appItems.append(
+                TrayMenuItem(
+                    id: "pause_resume_record",
+                    title: "Pause / Resume Recording",
+                    shortcut: nonEmptyShortcut(for: .pauseResumeRecord)
+                )
+            )
+        }
+        appItems.append(
             TrayMenuItem(
                 id: "open_main_app",
                 title: "Open FerroCapture",
-                shortcut: shortcut(for: .openMainApp),
+                shortcut: nonEmptyShortcut(for: .openMainApp),
                 statusSuffix: isRecording ? "Recording" : (screenRecordingGranted ? "Replay \(replaySeconds)s · Ready" : "Permissions needed")
-            ),
-        ]
+            )
+        )
         if !screenRecordingGranted {
             appItems.append(
                 TrayMenuItem(
@@ -157,7 +290,7 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
             TrayMenuItem(id: "save_target", title: "Save Target", statusSuffix: "\(defaultProviderName) ▸"),
             TrayMenuItem(id: "recent_captures", title: "Recent Captures", statusSuffix: "\(recentCount) items ▸"),
             TrayMenuItem(id: "run_pipeline", title: "Run Pipeline", statusSuffix: "▸"),
-            TrayMenuItem(id: "open_vault", title: "Vault", shortcut: shortcut(for: .openVault)),
+            TrayMenuItem(id: "open_vault", title: "Vault", shortcut: nonEmptyShortcut(for: .openVault)),
         ]
         if screenRecordingGranted {
             footerItems.append(
@@ -165,37 +298,39 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
             )
         }
         footerItems.append(contentsOf: [
-            TrayMenuItem(id: "open_settings", title: "Settings", shortcut: shortcut(for: .openSettings)),
+            TrayMenuItem(id: "open_settings", title: "Settings", shortcut: nonEmptyShortcut(for: .openSettings)),
             TrayMenuItem(id: "quit", title: "Quit", shortcut: "⌘Q"),
         ])
 
         return [
             TrayMenuSection(id: "app", heading: "FerroCapture", items: appItems),
             TrayMenuSection(id: "still", heading: "Capture Still", items: [
-                TrayMenuItem(id: "capture_region", title: "Capture Region", shortcut: shortcut(for: .captureRegion), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "capture_window", title: "Smart Window", shortcut: shortcut(for: .captureWindow), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "capture_display", title: "Fullscreen / Display", shortcut: shortcut(for: .captureDisplay), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "capture_scroll", title: "Scrolling 2D Capture", shortcut: shortcut(for: .captureScroll), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "repeat_last_region", title: "Repeat Last Region", shortcut: shortcut(for: .repeatLastRegion), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_region", title: "Capture Region", shortcut: nonEmptyShortcut(for: .captureRegion), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_region_image", title: "Capture Region Image", shortcut: nonEmptyShortcut(for: .captureRegionImage), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_window", title: "Smart Window", shortcut: nonEmptyShortcut(for: .captureWindow), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_display", title: "Fullscreen / Display", shortcut: nonEmptyShortcut(for: .captureDisplay), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_scroll", title: "Scrolling 2D Capture", shortcut: nonEmptyShortcut(for: .captureScroll), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "repeat_last_region", title: "Repeat Last Region", shortcut: nonEmptyShortcut(for: .repeatLastRegion), statusSuffix: needsScreenSuffix),
                 TrayMenuItem(id: "self_timer_capture", title: "Self-Timer Capture", shortcut: "3s / 5s ▸", statusSuffix: needsScreenSuffix),
             ]),
             TrayMenuSection(id: "video", heading: "Video & Motion", items: [
-                TrayMenuItem(id: "record_video", title: "Record Video 4K", shortcut: shortcut(for: .recordVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
-                TrayMenuItem(id: "record_gif", title: "Record GIF / WebP", shortcut: shortcut(for: .recordGif), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "save_replay", title: "Save Rolling Replay (\(replaySeconds)s)", shortcut: shortcut(for: .saveReplay), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "pause_resume_record", title: "Pause / Resume Recording", shortcut: shortcut(for: .pauseResumeRecord)),
-                TrayMenuItem(id: "presenter_draw", title: "Presenter Draw & Laser", shortcut: shortcut(for: .presenterDraw)),
+                TrayMenuItem(id: "record_video", title: "Record Video 4K", shortcut: nonEmptyShortcut(for: .recordVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
+                TrayMenuItem(id: "record_region_video", title: "Record Region Video", shortcut: nonEmptyShortcut(for: .recordRegionVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
+                TrayMenuItem(id: "record_gif", title: "Record GIF / WebP", shortcut: nonEmptyShortcut(for: .recordGif), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "save_replay", title: "Save Rolling Replay (\(replaySeconds)s)", shortcut: nonEmptyShortcut(for: .saveReplay), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "pause_resume_record", title: "Pause / Resume Recording", shortcut: nonEmptyShortcut(for: .pauseResumeRecord)),
+                TrayMenuItem(id: "presenter_draw", title: "Presenter Draw & Laser", shortcut: nonEmptyShortcut(for: .presenterDraw)),
             ]),
             TrayMenuSection(id: "tools", heading: "Tools & Utilities", items: [
-                TrayMenuItem(id: "ask_ai_region", title: "Ask AI About Region", shortcut: shortcut(for: .askAiRegion)),
-                TrayMenuItem(id: "grab_text_ocr", title: "Grab Text (Offline OCR)", shortcut: shortcut(for: .grabTextOcr), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "decode_qr", title: "Decode QR / Barcode", shortcut: shortcut(for: .decodeQr)),
-                TrayMenuItem(id: "pin_clipboard", title: "Pin Clipboard to Screen", shortcut: shortcut(for: .pinClipboard)),
-                TrayMenuItem(id: "ruler_color_picker", title: "Ruler & Color Picker", shortcut: shortcut(for: .rulerColorPicker), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "ask_ai_region", title: "Ask AI About Region", shortcut: nonEmptyShortcut(for: .askAiRegion)),
+                TrayMenuItem(id: "grab_text_ocr", title: "Grab Text (Offline OCR)", shortcut: nonEmptyShortcut(for: .grabTextOcr), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "decode_qr", title: "Decode QR / Barcode", shortcut: nonEmptyShortcut(for: .decodeQr)),
+                TrayMenuItem(id: "pin_clipboard", title: "Pin Clipboard to Screen", shortcut: nonEmptyShortcut(for: .pinClipboard)),
+                TrayMenuItem(id: "ruler_color_picker", title: "Ruler & Color Picker", shortcut: nonEmptyShortcut(for: .rulerColorPicker), statusSuffix: needsScreenSuffix),
                 TrayMenuItem(
                     id: "hide_desktop_icons",
                     title: "Hide Desktop Icons",
-                    shortcut: shortcut(for: .hideDesktopIcons),
+                    shortcut: nonEmptyShortcut(for: .hideDesktopIcons),
                     statusSuffix: hideDesktopIcons ? "On" : "Off"
                 ),
             ]),
@@ -208,12 +343,14 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
         case .ferro:
             return [
                 HotkeyBinding(action: .captureRegion, displayString: "⇧⌘4"),
+                HotkeyBinding(action: .captureRegionImage, displayString: "⌥⌘4"),
                 HotkeyBinding(action: .captureWindow, displayString: "⇧⌘W"),
                 HotkeyBinding(action: .captureDisplay, displayString: "⇧⌘3"),
                 HotkeyBinding(action: .captureScroll, displayString: "⇧⌘S"),
                 HotkeyBinding(action: .repeatLastRegion, displayString: "⇧⌘L"),
                 HotkeyBinding(action: .selfTimerCapture, displayString: "⇧⌘T"),
                 HotkeyBinding(action: .recordVideo, displayString: "⇧⌘5"),
+                HotkeyBinding(action: .recordRegionVideo, displayString: "⌥⌘5"),
                 HotkeyBinding(action: .recordGif, displayString: "⇧⌘G"),
                 HotkeyBinding(action: .saveReplay, displayString: "⇧⌘R"),
                 HotkeyBinding(action: .pauseResumeRecord, displayString: "⇧⌘Space"),

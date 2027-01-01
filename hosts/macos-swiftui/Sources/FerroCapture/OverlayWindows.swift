@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 /// Typed action emitted by the interactive full-screen Region Capture overlay.
 public enum RegionOverlayAction: Sendable, Equatable {
     case capture(rect: CGRect)
+    case window(windowID: Int, rect: CGRect)
     case record(rect: CGRect)
     case gif(rect: CGRect)
     case scrolling(rect: CGRect)
@@ -107,17 +108,50 @@ final class SnapshotPixelBuffer: @unchecked Sendable {
     }
 
     func cropPatch(normalizedX: CGFloat, normalizedY: CGFloat, cols: Int = 19, rows: Int = 13) -> CGImage? {
+        guard cols > 0, rows > 0 else { return nil }
         let cx = min(pixelWidth - 1, max(0, Int((normalizedX * CGFloat(pixelWidth)).rounded(.down))))
         let cy = min(pixelHeight - 1, max(0, Int((normalizedY * CGFloat(pixelHeight)).rounded(.down))))
-        let originX = min(max(0, cx - cols / 2), max(0, pixelWidth - cols))
-        let originY = min(max(0, cy - rows / 2), max(0, pixelHeight - rows))
-        let cropRect = CGRect(
-            x: originX,
-            y: originY,
-            width: min(cols, pixelWidth - originX),
-            height: min(rows, pixelHeight - originY)
-        )
-        return cgImage.cropping(to: cropRect)
+        let wantedX = cx - cols / 2
+        let wantedY = cy - rows / 2
+
+        // Fast path when fully inside image bounds.
+        if wantedX >= 0 && wantedY >= 0 && wantedX + cols <= pixelWidth && wantedY + rows <= pixelHeight {
+            return cgImage.cropping(to: CGRect(x: wantedX, y: wantedY, width: cols, height: rows))
+        }
+
+        // Edge-exact path: pad out-of-bounds pixels with dark canvas so the target pixel stays centered.
+        let srcMinX = max(0, wantedX)
+        let srcMinY = max(0, wantedY)
+        let srcMaxX = min(pixelWidth, wantedX + cols)
+        let srcMaxY = min(pixelHeight, wantedY + rows)
+        let srcW = srcMaxX - srcMinX
+        let srcH = srcMaxY - srcMinY
+        guard srcW > 0, srcH > 0,
+              let cropped = cgImage.cropping(to: CGRect(x: srcMinX, y: srcMinY, width: srcW, height: srcH)) else {
+            return nil
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: cols,
+            height: rows,
+            bitsPerComponent: 8,
+            bytesPerRow: cols * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return cropped
+        }
+        ctx.setFillColor(red: 0.043, green: 0.055, blue: 0.078, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: cols, height: rows))
+        // CGContext uses bottom-left origin; flip destination Y relative to top-left patch coordinates.
+        let dstX = srcMinX - wantedX
+        let dstTopY = srcMinY - wantedY
+        let dstBottomY = rows - dstTopY - srcH
+        ctx.draw(cropped, in: CGRect(x: dstX, y: dstBottomY, width: srcW, height: srcH))
+        return ctx.makeImage() ?? cropped
     }
 }
 
@@ -129,8 +163,14 @@ final class SnapshotPixelBuffer: @unchecked Sendable {
 final class OverlayWindowManager {
     private var pinPanels: [NSPanel] = []
     private var shelfPanel: NSPanel?
+    private var shelfAutoDismissTask: Task<Void, Never>?
+    private var shelfAutoDismissSeconds: Int = QuickShelfPolicy.defaultAutoDismissSeconds
+    private var shelfIsHovered = false
+    private var shelfPopoverOpen = false
     private var regionPanel: NSPanel?
     private var regionKeyMonitor: Any?
+    private var regionMouseMonitor: Any?
+    private var isCrosshairCursorPushed = false
     private var scrollingPanel: NSPanel?
     private var scrollingState: ScrollingHudState?
     private var webcamPanel: NSPanel?
@@ -145,6 +185,9 @@ final class OverlayWindowManager {
     private var rippleDismissTask: Task<Void, Never>?
     private var keystrokePanel: NSPanel?
     private var keystrokeDismissTask: Task<Void, Never>?
+    private var recordingFramePanel: NSPanel?
+    private var recordingControlPanel: NSPanel?
+    private var recordingHudState: RecordingHudState?
     private var countdownPanel: NSPanel?
     private var countdownKeyMonitor: Any?
     private var countdownTask: Task<Void, Never>?
@@ -166,14 +209,36 @@ final class OverlayWindowManager {
         pinPanels.filter(\.isVisible).count
     }
 
+    func activeOverlayWindowNumbers() -> [CGWindowID] {
+        let candidates: [NSPanel?] = [
+            regionPanel,
+            scrollingPanel,
+            webcamPanel,
+            presenterPanel,
+            rulerPanel,
+            ripplePanel,
+            keystrokePanel,
+            recordingFramePanel,
+            recordingControlPanel,
+            countdownPanel,
+            shelfPanel,
+        ]
+        return candidates.compactMap { panel in
+            guard let panel, panel.isVisible, panel.windowNumber > 0 else { return nil }
+            return CGWindowID(panel.windowNumber)
+        }
+    }
+
     // MARK: - Interactive Full-Screen Region Capture Overlay
 
     func showRegionCaptureOverlay(
         theme: UiThemeStyle,
+        mode: RegionOverlayMode = .interactive,
         initialRect: CGRect? = nil,
         screenSnapshot: CGImage? = nil,
         onAction: @escaping @MainActor (RegionOverlayAction) -> Void
     ) {
+        dismissQuickShelf()
         dismissRegionCaptureOverlay()
 
         let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
@@ -188,11 +253,17 @@ final class OverlayWindowManager {
             .map { CGDirectDisplayID($0.uint32Value) } ?? CGMainDisplayID()
         let quartzBounds = CGDisplayBounds(displayID)
         let windows = CaptureEngine.discoverWindows(limit: 40)
+        let initialCursor = RegionSelectionGeometry.cocoaToOverlayPoint(
+            mouseLocation: NSEvent.mouseLocation,
+            screenFrame: screen.frame
+        )
 
         let state = RegionOverlayState(
             screenSize: screen.frame.size,
             quartzOrigin: quartzBounds.origin,
             windows: windows,
+            mode: mode,
+            initialCursor: initialCursor,
             initialRect: initialRect,
             initialSnapshot: screenSnapshot.flatMap { SnapshotPixelBuffer(cgImage: $0) }
         )
@@ -230,6 +301,12 @@ final class OverlayWindowManager {
         regionPanel = panel
 
         installRegionKeyMonitor(state: state, onAction: emit)
+        installRegionMouseMonitor(state: state, screenFrame: screen.frame)
+
+        if !isCrosshairCursorPushed {
+            NSCursor.crosshair.push()
+            isCrosshairCursorPushed = true
+        }
 
         if state.snapshot == nil {
             Task { @MainActor [weak self, weak state] in
@@ -249,14 +326,34 @@ final class OverlayWindowManager {
     }
 
     func dismissRegionCaptureOverlay() {
+        if let monitor = regionMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            regionMouseMonitor = nil
+        }
         if let monitor = regionKeyMonitor {
             NSEvent.removeMonitor(monitor)
             regionKeyMonitor = nil
+        }
+        if isCrosshairCursorPushed {
+            NSCursor.pop()
+            isCrosshairCursorPushed = false
         }
         if let panel = regionPanel {
             panel.orderOut(nil)
             panel.close()
             regionPanel = nil
+        }
+    }
+
+    private func installRegionMouseMonitor(state: RegionOverlayState, screenFrame: CGRect) {
+        regionMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak state] event in
+            guard let state else { return event }
+            let local = RegionSelectionGeometry.cocoaToOverlayPoint(
+                mouseLocation: NSEvent.mouseLocation,
+                screenFrame: screenFrame
+            )
+            state.onHover(at: local)
+            return event
         }
     }
 
@@ -281,11 +378,8 @@ final class OverlayWindowManager {
                 onAction(.colorCopied(formatted: copied.formatted, formats: copied.formats))
                 return nil
             case kVK_Return, kVK_ANSI_KeypadEnter:
-                let rect = state.activeQuartzRect()
-                if rect.width >= 4 && rect.height >= 4 {
-                    onAction(.capture(rect: rect))
-                } else {
-                    onAction(.cancel)
+                if let action = state.confirmAction() {
+                    onAction(action)
                 }
                 return nil
             default:
@@ -360,6 +454,7 @@ final class OverlayWindowManager {
         byteCount: Int = 0,
         summary: String? = nil,
         providers: [StorageProviderDescriptor] = [],
+        autoDismissSeconds: Int = QuickShelfPolicy.defaultAutoDismissSeconds,
         theme: UiThemeStyle,
         onCopy: (() -> Void)? = nil,
         onPin: @escaping () -> Void,
@@ -381,17 +476,21 @@ final class OverlayWindowManager {
             return "Drag to share"
         }()
 
-        let screenOrigin = NSScreen.main?.visibleFrame.origin ?? NSPoint(x: 24, y: 48)
-        let panelWidth: CGFloat = 336
-        let panelHeight: CGFloat = 224
+        let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let visibleFrame = targetScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let targetFrame = QuickShelfPolicy.shelfFrame(in: visibleFrame)
+
+        shelfAutoDismissTask?.cancel()
+        shelfAutoDismissTask = nil
+        shelfAutoDismissSeconds = QuickShelfPolicy.normalizedAutoDismissSeconds(autoDismissSeconds)
+        shelfIsHovered = false
+        shelfPopoverOpen = false
+
         let panel = shelfPanel ?? {
             let p = NSPanel(
-                contentRect: NSRect(
-                    x: screenOrigin.x + 24,
-                    y: screenOrigin.y + 24,
-                    width: panelWidth,
-                    height: panelHeight
-                ),
+                contentRect: targetFrame,
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -400,12 +499,13 @@ final class OverlayWindowManager {
             p.isOpaque = false
             p.backgroundColor = .clear
             p.hasShadow = true
+            p.isMovableByWindowBackground = true
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             p.isReleasedWhenClosed = false
             shelfPanel = p
             return p
         }()
-        panel.setContentSize(NSSize(width: panelWidth, height: panelHeight))
+        panel.setFrame(targetFrame, display: true)
         panel.contentView = NSHostingView(
             rootView: QuickShelfView(
                 fileURL: fileURL,
@@ -421,17 +521,91 @@ final class OverlayWindowManager {
                         Self.defaultCopyToPasteboard(fileURL: fileURL, image: resolvedImage, fallbackText: fileName)
                     }
                 },
-                onPin: onPin,
-                onAnnotate: onAnnotate,
-                onUpload: onUpload,
-                onDismiss: { [weak panel] in panel?.orderOut(nil) }
+                onPin: { [weak self] in
+                    self?.dismissQuickShelf()
+                    onPin()
+                },
+                onAnnotate: { [weak self] in
+                    self?.dismissQuickShelf()
+                    onAnnotate()
+                },
+                onUpload: { [weak self] providerId in
+                    self?.dismissQuickShelf()
+                    onUpload?(providerId)
+                },
+                onHoverChanged: { [weak self] hovering in
+                    self?.updateQuickShelfHover(hovering)
+                },
+                onPopoverChanged: { [weak self] open in
+                    self?.updateQuickShelfPopover(open)
+                },
+                onDismiss: { [weak self] in
+                    self?.dismissQuickShelf()
+                }
             ).environment(\.uiTheme, theme)
         )
         panel.orderFront(nil)
+        scheduleQuickShelfAutoDismiss()
     }
 
     func dismissQuickShelf() {
+        shelfAutoDismissTask?.cancel()
+        shelfAutoDismissTask = nil
+        shelfIsHovered = false
+        shelfPopoverOpen = false
         shelfPanel?.orderOut(nil)
+    }
+
+    private func updateQuickShelfHover(_ hovering: Bool) {
+        shelfIsHovered = hovering
+        if QuickShelfPolicy.shouldAutoDismiss(
+            isHovered: shelfIsHovered,
+            isPopoverOpen: shelfPopoverOpen,
+            autoDismissSeconds: shelfAutoDismissSeconds
+        ) {
+            scheduleQuickShelfAutoDismiss()
+        } else {
+            shelfAutoDismissTask?.cancel()
+            shelfAutoDismissTask = nil
+        }
+    }
+
+    private func updateQuickShelfPopover(_ open: Bool) {
+        shelfPopoverOpen = open
+        if QuickShelfPolicy.shouldAutoDismiss(
+            isHovered: shelfIsHovered,
+            isPopoverOpen: shelfPopoverOpen,
+            autoDismissSeconds: shelfAutoDismissSeconds
+        ) {
+            scheduleQuickShelfAutoDismiss()
+        } else {
+            shelfAutoDismissTask?.cancel()
+            shelfAutoDismissTask = nil
+        }
+    }
+
+    private func scheduleQuickShelfAutoDismiss() {
+        shelfAutoDismissTask?.cancel()
+        guard QuickShelfPolicy.shouldAutoDismiss(
+            isHovered: shelfIsHovered,
+            isPopoverOpen: shelfPopoverOpen,
+            autoDismissSeconds: shelfAutoDismissSeconds
+        ) else {
+            shelfAutoDismissTask = nil
+            return
+        }
+        let delaySeconds = shelfAutoDismissSeconds
+        shelfAutoDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard !Task.isCancelled, let self else { return }
+            if QuickShelfPolicy.shouldAutoDismiss(
+                isHovered: self.shelfIsHovered,
+                isPopoverOpen: self.shelfPopoverOpen,
+                autoDismissSeconds: self.shelfAutoDismissSeconds
+            ) {
+                self.dismissQuickShelf()
+            }
+        }
     }
 
     // MARK: - Floating Interactive Scrolling Capture HUD
@@ -504,7 +678,7 @@ final class OverlayWindowManager {
 
     /// Opens a floating non-activating webcam preview bubble (`"Circle"` or `"Rounded"`).
     /// Passing `"Off"` or lacking camera permission cleanly dismisses without prompting repeatedly.
-    func showWebcamBubble(shape: String, theme: UiThemeStyle) {
+    func showWebcamBubble(shape: String, corner: WebcamCorner = .bottomRight, theme: UiThemeStyle) {
         let normalized = shape.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard normalized == "circle" || normalized == "rounded" else {
             dismissWebcamBubble()
@@ -514,13 +688,13 @@ final class OverlayWindowManager {
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         switch status {
         case .authorized:
-            presentWebcamPanel(isCircle: isCircle, theme: theme)
+            presentWebcamPanel(isCircle: isCircle, corner: corner, theme: theme)
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 Task { @MainActor in
                     guard let self else { return }
                     if granted {
-                        self.presentWebcamPanel(isCircle: isCircle, theme: theme)
+                        self.presentWebcamPanel(isCircle: isCircle, corner: corner, theme: theme)
                     } else {
                         self.dismissWebcamBubble()
                     }
@@ -533,7 +707,27 @@ final class OverlayWindowManager {
         }
     }
 
-    private func presentWebcamPanel(isCircle: Bool, theme: UiThemeStyle) {
+    func repositionWebcamBubble(corner: WebcamCorner) {
+        guard let panel = webcamPanel else { return }
+        let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        panel.setFrameOrigin(Self.webcamOrigin(for: panel.frame.size, in: visible, corner: corner))
+    }
+
+    private static func webcamOrigin(for size: NSSize, in visible: NSRect, corner: WebcamCorner) -> NSPoint {
+        let inset: CGFloat = 24
+        switch corner {
+        case .bottomRight:
+            return NSPoint(x: visible.maxX - size.width - inset, y: visible.minY + inset)
+        case .bottomLeft:
+            return NSPoint(x: visible.minX + inset, y: visible.minY + inset)
+        case .topRight:
+            return NSPoint(x: visible.maxX - size.width - inset, y: visible.maxY - size.height - inset)
+        case .topLeft:
+            return NSPoint(x: visible.minX + inset, y: visible.maxY - size.height - inset)
+        }
+    }
+
+    private func presentWebcamPanel(isCircle: Bool, corner: WebcamCorner, theme: UiThemeStyle) {
         dismissWebcamBubble()
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device) else {
@@ -557,8 +751,9 @@ final class OverlayWindowManager {
 
         let w: CGFloat = isCircle ? 148 : 176
         let h: CGFloat = isCircle ? 148 : 124
+        let size = NSSize(width: w, height: h)
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let rect = NSRect(x: visible.maxX - w - 24, y: visible.minY + 24, width: w, height: h)
+        let rect = NSRect(origin: Self.webcamOrigin(for: size, in: visible, corner: corner), size: size)
 
         let panel = NSPanel(
             contentRect: rect,
@@ -760,6 +955,138 @@ final class OverlayWindowManager {
         }
     }
 
+    /// Shows a click-through crimson recording frame border and a floating, draggable
+    /// Recording Control Bar (`timer · dimensions · Pause/Resume · Stop`).
+    /// Both windows use `sharingType = .none` and return their `CGWindowID`s so
+    /// `ScreenCaptureKit` excludes them from the recorded video stream.
+    func showRecordingOverlays(
+        target: CaptureTarget,
+        theme: UiThemeStyle,
+        onTogglePause: @escaping @MainActor () -> Void,
+        onStop: @escaping @MainActor () -> Void
+    ) -> [CGWindowID] {
+        dismissRecordingFrameOverlays()
+
+        let targetScreen: NSScreen? = {
+            switch target {
+            case .display(let id), .region(_, let id):
+                if let id, let match = NSScreen.screens.first(where: {
+                    let num = ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+                    return num == id
+                }) {
+                    return match
+                }
+            case .window:
+                break
+            }
+            return NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+        }()
+        guard let screen = targetScreen else { return [] }
+
+        let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+            .map { CGDirectDisplayID($0.uint32Value) } ?? CGMainDisplayID()
+        let displayBounds = CGDisplayBounds(displayID)
+        let borderWidth: CGFloat = 3
+        let frameRect = RecordingFrameGeometry.frameOverlayRect(
+            for: target,
+            screenFrame: screen.frame,
+            displayBounds: displayBounds,
+            borderWidth: borderWidth
+        )
+
+        let hudState = RecordingHudState(
+            dimensionLabel: RecordingFrameGeometry.targetDimensionLabel(for: target)
+        )
+        recordingHudState = hudState
+
+        let framePanel = NSPanel(
+            contentRect: frameRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        framePanel.setFrame(frameRect, display: true)
+        framePanel.level = .statusBar
+        framePanel.isOpaque = false
+        framePanel.backgroundColor = .clear
+        framePanel.hasShadow = false
+        framePanel.ignoresMouseEvents = true
+        framePanel.sharingType = .none
+        framePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        framePanel.isReleasedWhenClosed = false
+        framePanel.contentView = NSHostingView(
+            rootView: RecordingFrameOverlayView(state: hudState)
+                .environment(\.uiTheme, theme)
+        )
+        recordingFramePanel = framePanel
+        framePanel.orderFront(nil)
+
+        let barSize = CGSize(width: 316, height: 40)
+        let barOrigin = RecordingFrameGeometry.controlBarOrigin(
+            forFrame: frameRect,
+            barSize: barSize,
+            visibleFrame: screen.visibleFrame,
+            margin: 12
+        )
+        let barRect = CGRect(origin: barOrigin, size: barSize)
+        let controlPanel = NSPanel(
+            contentRect: barRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        controlPanel.setFrame(barRect, display: true)
+        controlPanel.level = .floating
+        controlPanel.isOpaque = false
+        controlPanel.backgroundColor = .clear
+        controlPanel.hasShadow = true
+        controlPanel.isMovableByWindowBackground = true
+        controlPanel.ignoresMouseEvents = false
+        controlPanel.sharingType = .none
+        controlPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        controlPanel.isReleasedWhenClosed = false
+        controlPanel.contentView = NSHostingView(
+            rootView: RecordingControlBarView(
+                state: hudState,
+                onTogglePause: onTogglePause,
+                onStop: onStop
+            )
+            .environment(\.uiTheme, theme)
+        )
+        recordingControlPanel = controlPanel
+        controlPanel.orderFront(nil)
+
+        var excluded: [CGWindowID] = []
+        if framePanel.windowNumber > 0 {
+            excluded.append(CGWindowID(framePanel.windowNumber))
+        }
+        if controlPanel.windowNumber > 0 {
+            excluded.append(CGWindowID(controlPanel.windowNumber))
+        }
+        return excluded
+    }
+
+    func updateRecordingOverlay(elapsedSec: Double, isPaused: Bool) {
+        recordingHudState?.elapsedSec = elapsedSec
+        recordingHudState?.isPaused = isPaused
+    }
+
+    private func dismissRecordingFrameOverlays() {
+        if let panel = recordingFramePanel {
+            panel.orderOut(nil)
+            panel.close()
+            recordingFramePanel = nil
+        }
+        if let panel = recordingControlPanel {
+            panel.orderOut(nil)
+            panel.close()
+            recordingControlPanel = nil
+        }
+        recordingHudState = nil
+    }
+
     func dismissRecordingHuds() {
         rippleDismissTask?.cancel()
         rippleDismissTask = nil
@@ -767,6 +1094,7 @@ final class OverlayWindowManager {
         keystrokeDismissTask?.cancel()
         keystrokeDismissTask = nil
         keystrokePanel?.orderOut(nil)
+        dismissRecordingFrameOverlays()
     }
 
     // MARK: - Floating Countdown HUD (3 → 2 → 1 with Esc Cancel)
@@ -988,76 +1316,100 @@ final class OverlayWindowManager {
     }
 }
 
-// MARK: - Region Capture Overlay State & View (Matches `02-region-capture.png`)
+// MARK: - Region Capture Overlay State & View (Crosshair Aim → Expand → Persistent Offset Loupe)
 
 @Observable
 @MainActor
 private final class RegionOverlayState {
-    enum Handle: CaseIterable {
-        case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
-    }
-
     let screenSize: CGSize
     let quartzOrigin: CGPoint
     let windows: [WindowDescriptor]
+    let mode: RegionOverlayMode
 
+    var machine: RegionSelectionMachine
     var snapshot: SnapshotPixelBuffer?
-    var selection: CGRect
-    var cursorLocation: CGPoint
     var windowSnapEnabled: Bool = false
+    var hoveredWindowID: Int?
     var hoveredWindowLabel: String?
     var colorFormat: ColorCopyFormat = .hex
     var sampledColors: ColorFormats = ColorSpaceConverter.convert(r: 0.11, g: 0.13, b: 0.18)
     var loupePatch: CGImage?
     var copiedBanner: String?
 
-    private var dragMode: DragMode?
-    private var dragStartPoint: CGPoint = .zero
-    private var dragStartRect: CGRect = .zero
-
-    private enum DragMode {
-        case drawNew
-        case move
-        case resize(Handle)
-    }
+    var selection: CGRect? { machine.selection }
+    var phase: RegionSelectionPhase { machine.phase }
+    var cursorLocation: CGPoint { machine.cursorLocation }
 
     init(
         screenSize: CGSize,
         quartzOrigin: CGPoint,
         windows: [WindowDescriptor],
+        mode: RegionOverlayMode = .interactive,
+        initialCursor: CGPoint,
         initialRect: CGRect?,
         initialSnapshot: SnapshotPixelBuffer?
     ) {
         self.screenSize = screenSize
         self.quartzOrigin = quartzOrigin
         self.windows = windows
+        self.mode = mode
         self.snapshot = initialSnapshot
-
-        let resolvedSelection: CGRect
-        if let initialRect {
-            resolvedSelection = initialRect.standardized
-        } else {
-            let w = min(920, screenSize.width * 0.64)
-            let h = min(540, screenSize.height * 0.62)
-            resolvedSelection = CGRect(
-                x: ((screenSize.width - w) * 0.5).rounded(),
-                y: ((screenSize.height - h) * 0.44).rounded(),
-                width: w.rounded(),
-                height: h.rounded()
-            )
+        self.machine = RegionSelectionMachine(
+            screenSize: screenSize,
+            initialCursor: initialCursor,
+            initialRect: initialRect
+        )
+        if mode == .instantWindow {
+            self.windowSnapEnabled = true
+            self.snapToWindow(at: initialCursor)
         }
-        self.selection = resolvedSelection
-        self.cursorLocation = CGPoint(x: resolvedSelection.maxX + 20, y: resolvedSelection.maxY - 20)
         refreshLoupeSample()
     }
 
-    func activeQuartzRect() -> CGRect {
-        let std = selection.standardized
+    func activeQuartzRect() -> CGRect? {
+        guard let sel = machine.activeRect() else { return nil }
         return CGRect(
-            x: (quartzOrigin.x + std.origin.x).rounded(),
-            y: (quartzOrigin.y + std.origin.y).rounded(),
-            width: max(1, std.size.width.rounded()),
-            height: max(1, std.size.height.rounded())
+            x: (quartzOrigin.x + sel.origin.x).rounded(),
+            y: (quartzOrigin.y + sel.origin.y).rounded(),
+            width: max(1, sel.size.width.rounded()),
+            height: max(1, sel.size.height.rounded())
+        )
+    }
+
+    func immediateCompletionAction() -> RegionOverlayAction? {
+        guard mode.autoCompletesOnDragEnd, let rect = activeQuartzRect() else { return nil }
+        switch mode {
+        case .instantRecord:
+            return .record(rect: rect)
+        case .instantWindow:
+            if let wid = hoveredWindowID {
+                return .window(windowID: wid, rect: rect)
+            }
+            return .capture(rect: rect)
+        case .instantImage, .interactive:
+            return .capture(rect: rect)
+        }
+    }
+
+    func confirmAction() -> RegionOverlayAction? {
+        guard let rect = activeQuartzRect() else { return nil }
+        switch mode {
+        case .instantRecord:
+            return .record(rect: rect)
+        case .instantWindow:
+            if let wid = hoveredWindowID {
+                return .window(windowID: wid, rect: rect)
+            }
+            return .capture(rect: rect)
+        case .instantImage, .interactive:
+            return .capture(rect: rect)
+        }
+    }
+
+    func cursorQuartzPoint() -> CGPoint {
+        CGPoint(
+            x: (quartzOrigin.x + cursorLocation.x).rounded(),
+            y: (quartzOrigin.y + cursorLocation.y).rounded()
         )
     }
 
@@ -1066,7 +1418,9 @@ private final class RegionOverlayState {
         if windowSnapEnabled {
             snapToWindow(at: cursorLocation)
         } else {
+            hoveredWindowID = nil
             hoveredWindowLabel = nil
+            machine.clearSelection()
         }
     }
 
@@ -1090,55 +1444,30 @@ private final class RegionOverlayState {
     }
 
     func onHover(at point: CGPoint) {
-        cursorLocation = clampToScreen(point)
+        machine.moveCursor(to: point)
         refreshLoupeSample()
-        if windowSnapEnabled && dragMode == nil {
-            snapToWindow(at: cursorLocation)
+        if windowSnapEnabled, case .dragging = machine.phase {
+            return
+        }
+        if windowSnapEnabled {
+            snapToWindow(at: machine.cursorLocation)
         }
     }
 
     func onDragChanged(start: CGPoint, current: CGPoint) {
-        let clamped = clampToScreen(current)
-        cursorLocation = clamped
+        let wasSelected = machine.phase == .selected
+        machine.dragChanged(start: start, current: current)
         refreshLoupeSample()
-
-        if dragMode == nil {
-            dragStartPoint = clampToScreen(start)
-            dragStartRect = selection
-            if let handle = hitHandle(at: dragStartPoint) {
-                dragMode = .resize(handle)
-            } else if selection.contains(dragStartPoint) {
-                dragMode = .move
-            } else {
-                dragMode = .drawNew
-            }
-        }
-
-        let dx = clamped.x - dragStartPoint.x
-        let dy = clamped.y - dragStartPoint.y
-        switch dragMode {
-        case .drawNew:
-            let rect = CGRect(
-                x: min(dragStartPoint.x, clamped.x),
-                y: min(dragStartPoint.y, clamped.y),
-                width: abs(dx),
-                height: abs(dy)
-            )
-            selection = clampRect(rect)
+        if case .dragging = machine.phase, wasSelected || windowSnapEnabled {
             windowSnapEnabled = false
+            hoveredWindowID = nil
             hoveredWindowLabel = nil
-        case .move:
-            let moved = dragStartRect.offsetBy(dx: dx, dy: dy)
-            selection = clampOrigin(moved)
-        case .resize(let handle):
-            selection = resizeRect(dragStartRect, handle: handle, dx: dx, dy: dy)
-        case nil:
-            break
         }
     }
 
     func onDragEnded() {
-        dragMode = nil
+        machine.dragEnded()
+        refreshLoupeSample()
     }
 
     func refreshLoupeSample() {
@@ -1157,6 +1486,7 @@ private final class RegionOverlayState {
             return frame.contains(CGPoint(x: qx, y: qy))
         }
         guard let match else {
+            hoveredWindowID = nil
             hoveredWindowLabel = nil
             return
         }
@@ -1166,86 +1496,9 @@ private final class RegionOverlayState {
             width: CGFloat(match.width),
             height: CGFloat(match.height)
         )
-        selection = clampRect(localRect)
+        machine.setSnappedSelection(localRect)
+        hoveredWindowID = match.id
         hoveredWindowLabel = match.title.isEmpty ? match.ownerName : "\(match.ownerName) · \(match.title)"
-    }
-
-    private func hitHandle(at point: CGPoint) -> Handle? {
-        let tolerance: CGFloat = 10
-        for handle in Handle.allCases {
-            let hp = handlePoint(for: handle, in: selection)
-            if abs(point.x - hp.x) <= tolerance && abs(point.y - hp.y) <= tolerance {
-                return handle
-            }
-        }
-        return nil
-    }
-
-    func handlePoint(for handle: Handle, in r: CGRect) -> CGPoint {
-        switch handle {
-        case .topLeft: return CGPoint(x: r.minX, y: r.minY)
-        case .top: return CGPoint(x: r.midX, y: r.minY)
-        case .topRight: return CGPoint(x: r.maxX, y: r.minY)
-        case .right: return CGPoint(x: r.maxX, y: r.midY)
-        case .bottomRight: return CGPoint(x: r.maxX, y: r.maxY)
-        case .bottom: return CGPoint(x: r.midX, y: r.maxY)
-        case .bottomLeft: return CGPoint(x: r.minX, y: r.maxY)
-        case .left: return CGPoint(x: r.minX, y: r.midY)
-        }
-    }
-
-    private func resizeRect(_ rect: CGRect, handle: Handle, dx: CGFloat, dy: CGFloat) -> CGRect {
-        var minX = rect.minX
-        var maxX = rect.maxX
-        var minY = rect.minY
-        var maxY = rect.maxY
-        switch handle {
-        case .topLeft: minX += dx; minY += dy
-        case .top: minY += dy
-        case .topRight: maxX += dx; minY += dy
-        case .right: maxX += dx
-        case .bottomRight: maxX += dx; maxY += dy
-        case .bottom: maxY += dy
-        case .bottomLeft: minX += dx; maxY += dy
-        case .left: minX += dx
-        }
-        let minSize: CGFloat = 16
-        if maxX - minX < minSize {
-            if handle == .left || handle == .topLeft || handle == .bottomLeft {
-                minX = maxX - minSize
-            } else {
-                maxX = minX + minSize
-            }
-        }
-        if maxY - minY < minSize {
-            if handle == .top || handle == .topLeft || handle == .topRight {
-                minY = maxY - minSize
-            } else {
-                maxY = minY + minSize
-            }
-        }
-        return clampRect(CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY))
-    }
-
-    private func clampToScreen(_ p: CGPoint) -> CGPoint {
-        CGPoint(
-            x: min(screenSize.width, max(0, p.x)),
-            y: min(screenSize.height, max(0, p.y))
-        )
-    }
-
-    private func clampRect(_ r: CGRect) -> CGRect {
-        let minX = max(0, min(screenSize.width - 1, r.minX))
-        let minY = max(0, min(screenSize.height - 1, r.minY))
-        let maxX = max(minX + 1, min(screenSize.width, r.maxX))
-        let maxY = max(minY + 1, min(screenSize.height, r.maxY))
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-
-    private func clampOrigin(_ r: CGRect) -> CGRect {
-        let x = max(0, min(screenSize.width - r.width, r.origin.x))
-        let y = max(0, min(screenSize.height - r.height, r.origin.y))
-        return CGRect(origin: CGPoint(x: x, y: y), size: r.size)
     }
 }
 
@@ -1254,14 +1507,21 @@ private struct RegionCaptureOverlayView: View {
     let state: RegionOverlayState
     let onAction: @MainActor (RegionOverlayAction) -> Void
 
+    private static let loupeCardSize = CGSize(width: 166, height: 178)
+
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             let sel = state.selection
             let qRect = state.activeQuartzRect()
+            let isAiming = state.phase == .aiming
+            let isDragging: Bool = {
+                if case .dragging = state.phase { return true }
+                return false
+            }()
 
             ZStack(alignment: .topLeading) {
-                // Live display backdrop when available so the cutout shows sharp unblurred screen pixels.
+                // Live display backdrop when available so pixels inside the cutout & loupe stay sharp.
                 if let snapshot = state.snapshot {
                     Image(decorative: snapshot.cgImage, scale: 1.0)
                         .resizable()
@@ -1269,34 +1529,46 @@ private struct RegionCaptureOverlayView: View {
                         .frame(width: size.width, height: size.height)
                 }
 
-                // Dim mask outside the active selection rect (even-odd hole cutout).
+                // Interactive crosshair / expanding region layer.
                 Canvas { context, canvasSize in
-                    var mask = Path()
-                    mask.addRect(CGRect(origin: .zero, size: canvasSize))
-                    mask.addRect(sel)
-                    context.fill(mask, with: .color(Color.black.opacity(0.46)), style: FillStyle(eoFill: true))
+                    if let sel {
+                        // Dim outside the active selection rect (even-odd hole cutout).
+                        var mask = Path()
+                        mask.addRect(CGRect(origin: .zero, size: canvasSize))
+                        mask.addRect(sel)
+                        context.fill(mask, with: .color(Color.black.opacity(0.46)), style: FillStyle(eoFill: true))
 
-                    // Full-span crosshair guidelines aligned to selection edges.
-                    var guides = Path()
-                    guides.move(to: CGPoint(x: sel.minX, y: 0))
-                    guides.addLine(to: CGPoint(x: sel.minX, y: canvasSize.height))
-                    guides.move(to: CGPoint(x: sel.maxX, y: 0))
-                    guides.addLine(to: CGPoint(x: sel.maxX, y: canvasSize.height))
-                    guides.move(to: CGPoint(x: 0, y: sel.minY))
-                    guides.addLine(to: CGPoint(x: canvasSize.width, y: sel.minY))
-                    guides.move(to: CGPoint(x: 0, y: sel.maxY))
-                    guides.addLine(to: CGPoint(x: canvasSize.width, y: sel.maxY))
-                    context.stroke(guides, with: .color(theme.accent.opacity(0.55)), lineWidth: 1)
+                        // Full-span crosshair guidelines aligned to selection edges.
+                        var guides = Path()
+                        guides.move(to: CGPoint(x: sel.minX, y: 0))
+                        guides.addLine(to: CGPoint(x: sel.minX, y: canvasSize.height))
+                        guides.move(to: CGPoint(x: sel.maxX, y: 0))
+                        guides.addLine(to: CGPoint(x: sel.maxX, y: canvasSize.height))
+                        guides.move(to: CGPoint(x: 0, y: sel.minY))
+                        guides.addLine(to: CGPoint(x: canvasSize.width, y: sel.minY))
+                        guides.move(to: CGPoint(x: 0, y: sel.maxY))
+                        guides.addLine(to: CGPoint(x: canvasSize.width, y: sel.maxY))
+                        context.stroke(guides, with: .color(theme.accent.opacity(0.55)), lineWidth: 1)
 
-                    // Crisp selection border.
-                    context.stroke(Path(sel), with: .color(theme.accent), lineWidth: 1.5)
+                        // Crisp selection border.
+                        context.stroke(Path(sel), with: .color(theme.accent), lineWidth: 1.5)
 
-                    // 8 white square resize handles.
-                    for handle in RegionOverlayState.Handle.allCases {
-                        let hp = state.handlePoint(for: handle, in: sel)
-                        let handleRect = CGRect(x: hp.x - 3.5, y: hp.y - 3.5, width: 7, height: 7)
-                        context.fill(Path(handleRect), with: .color(theme.textPrimary))
-                        context.stroke(Path(handleRect), with: .color(theme.accent), lineWidth: 1)
+                        if isDragging {
+                            // Crisp live crosshair accent at the expanding cursor corner.
+                            drawTargetReticle(at: state.cursorLocation, in: &context, canvasSize: canvasSize, fullSpan: false)
+                        } else {
+                            // 8 white square resize handles when locked in .selected.
+                            for handle in RegionResizeHandle.allCases {
+                                let hp = RegionSelectionGeometry.handlePoint(for: handle, in: sel)
+                                let handleRect = CGRect(x: hp.x - 3.5, y: hp.y - 3.5, width: 7, height: 7)
+                                context.fill(Path(handleRect), with: .color(theme.textPrimary))
+                                context.stroke(Path(handleRect), with: .color(theme.accent), lineWidth: 1)
+                            }
+                        }
+                    } else {
+                        // Aiming phase: light scrim + full-screen mouse-following crosshair with open center gap.
+                        context.fill(Path(CGRect(origin: .zero, size: canvasSize)), with: .color(Color.black.opacity(0.24)))
+                        drawTargetReticle(at: state.cursorLocation, in: &context, canvasSize: canvasSize, fullSpan: true)
                     }
                 }
                 .contentShape(Rectangle())
@@ -1307,6 +1579,9 @@ private struct RegionCaptureOverlayView: View {
                         }
                         .onEnded { _ in
                             state.onDragEnded()
+                            if let immediate = state.immediateCompletionAction() {
+                                onAction(immediate)
+                            }
                         }
                 )
                 .onContinuousHover { phase in
@@ -1315,13 +1590,17 @@ private struct RegionCaptureOverlayView: View {
                     }
                 }
 
-                // Top HUD Strip matching `02-region-capture.png`.
+                // Top HUD Strip.
                 HStack(spacing: 12) {
                     HStack(spacing: 8) {
                         Text("FerroCapture")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(theme.textPrimary)
-                        Text(state.windowSnapEnabled ? "Smart Window Snap Active" : "Region Selection Active")
+                        Text(
+                            state.windowSnapEnabled
+                                ? "Smart Window Snap Active"
+                                : (isAiming ? state.mode.topHudSubtitle : "Region Selection Active")
+                        )
                             .font(.system(size: 12))
                             .foregroundStyle(theme.textSecondary)
                     }
@@ -1329,7 +1608,7 @@ private struct RegionCaptureOverlayView: View {
                     Text(
                         state.windowSnapEnabled
                             ? "Space for Freeform · C Copy Color · Esc to Cancel"
-                            : "Press Space for Window · Esc to Cancel"
+                            : "Space Window · C Copy Color · Esc Cancel"
                     )
                     .font(theme.monoFont(11))
                     .foregroundStyle(theme.textSecondary)
@@ -1342,57 +1621,172 @@ private struct RegionCaptureOverlayView: View {
                     Rectangle().fill(theme.borderSubtle.opacity(0.7)).frame(height: 1)
                 }
 
-                // Floating live coordinate & dimension badge above selection rect.
-                dimensionBadge(qRect: qRect)
-                    .position(badgePosition(for: sel, in: size))
-                    .allowsHitTesting(false)
+                // Floating live coordinate & dimension badge above/below active selection rect.
+                if let sel, let qRect {
+                    dimensionBadge(qRect: qRect)
+                        .position(badgePosition(for: sel, in: size))
+                        .animation(nil, value: sel)
+                        .allowsHitTesting(false)
+                }
 
-                // 8× Pixel Magnifier Loupe following cursor (auto-clamped to viewport).
+                // Persistent 8× Pixel Magnifier Loupe positioned strictly outside mouse clearance & selection.
                 magnifierLoupe
-                    .position(loupePosition(near: state.cursorLocation, selection: sel, in: size))
+                    .position(
+                        RegionSelectionGeometry.loupeCenter(
+                            cursor: state.cursorLocation,
+                            selection: sel,
+                            cardSize: Self.loupeCardSize,
+                            screenSize: size,
+                            mouseClearance: 34
+                        )
+                    )
+                    .animation(nil, value: state.cursorLocation)
                     .allowsHitTesting(false)
 
-                // Bottom floating action bar matching `02-region-capture.png`.
+                // Bottom floating strip: minimal aiming hint or full action bar once selected.
                 VStack {
                     Spacer()
-                    HStack(spacing: 6) {
-                        overlayActionButton("Capture", isPrimary: true) {
-                            onAction(.capture(rect: qRect))
+                    if state.phase == .selected, let qRect {
+                        HStack(spacing: 6) {
+                            overlayActionButton("Capture", isPrimary: true) {
+                                onAction(.capture(rect: qRect))
+                            }
+                            overlayActionButton("Record") {
+                                onAction(.record(rect: qRect))
+                            }
+                            overlayActionButton("GIF") {
+                                onAction(.gif(rect: qRect))
+                            }
+                            overlayActionButton("Scrolling") {
+                                onAction(.scrolling(rect: qRect))
+                            }
+                            overlayActionButton("OCR") {
+                                onAction(.ocr(rect: qRect))
+                            }
+                            overlayActionButton("Pin") {
+                                onAction(.pin(rect: qRect))
+                            }
+                            Rectangle()
+                                .fill(theme.borderSubtle)
+                                .frame(width: 1, height: 18)
+                                .padding(.horizontal, 2)
+                            overlayActionButton("Cancel") {
+                                onAction(.cancel)
+                            }
                         }
-                        overlayActionButton("Record") {
-                            onAction(.record(rect: qRect))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                        .padding(.bottom, 22)
+                        .onHover { hovering in
+                            if hovering {
+                                NSCursor.arrow.set()
+                            } else {
+                                NSCursor.crosshair.set()
+                            }
                         }
-                        overlayActionButton("GIF") {
-                            onAction(.gif(rect: qRect))
+                    } else if isAiming {
+                        HStack(spacing: 10) {
+                            Text(state.mode.aimingHintText)
+                                .font(theme.monoFont(11))
+                                .foregroundStyle(theme.textSecondary)
+                            overlayActionButton("Cancel") {
+                                onAction(.cancel)
+                            }
                         }
-                        overlayActionButton("Scrolling") {
-                            onAction(.scrolling(rect: qRect))
-                        }
-                        overlayActionButton("OCR") {
-                            onAction(.ocr(rect: qRect))
-                        }
-                        overlayActionButton("Pin") {
-                            onAction(.pin(rect: qRect))
-                        }
-                        Rectangle()
-                            .fill(theme.borderSubtle)
-                            .frame(width: 1, height: 18)
-                            .padding(.horizontal, 2)
-                        overlayActionButton("Cancel") {
-                            onAction(.cancel)
+                        .padding(.leading, 14)
+                        .padding(.trailing, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.94)))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.4), radius: 12, y: 5)
+                        .padding(.bottom, 22)
+                        .onHover { hovering in
+                            if hovering {
+                                NSCursor.arrow.set()
+                            } else {
+                                NSCursor.crosshair.set()
+                            }
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
-                    .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
-                    .padding(.bottom, 22)
                 }
                 .frame(maxWidth: .infinity)
             }
         }
         .ignoresSafeArea()
+    }
+
+    private func drawTargetReticle(
+        at point: CGPoint,
+        in context: inout GraphicsContext,
+        canvasSize: CGSize,
+        fullSpan: Bool
+    ) {
+        let gap: CGFloat = 6
+        let arm: CGFloat = 18
+
+        var contrastPath = Path()
+        var accentPath = Path()
+
+        let minX = fullSpan ? 0 : max(0, point.x - arm)
+        let maxX = fullSpan ? canvasSize.width : min(canvasSize.width, point.x + arm)
+        let minY = fullSpan ? 0 : max(0, point.y - arm)
+        let maxY = fullSpan ? canvasSize.height : min(canvasSize.height, point.y + arm)
+
+        // Horizontal arms leaving open gap around target pixel.
+        if point.x - gap > minX {
+            contrastPath.move(to: CGPoint(x: minX, y: point.y))
+            contrastPath.addLine(to: CGPoint(x: point.x - gap, y: point.y))
+            accentPath.move(to: CGPoint(x: minX, y: point.y))
+            accentPath.addLine(to: CGPoint(x: point.x - gap, y: point.y))
+        }
+        if point.x + gap < maxX {
+            contrastPath.move(to: CGPoint(x: point.x + gap, y: point.y))
+            contrastPath.addLine(to: CGPoint(x: maxX, y: point.y))
+            accentPath.move(to: CGPoint(x: point.x + gap, y: point.y))
+            accentPath.addLine(to: CGPoint(x: maxX, y: point.y))
+        }
+        // Vertical arms leaving open gap around target pixel.
+        if point.y - gap > minY {
+            contrastPath.move(to: CGPoint(x: point.x, y: minY))
+            contrastPath.addLine(to: CGPoint(x: point.x, y: point.y - gap))
+            accentPath.move(to: CGPoint(x: point.x, y: minY))
+            accentPath.addLine(to: CGPoint(x: point.x, y: point.y - gap))
+        }
+        if point.y + gap < maxY {
+            contrastPath.move(to: CGPoint(x: point.x, y: point.y + gap))
+            contrastPath.addLine(to: CGPoint(x: point.x, y: maxY))
+            accentPath.move(to: CGPoint(x: point.x, y: point.y + gap))
+            accentPath.addLine(to: CGPoint(x: point.x, y: maxY))
+        }
+
+        // Dark/white outer contrast backing so crosshair stays crisp over any background.
+        context.stroke(contrastPath, with: .color(Color.black.opacity(0.65)), lineWidth: 2.5)
+        context.stroke(accentPath, with: .color(theme.accent.opacity(0.95)), lineWidth: 1.0)
+
+        // Small open target corner ticks framing the exact start pixel.
+        let r: CGFloat = gap + 4
+        let t: CGFloat = 4
+        var ticks = Path()
+        ticks.move(to: CGPoint(x: point.x - r, y: point.y - r + t))
+        ticks.addLine(to: CGPoint(x: point.x - r, y: point.y - r))
+        ticks.addLine(to: CGPoint(x: point.x - r + t, y: point.y - r))
+
+        ticks.move(to: CGPoint(x: point.x + r - t, y: point.y - r))
+        ticks.addLine(to: CGPoint(x: point.x + r, y: point.y - r))
+        ticks.addLine(to: CGPoint(x: point.x + r, y: point.y - r + t))
+
+        ticks.move(to: CGPoint(x: point.x + r, y: point.y + r - t))
+        ticks.addLine(to: CGPoint(x: point.x + r, y: point.y + r))
+        ticks.addLine(to: CGPoint(x: point.x + r - t, y: point.y + r))
+
+        ticks.move(to: CGPoint(x: point.x - r + t, y: point.y + r))
+        ticks.addLine(to: CGPoint(x: point.x - r, y: point.y + r))
+        ticks.addLine(to: CGPoint(x: point.x - r, y: point.y + r - t))
+
+        context.stroke(ticks, with: .color(Color.white.opacity(0.9)), lineWidth: 1)
     }
 
     private func dimensionBadge(qRect: CGRect) -> some View {
@@ -1409,12 +1803,13 @@ private struct RegionCaptureOverlayView: View {
     }
 
     private var magnifierLoupe: some View {
-        let loupeW: CGFloat = 152
+        let loupeW: CGFloat = 156
         let previewH: CGFloat = 96
         let activeValue = state.colorFormat.format(state.sampledColors)
         let swatchColor = Color(ferroHex: state.sampledColors.hex)
+        let qPt = state.cursorQuartzPoint()
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 5) {
             ZStack {
                 if let patch = state.loupePatch {
                     Image(decorative: patch, scale: 1.0)
@@ -1425,7 +1820,7 @@ private struct RegionCaptureOverlayView: View {
                     theme.elevated.frame(width: loupeW, height: previewH)
                 }
 
-                // Subtle pixel grid + red center crosshair bands matching mockup.
+                // Subtle pixel grid + red center crosshair bands.
                 Canvas { context, sz in
                     let cols = 19
                     let rows = 13
@@ -1465,6 +1860,16 @@ private struct RegionCaptureOverlayView: View {
             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text("x:\(Int(qPt.x)) y:\(Int(qPt.y))")
+                        .font(theme.monoFont(10))
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("8×")
+                        .font(theme.monoFont(10))
+                        .foregroundStyle(theme.textMuted)
+                }
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2)
                         .fill(swatchColor)
@@ -1473,10 +1878,6 @@ private struct RegionCaptureOverlayView: View {
                     Text(state.sampledColors.hex)
                         .font(theme.monoFont(10.5))
                         .foregroundStyle(theme.textPrimary)
-                    Spacer(minLength: 4)
-                    Text("8×")
-                        .font(theme.monoFont(10))
-                        .foregroundStyle(theme.textMuted)
                 }
                 Text(state.colorFormat == .oklch ? state.sampledColors.oklch : state.sampledColors.rgb)
                     .font(theme.monoFont(10))
@@ -1491,11 +1892,11 @@ private struct RegionCaptureOverlayView: View {
             .padding(.bottom, 2)
         }
         .padding(5)
-        .frame(width: loupeW + 10)
+        .frame(width: Self.loupeCardSize.width, height: Self.loupeCardSize.height)
         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-        .accessibilityLabel("Pixel loupe \(activeValue)")
+        .accessibilityLabel("Pixel loupe \(activeValue) at \(Int(qPt.x)), \(Int(qPt.y))")
     }
 
     private func overlayActionButton(_ title: String, isPrimary: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1519,25 +1920,6 @@ private struct RegionCaptureOverlayView: View {
         let halfW: CGFloat = 155
         let x = min(size.width - halfW - 12, max(halfW + 12, sel.minX + halfW))
         let y: CGFloat = sel.minY > 64 ? sel.minY - 18 : min(size.height - 84, sel.maxY + 18)
-        return CGPoint(x: x, y: y)
-    }
-
-    private func loupePosition(near cursor: CGPoint, selection: CGRect, in size: CGSize) -> CGPoint {
-        let cardW: CGFloat = 162
-        let cardH: CGFloat = 164
-        let pad: CGFloat = 18
-
-        var x = cursor.x + pad + cardW * 0.5
-        if x + cardW * 0.5 > size.width - 12 {
-            x = cursor.x - pad - cardW * 0.5
-        }
-        x = min(size.width - cardW * 0.5 - 12, max(cardW * 0.5 + 12, x))
-
-        var y = cursor.y - cardH * 0.5 - 8
-        if y - cardH * 0.5 < 42 {
-            y = cursor.y + cardH * 0.5 + 16
-        }
-        y = min(size.height - cardH * 0.5 - 76, max(cardH * 0.5 + 42, y))
         return CGPoint(x: x, y: y)
     }
 }
@@ -1616,6 +1998,8 @@ private struct QuickShelfView: View {
     let onPin: () -> Void
     let onAnnotate: () -> Void
     let onUpload: ((StorageProviderId) -> Void)?
+    let onHoverChanged: (Bool) -> Void
+    let onPopoverChanged: (Bool) -> Void
     let onDismiss: () -> Void
 
     @State private var showUploadMenu: Bool = false
@@ -1623,23 +2007,26 @@ private struct QuickShelfView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Draggable live capture preview card.
+            // Strictly bounded preview card so huge/wide images can never push controls off-panel.
             ZStack(alignment: .topTrailing) {
-                Group {
-                    if let thumbnail {
-                        Image(nsImage: thumbnail)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(maxWidth: .infinity, minHeight: 124, maxHeight: 124)
-                            .clipped()
-                    } else {
-                        fallbackThumbnail
+                Color.clear
+                    .frame(width: QuickShelfPolicy.previewSize.width, height: QuickShelfPolicy.previewSize.height)
+                    .background(theme.canvas)
+                    .overlay {
+                        if let thumbnail {
+                            Image(nsImage: thumbnail)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(
+                                    maxWidth: QuickShelfPolicy.previewSize.width,
+                                    maxHeight: QuickShelfPolicy.previewSize.height
+                                )
+                        } else {
+                            fallbackThumbnail
+                        }
                     }
-                }
-                .frame(maxWidth: .infinity, minHeight: 124, maxHeight: 124)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
                 HStack(spacing: 6) {
                     FerroCategoryTag(label: mediaTag)
@@ -1655,6 +2042,8 @@ private struct QuickShelfView: View {
                 }
                 .padding(8)
             }
+            .frame(width: QuickShelfPolicy.previewSize.width, height: QuickShelfPolicy.previewSize.height)
+            .clipped()
             .onDrag { makeDragProvider() }
 
             // Metadata row: filename + drag/size hint.
@@ -1716,10 +2105,21 @@ private struct QuickShelfView: View {
             }
         }
         .padding(12)
-        .frame(width: 336)
+        .frame(
+            width: QuickShelfPolicy.panelSize.width,
+            height: QuickShelfPolicy.panelSize.height,
+            alignment: .topLeading
+        )
         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
         .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+        .onHover { hovering in
+            onHoverChanged(hovering)
+        }
+        .onChange(of: showUploadMenu) { _, open in
+            onPopoverChanged(open)
+        }
     }
 
     private var fallbackThumbnail: some View {
@@ -2317,5 +2717,138 @@ private struct PixelRulerOverlayView: View {
             .frame(maxWidth: .infinity)
         }
         .ignoresSafeArea()
+    }
+}
+
+// MARK: - Live Recording Frame Border & Floating Control Bar
+
+@Observable
+@MainActor
+private final class RecordingHudState {
+    var elapsedSec: Double = 0
+    var isPaused: Bool = false
+    var dimensionLabel: String
+
+    init(dimensionLabel: String) {
+        self.dimensionLabel = dimensionLabel
+    }
+}
+
+private struct RecordingFrameOverlayView: View {
+    @Environment(\.uiTheme) private var theme
+    let state: RecordingHudState
+
+    var body: some View {
+        let strokeColor = state.isPaused ? theme.warning : theme.accent
+        let cornerLen: CGFloat = 18
+        let lineWidth: CGFloat = 2.5
+
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            ZStack {
+                Rectangle()
+                    .strokeBorder(
+                        strokeColor.opacity(state.isPaused ? 0.85 : 0.92),
+                        style: StrokeStyle(
+                            lineWidth: lineWidth,
+                            dash: state.isPaused ? [8, 6] : []
+                        )
+                    )
+
+                // Viewfinder corner brackets reinforcing the exact capture frame
+                Path { p in
+                    let inset = lineWidth / 2
+                    // Top-left
+                    p.move(to: CGPoint(x: inset, y: inset + cornerLen))
+                    p.addLine(to: CGPoint(x: inset, y: inset))
+                    p.addLine(to: CGPoint(x: inset + cornerLen, y: inset))
+                    // Top-right
+                    p.move(to: CGPoint(x: w - inset - cornerLen, y: inset))
+                    p.addLine(to: CGPoint(x: w - inset, y: inset))
+                    p.addLine(to: CGPoint(x: w - inset, y: inset + cornerLen))
+                    // Bottom-left
+                    p.move(to: CGPoint(x: inset, y: h - inset - cornerLen))
+                    p.addLine(to: CGPoint(x: inset, y: h - inset))
+                    p.addLine(to: CGPoint(x: inset + cornerLen, y: h - inset))
+                    // Bottom-right
+                    p.move(to: CGPoint(x: w - inset - cornerLen, y: h - inset))
+                    p.addLine(to: CGPoint(x: w - inset, y: h - inset))
+                    p.addLine(to: CGPoint(x: w - inset, y: h - inset - cornerLen))
+                }
+                .stroke(strokeColor, style: StrokeStyle(lineWidth: 4, lineCap: .square))
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
+private struct RecordingControlBarView: View {
+    @Environment(\.uiTheme) private var theme
+    let state: RecordingHudState
+    let onTogglePause: () -> Void
+    let onStop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.textMuted)
+                .help("Drag to reposition")
+
+            Circle()
+                .fill(state.isPaused ? theme.warning : theme.accent)
+                .frame(width: 8, height: 8)
+
+            Text(RecordingFrameGeometry.formatElapsed(state.elapsedSec))
+                .font(theme.monoFont(12))
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textPrimary)
+                .monospacedDigit()
+                .fixedSize()
+
+            Text(state.isPaused ? "Paused" : state.dimensionLabel)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.textMuted)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            Button(action: onTogglePause) {
+                Text(state.isPaused ? "Resume" : "Pause")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.textPrimary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityIdentifier("recording_hud.pause")
+
+            Button(action: onStop) {
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(theme.accentFg)
+                        .frame(width: 7, height: 7)
+                    Text("Stop")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.accentFg)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.accent))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityIdentifier("recording_hud.stop")
+        }
+        .padding(.horizontal, 12)
+        .frame(width: 316, height: 40)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
     }
 }

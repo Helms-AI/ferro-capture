@@ -1,4 +1,5 @@
 import AppKit
+import FerroCaptureKit
 import SwiftUI
 
 @MainActor
@@ -58,6 +59,9 @@ struct FerroCaptureApp: App {
                         model.onTrayStateChanged = { [weak tray] in
                             tray?.rebuildMenu()
                         }
+                        model.onRecordingTick = { [weak tray] in
+                            tray?.updateStatusButtonForRecordingTick()
+                        }
                         model.onPrepareRelaunch = { [weak tray] in
                             tray?.prepareForTermination()
                         }
@@ -72,6 +76,82 @@ struct FerroCaptureApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1260, height: 780)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    model.navigate("settings_hotkeys")
+                    model.bringMainWindowForward()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+            CommandGroup(replacing: .newItem) {
+                Button("New Region Capture") {
+                    model.triggerCapture(mode: "region")
+                }
+                .keyboardShortcut("n", modifiers: .command)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo Annotation") {
+                    model.undoAnnotation()
+                }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!model.canUndo || model.activeScreen != "studio_image")
+
+                Button("Redo Annotation") {
+                    model.redoAnnotation()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!model.canRedo || model.activeScreen != "studio_image")
+            }
+            CommandGroup(after: .saveItem) {
+                Button("Export Active Studio") {
+                    if model.activeScreen == "studio_image" {
+                        model.exportImageStudio()
+                    } else if model.activeScreen == "studio_video" {
+                        model.exportVideoStudio()
+                    }
+                }
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(
+                    (model.activeScreen == "studio_image" && model.activeStudioImagePath == nil) ||
+                    (model.activeScreen == "studio_video" && model.activeVideoURL == nil) ||
+                    (model.activeScreen != "studio_image" && model.activeScreen != "studio_video")
+                )
+            }
+            CommandMenu("Navigate") {
+                Button("Capture") {
+                    model.navigate("capture_hub")
+                }
+                .keyboardShortcut("1", modifiers: .command)
+
+                Button("Studio") {
+                    model.navigate("studio_image")
+                }
+                .keyboardShortcut("2", modifiers: .command)
+
+                Button("Vault") {
+                    model.navigate("vault")
+                }
+                .keyboardShortcut("3", modifiers: .command)
+
+                Button("Pipelines") {
+                    model.navigate("pipelines")
+                }
+                .keyboardShortcut("4", modifiers: .command)
+
+                Divider()
+
+                Button("AI Studio") {
+                    model.navigate("ai_studio")
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+
+                Button("Privacy & Security") {
+                    model.navigate("settings_security")
+                }
+                .keyboardShortcut(",", modifiers: [.command, .option])
+            }
+        }
     }
 }
 
@@ -262,13 +342,36 @@ struct FerroCaptureRootShell: View {
 
                     Spacer(minLength: 12)
 
-                    // Trailing Utility Cluster: Vault status + ◆ AI + New Capture (always mounted) + Settings
+                    // Trailing Utility Cluster: Vault status / Stop Recording + ◆ AI + New Capture (always mounted) + Settings
                     HStack(spacing: 8) {
-                        FerroStatusLabel(
-                            text: model.isRecording ? "Recording" : "Local · \(model.vaultEntries.count) items",
-                            color: model.isRecording ? theme.accent : theme.success
-                        )
-                        .fixedSize()
+                        if model.isRecording {
+                            Button { model.toggleRecordingState() } label: {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(model.isRecordingPaused ? theme.warning : theme.accent)
+                                        .frame(width: 7, height: 7)
+                                    Text("Stop · \(RecordingFrameGeometry.formatElapsed(model.recordingElapsedSec))")
+                                        .font(theme.monoFont(11.5))
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(theme.textPrimary)
+                                        .monospacedDigit()
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill((model.isRecordingPaused ? theme.warning : theme.accent).opacity(0.16)))
+                                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(model.isRecordingPaused ? theme.warning : theme.accent, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .fixedSize()
+                            .accessibilityLabel("Stop Recording")
+                            .accessibilityIdentifier("topbar.stop_recording")
+                        } else {
+                            FerroStatusLabel(
+                                text: "Local · \(model.vaultEntries.count) items",
+                                color: theme.success
+                            )
+                            .fixedSize()
+                        }
 
                         Button { model.navigate("ai_studio") } label: {
                             HStack(spacing: 5) {
@@ -360,6 +463,7 @@ struct FerroCaptureRootShell: View {
             .background(theme.canvas)
         }
         .background(TitlebarChromeConfigurator(barHeight: 50))
+        .background(HotkeyCaptureOverlayBridge(isActive: model.isCapturingHotkey).frame(width: 0, height: 0))
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $model.isPermissionsSheetPresented) {
             MacPermissionsSheetView(model: model)
@@ -368,6 +472,11 @@ struct FerroCaptureRootShell: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshMacPermissions()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if model.recordingHotkeyAction != nil || model.recordingPipelineHotkeyId != nil {
+                model.cancelHotkeyCapture()
+            }
         }
     }
 

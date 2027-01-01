@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
 import FerroCaptureAcp
 import FerroCaptureKit
@@ -38,11 +39,6 @@ private enum AsyncBridge {
 
 // MARK: - Shared Persisted File Models (Byte-Compatible with GUI)
 
-private struct PersistedHotkeyProfile: Codable, Sendable {
-    let preset: HotkeyPreset
-    let bindings: [HotkeyBinding]
-}
-
 private struct PersistedUploadQueueState: Codable, Sendable {
     var completedDigests: [String]
     var receipts: [UploadReceipt]
@@ -69,6 +65,7 @@ struct RecordingSessionControl: Codable, Sendable {
 
 public final class CommandDispatcher: @unchecked Sendable {
     public let vault: LocalVaultStore
+    public let settingsStore: AppSettingsStore
     public let policyGuard: McpPolicyGuard
     public let recorder: ScreenRecorderCoordinator
     public let uploadService: StorageUploadService
@@ -90,6 +87,7 @@ public final class CommandDispatcher: @unchecked Sendable {
     ) throws {
         let store = try LocalVaultStore(rootDirectory: vaultRoot)
         self.vault = store
+        self.settingsStore = AppSettingsStore(stateDirectory: store.rootDirectory)
         self.policyGuard = McpPolicyGuard(policy: policy, stateDirectory: store.rootDirectory)
         self.recorder = ScreenRecorderCoordinator()
         self.permissionProbe = permissionProbe
@@ -277,7 +275,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             let currentHotkeys = refreshHotkeys()
             let recording = currentRecordingStatus().isRecording
             let dto = StatusDTO(
-                version: "0.2.1",
+                version: "0.3.0",
                 coreBinary: "ferro-capture-core",
                 vaultCount: vault.allEntries().count,
                 storageProvidersEnabled: StorageProviderCatalog.defaultProviders(isAppleOS: true).count,
@@ -316,23 +314,27 @@ public final class CommandDispatcher: @unchecked Sendable {
                 return blocked
             }
             let mode = cmd.replacingOccurrences(of: "capture-", with: "")
-            let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
-                LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: mode, ext: "png")
-            )
+            let requestedOut = args["out"].map { URL(fileURLWithPath: $0) }
             do {
                 let wid = arg(args, "window-id", "window_id").flatMap(Int.init)
-                try CaptureEngine.runScreenCapture(outputURL: outURL, mode: mode, region: args["region"], windowId: wid)
-                let dims = CaptureEngine.imageDimensions(at: outURL)
-                let bytes = Self.fileByteCount(at: outURL)
-                let ocr = (try? CaptureEngine.extractText(fromImageURL: outURL)) ?? ""
+                let displayId = args["display"].flatMap(UInt32.init)
+                let finalized = try captureStillImageViaScreenCaptureKit(
+                    mode: mode,
+                    region: args["region"],
+                    windowId: wid,
+                    displayId: displayId,
+                    explicitOutputURL: requestedOut,
+                    appSlug: mode
+                )
+                let ocr = (try? CaptureEngine.extractText(fromImageURL: finalized.finalURL)) ?? ""
                 let cleanOcr = policyGuard.policy.autoRedactPii ? PiiScanner.scan(text: ocr).redactedText : ocr
                 let entry = try vault.recordEntry(
-                    fileName: outURL.lastPathComponent,
-                    filePath: outURL.path,
+                    fileName: finalized.finalURL.lastPathComponent,
+                    filePath: finalized.finalURL.path,
                     mediaType: .image,
-                    width: dims?.width ?? 0,
-                    height: dims?.height ?? 0,
-                    byteCount: bytes,
+                    width: finalized.width,
+                    height: finalized.height,
+                    byteCount: finalized.data.count,
                     appName: "FerroCapture",
                     ocrText: cleanOcr,
                     providerId: .local
@@ -369,11 +371,13 @@ public final class CommandDispatcher: @unchecked Sendable {
             return handleVideoSilenceTrim(cmd: cmd, args: args)
 
         case "video-reframe":
-            let w = args["width"].flatMap(Int.init) ?? 3840
-            let h = args["height"].flatMap(Int.init) ?? 2160
-            let aspect = args["aspect"] == "1:1" ? 1.0 : (9.0 / 16.0)
-            let crop = DynamicReframer.cropRect(sourceWidth: w, sourceHeight: h, targetAspect: aspect, focusX: 0.65, focusY: 0.5)
-            return CliEnvelope.success(command: cmd, encodable: crop)
+            return handleVideoReframe(cmd: cmd, args: args)
+
+        case "settings-get":
+            return handleSettingsGet(cmd: cmd, args: args)
+
+        case "settings-set":
+            return handleSettingsSet(cmd: cmd, args: args)
 
         case "vault-sessions":
             return CliEnvelope.success(command: cmd, encodable: VaultAnalyticsEngine.groupSessions(entries: vault.allEntries()))
@@ -519,13 +523,19 @@ public final class CommandDispatcher: @unchecked Sendable {
             guard let actionRaw = args["action"], let action = HotkeyAction(rawValue: actionRaw) else {
                 return missingArg(cmd: cmd, arg: "action")
             }
-            guard let shortcut = args["shortcut"], !shortcut.isEmpty else {
+            let clearRequested = args["clear"]?.lowercased() == "true"
+            let providedShortcut = args["shortcut"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clearRequested && providedShortcut == nil {
                 return missingArg(cmd: cmd, arg: "shortcut")
             }
             struct UpdatedDTO: Codable { let binding: HotkeyBinding?; let conflicts: [HotkeyConflict] }
             let dto = lock.withLock { () -> UpdatedDTO in
                 hotkeys = Self.loadHotkeys(from: hotkeysURL)
-                hotkeys.updateBinding(action: action, shortcut: shortcut)
+                if clearRequested || (providedShortcut?.isEmpty == true) {
+                    hotkeys.clearBinding(action: action)
+                } else if let shortcut = providedShortcut {
+                    hotkeys.updateBinding(action: action, shortcut: shortcut)
+                }
                 Self.saveHotkeys(hotkeys, to: hotkeysURL)
                 return UpdatedDTO(binding: hotkeys.binding(for: action), conflicts: hotkeys.detectConflicts())
             }
@@ -1076,14 +1086,91 @@ public final class CommandDispatcher: @unchecked Sendable {
             }
             indexRecordingInVault(result)
             return CliEnvelope.success(command: cmd, encodable: result)
-        } catch {
+        } catch let localError {
+            let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.helms.ferrocapture")
+            if !runningApps.isEmpty {
+                let ipcResult = Self.sendReplaySaveIpc(
+                    outputPath: outURL.path,
+                    lastSeconds: lastSeconds,
+                    timeoutSec: 5.0
+                )
+                if let resp = ipcResult {
+                    if resp.ok, let savedPath = resp.filePath, !savedPath.isEmpty {
+                        let savedURL = URL(fileURLWithPath: savedPath)
+                        let result = RecordingResult(
+                            fileURL: savedURL,
+                            durationSec: resp.durationSec ?? 0,
+                            byteCount: resp.byteCount ?? Int64(Self.fileByteCount(at: savedURL)),
+                            codec: codec.rawValue,
+                            width: resp.width ?? 0,
+                            height: resp.height ?? 0,
+                            fps: 60,
+                            hasSystemAudio: false,
+                            hasMicrophone: false
+                        )
+                        indexRecordingInVault(result)
+                        return CliEnvelope.success(command: cmd, encodable: result)
+                    }
+                    return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                        code: "REPLAY_SAVE_FAILED",
+                        message: safeMessage(resp.error ?? "Running FerroCapture.app failed to save replay buffer."),
+                        hint: "Ensure rolling replay monitoring is active in FerroCapture.app (Settings -> Capture & Audio).",
+                        fixCommand: "ferro-capture record-status --json"
+                    ))
+                }
+            }
             return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
                 code: "REPLAY_SAVE_FAILED",
-                message: safeMessage(error.localizedDescription),
-                hint: "Ensure the rolling replay buffer contains encoded frames (start recording or replay monitoring first).",
+                message: safeMessage(localError.localizedDescription),
+                hint: "Start FerroCapture.app with rolling replay active, or start a recording with `ferro-capture record-start`.",
                 fixCommand: "ferro-capture record-status --json"
             ))
         }
+    }
+
+    static func sendReplaySaveIpc(
+        outputPath: String?,
+        lastSeconds: Double?,
+        timeoutSec: TimeInterval = 5.0,
+        notificationName: Notification.Name = ReplaySaveIpcContract.notificationName
+    ) -> ReplaySaveIpcResponse? {
+        let reqId = UUID().uuidString
+        let tmpDir = FileManager.default.temporaryDirectory
+        let reqURL = tmpDir.appendingPathComponent("fc-replay-req-\(reqId).json")
+        let respURL = tmpDir.appendingPathComponent("fc-replay-resp-\(reqId).json")
+        defer {
+            try? FileManager.default.removeItem(at: reqURL)
+            try? FileManager.default.removeItem(at: respURL)
+        }
+        let req = ReplaySaveIpcRequest(
+            requestId: reqId,
+            responsePath: respURL.path,
+            outputPath: outputPath,
+            lastSeconds: lastSeconds
+        )
+        guard let reqData = try? JSONEncoder().encode(req),
+              (try? reqData.write(to: reqURL, options: .atomic)) != nil else {
+            return nil
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            notificationName,
+            object: reqURL.path,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        let deadline = Date().addingTimeInterval(max(0.1, timeoutSec))
+        while Date() < deadline {
+            if FileManager.default.fileExists(atPath: respURL.path),
+               let data = try? Data(contentsOf: respURL),
+               let decoded = try? JSONDecoder().decode(ReplaySaveIpcResponse.self, from: data),
+               decoded.requestId == reqId {
+                return decoded
+            }
+            if !RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05)) {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+        return nil
     }
 
     private func currentRecordingStatus() -> RecordingStatus {
@@ -1163,6 +1250,8 @@ public final class CommandDispatcher: @unchecked Sendable {
 
         let width = args["width"].flatMap(Int.init) ?? defaultWidth
         let height = args["height"].flatMap(Int.init) ?? defaultHeight
+        let settings = settingsStore.load()
+        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
 
         let config = RecorderConfig(
             width: width,
@@ -1173,7 +1262,8 @@ public final class CommandDispatcher: @unchecked Sendable {
             captureMic: mic,
             target: target,
             replayWindow: replayWindow,
-            showCursor: showCursor
+            showCursor: showCursor,
+            excludedWindowIDs: excludedIDs
         ).validated()
 
         let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
@@ -1466,13 +1556,19 @@ public final class CommandDispatcher: @unchecked Sendable {
                     continue
                 }
                 let mode = lower.contains("window") ? "window" : (lower.contains("display") ? "display" : "region")
-                let outURL = vault.rootDirectory.appendingPathComponent(
-                    LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: pipe.id, ext: "png")
-                )
                 do {
-                    try CaptureEngine.runScreenCapture(outputURL: outURL, mode: mode, region: args["region"])
-                    activeImageURL = outURL
-                    outcomes.append(StepOutcome(step: step, status: "ok", detail: "Captured \(outURL.lastPathComponent)"))
+                    let wid = arg(args, "window-id", "window_id").flatMap(Int.init)
+                    let displayId = args["display"].flatMap(UInt32.init)
+                    let finalized = try captureStillImageViaScreenCaptureKit(
+                        mode: mode,
+                        region: args["region"],
+                        windowId: wid,
+                        displayId: displayId,
+                        explicitOutputURL: nil,
+                        appSlug: pipe.id
+                    )
+                    activeImageURL = finalized.finalURL
+                    outcomes.append(StepOutcome(step: step, status: "ok", detail: "Captured \(finalized.finalURL.lastPathComponent)"))
                 } catch {
                     outcomes.append(StepOutcome(step: step, status: "failed", detail: safeMessage(error.localizedDescription)))
                     return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
@@ -1616,41 +1712,534 @@ public final class CommandDispatcher: @unchecked Sendable {
             let proposals: [FerroCaptureProposal]
         }
 
-        do {
-            let response = try AsyncBridge.run {
-                await AiAssistService.runVisionOrTextWithFallback(
-                    prompt: prompt,
-                    model: model,
-                    imageURL: imageURL,
-                    ocrContext: text,
-                    appName: app,
-                    allowProposals: true,
-                    offlineOnly: offlineOnly
+        let dominantHex = (mode == "design-xray" ? imageURL.flatMap { CaptureEngine.sampleDominantHex(at: $0) } : nil) ?? ""
+
+        if mode == "design-xray" && offlineOnly {
+            let output = AiAssistService.buildDesignXRay(
+                width: dims?.width ?? 0,
+                height: dims?.height ?? 0,
+                hexSample: dominantHex
+            )
+            return CliEnvelope.success(command: cmd, encodable: AiDTO(
+                mode: mode,
+                model: "Offline Vision & Regex",
+                offline: true,
+                output: output,
+                proposals: []
+            ))
+        }
+
+        let response = (try? AsyncBridge.run {
+            await AiAssistService.runVisionOrTextWithFallback(
+                prompt: prompt,
+                model: model,
+                imageURL: imageURL,
+                ocrContext: text,
+                appName: app,
+                allowProposals: true,
+                offlineOnly: offlineOnly
+            )
+        })
+        if let response {
+            let output: String
+            if mode == "design-xray" && response.usedOfflineFallback {
+                output = AiAssistService.buildDesignXRay(
+                    width: dims?.width ?? 0,
+                    height: dims?.height ?? 0,
+                    hexSample: dominantHex
                 )
+            } else {
+                output = response.visibleText
             }
             return CliEnvelope.success(command: cmd, encodable: AiDTO(
                 mode: mode,
                 model: response.modelLabel,
                 offline: response.usedOfflineFallback,
-                output: response.visibleText,
+                output: output,
                 proposals: response.proposals
             ))
-        } catch {
-            let fallback: String
+        }
+
+        let fallback: String
+        switch mode {
+        case "bug-report":
+            fallback = AiAssistService.buildBugReport(title: "Captured Issue", observedText: text, appName: app)
+        case "design-xray":
+            fallback = AiAssistService.buildDesignXRay(
+                width: dims?.width ?? 0,
+                height: dims?.height ?? 0,
+                hexSample: dominantHex
+            )
+        default:
+            fallback = AiAssistService.buildStacktracePack(rawText: text, appName: app)
+        }
+        return CliEnvelope.success(command: cmd, encodable: AiDTO(
+            mode: mode,
+            model: "Offline Vision & Regex",
+            offline: true,
+            output: fallback,
+            proposals: []
+        ))
+    }
+
+    // MARK: - In-Process ScreenCaptureKit Still Capture
+
+    private func captureStillImageViaScreenCaptureKit(
+        mode: String,
+        region: String?,
+        windowId: Int?,
+        displayId: UInt32?,
+        explicitOutputURL: URL?,
+        appSlug: String
+    ) throws -> FinalizedCapture {
+        let settings = settingsStore.load()
+        let includeCursor = settings.includeCursorInStillCapture
+        let includeShadow = settings.includeWindowShadow
+        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
+        let targetDir = explicitOutputURL?.deletingLastPathComponent() ?? vault.rootDirectory
+        let formatLabel = explicitOutputURL.map { $0.pathExtension.uppercased() }.flatMap { $0.isEmpty ? nil : $0 }
+            ?? settings.defaultImageFormat
+
+        let cgImage: CGImage = try AsyncBridge.run {
             switch mode {
-            case "bug-report":
-                fallback = AiAssistService.buildBugReport(title: "Captured Issue", observedText: text, appName: app)
-            case "design-xray":
-                fallback = AiAssistService.buildDesignXRay(width: dims?.width ?? 1280, height: dims?.height ?? 760, hexSample: "#dc2626")
+            case "window":
+                let resolvedId: Int
+                if let wid = windowId {
+                    resolvedId = wid
+                } else if let front = CaptureEngine.listWindows(limit: 5).first(where: { $0.ownerName != "FerroCapture" }) {
+                    resolvedId = front.id
+                } else {
+                    throw NSError(
+                        domain: "FerroCaptureCli.Capture",
+                        code: 404,
+                        userInfo: [NSLocalizedDescriptionKey: "No visible window found. Pass --window-id <id> from ferro-capture list-windows --json."]
+                    )
+                }
+                return try await CaptureEngine.captureWindowImage(
+                    windowID: resolvedId,
+                    includeWindowShadow: includeShadow,
+                    includeCursor: includeCursor
+                )
+            case "region":
+                if let rawRegion = region, !rawRegion.isEmpty {
+                    let rect = try Self.parseRegionRect(rawRegion)
+                    return try await CaptureEngine.captureRegionImage(
+                        rect: rect,
+                        includeCursor: includeCursor,
+                        excludedWindowNumbers: excludedIDs
+                    )
+                }
+                return try await CaptureEngine.captureDisplaySnapshot(
+                    displayID: displayId,
+                    includeCursor: includeCursor,
+                    excludedWindowNumbers: excludedIDs
+                )
             default:
-                fallback = AiAssistService.buildStacktracePack(rawText: text, appName: app)
+                return try await CaptureEngine.captureDisplaySnapshot(
+                    displayID: displayId,
+                    includeCursor: includeCursor,
+                    excludedWindowNumbers: excludedIDs
+                )
             }
-            return CliEnvelope.success(command: cmd, encodable: AiDTO(
-                mode: mode,
-                model: "Offline Vision & Regex",
-                offline: true,
-                output: fallback,
-                proposals: []
+        }
+
+        let targetDisplay = displayId ?? CGMainDisplayID()
+        let backingScale = CGDisplayCopyDisplayMode(targetDisplay).map {
+            $0.width > 0 ? Double($0.pixelWidth) / Double($0.width) : 2.0
+        } ?? 2.0
+
+        let finalized = try CaptureDefaultsProcessor.finalizeImage(
+            cgImage,
+            targetDirectory: targetDir,
+            filenameTemplate: settings.filenameTemplate,
+            appSlug: appSlug,
+            formatLabel: formatLabel,
+            retinaScaleLabel: settings.defaultRetinaScale,
+            sourceBackingScale: max(1.0, backingScale)
+        )
+
+        if let outURL = explicitOutputURL,
+           outURL.standardizedFileURL != finalized.finalURL.standardizedFileURL {
+            let parent = outURL.deletingLastPathComponent()
+            if !FileManager.default.fileExists(atPath: parent.path) {
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            }
+            if FileManager.default.fileExists(atPath: outURL.path) {
+                try FileManager.default.removeItem(at: outURL)
+            }
+            try FileManager.default.moveItem(at: finalized.finalURL, to: outURL)
+            return FinalizedCapture(
+                finalURL: outURL,
+                data: finalized.data,
+                width: finalized.width,
+                height: finalized.height,
+                fileExtension: outURL.pathExtension.isEmpty ? finalized.fileExtension : outURL.pathExtension.lowercased(),
+                isFallback: finalized.isFallback
+            )
+        }
+        return finalized
+    }
+
+    // MARK: - Video Reframe (Geometry + Real MP4 Export)
+
+    private func handleVideoReframe(cmd: String, args: [String: String]) -> CliEnvelope {
+        let aspectLabel = (args["aspect"] ?? "9:16").trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetAspect: Double
+        switch aspectLabel {
+        case "1:1": targetAspect = 1.0
+        case "4:5": targetAspect = 4.0 / 5.0
+        case "16:9": targetAspect = 16.0 / 9.0
+        default: targetAspect = 9.0 / 16.0
+        }
+        let focusX = min(1.0, max(0.0, arg(args, "focus-x", "focus_x").flatMap(Double.init) ?? 0.5))
+        let focusY = min(1.0, max(0.0, arg(args, "focus-y", "focus_y").flatMap(Double.init) ?? 0.5))
+
+        guard let inPath = args["path"], !inPath.isEmpty else {
+            let w = args["width"].flatMap(Int.init) ?? 3840
+            let h = args["height"].flatMap(Int.init) ?? 2160
+            let crop = DynamicReframer.cropRect(
+                sourceWidth: w,
+                sourceHeight: h,
+                targetAspect: targetAspect,
+                focusX: focusX,
+                focusY: focusY
+            )
+            return CliEnvelope.success(command: cmd, encodable: crop)
+        }
+
+        let sourceURL = URL(fileURLWithPath: inPath)
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "FILE_MISSING",
+                message: "Source video not found at '\(inPath)'.",
+                hint: "Provide a readable .mp4 or .mov file path.",
+                fixCommand: "ferro-capture video-reframe --help --json"
+            ))
+        }
+
+        let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
+            LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "reframed", ext: "mp4")
+        )
+
+        do {
+            let (crop, exported) = try AsyncBridge.run { () -> (ReframeCropRect, VideoExportResult) in
+                let asset = AVURLAsset(url: sourceURL)
+                let tracks = try await asset.loadTracks(withMediaType: .video)
+                guard let videoTrack = tracks.first else {
+                    throw NSError(
+                        domain: "FerroCaptureCli.Reframe",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Video file contains no video track."]
+                    )
+                }
+                let naturalSize = try await videoTrack.load(.naturalSize)
+                let transform = try await videoTrack.load(.preferredTransform)
+                let displayRect = CGRect(origin: .zero, size: naturalSize).applying(transform)
+                let srcW = max(1, Int(abs(displayRect.width).rounded()))
+                let srcH = max(1, Int(abs(displayRect.height).rounded()))
+                let crop = DynamicReframer.cropRect(
+                    sourceWidth: srcW,
+                    sourceHeight: srcH,
+                    targetAspect: targetAspect,
+                    focusX: focusX,
+                    focusY: focusY
+                )
+                let pixelRect = CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
+                let exported = try await VideoExporter.export(
+                    sourceURL: sourceURL,
+                    to: outURL,
+                    timeline: nil,
+                    format: .mp4H264,
+                    reframeCrop: pixelRect
+                )
+                return (crop, exported)
+            }
+            let entry = try? vault.recordEntry(
+                fileName: exported.fileURL.lastPathComponent,
+                filePath: exported.fileURL.path,
+                mediaType: .video,
+                width: exported.width,
+                height: exported.height,
+                byteCount: Int(min(exported.byteCount, Int64(Int.max))),
+                appName: "FerroCapture",
+                ocrText: "Reframed \(aspectLabel) (\(crop.width)×\(crop.height))",
+                providerId: .local,
+                tags: ["video", "reframe"]
+            )
+            struct ReframeExportDTO: Codable {
+                let crop: ReframeCropRect
+                let filePath: String
+                let byteCount: Int64
+                let durationSec: Double
+                let width: Int
+                let height: Int
+                let vaultEntryId: String?
+            }
+            return CliEnvelope.success(command: cmd, encodable: ReframeExportDTO(
+                crop: crop,
+                filePath: exported.fileURL.path,
+                byteCount: exported.byteCount,
+                durationSec: exported.durationSec,
+                width: exported.width,
+                height: exported.height,
+                vaultEntryId: entry?.id
+            ))
+        } catch {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "REFRAME_FAILED",
+                message: safeMessage(error.localizedDescription),
+                hint: "Verify the input is a readable H.264/HEVC video and the output directory is writable.",
+                fixCommand: "ferro-capture video-reframe --help --json"
+            ))
+        }
+    }
+
+    // MARK: - Settings Get / Set (`settings.json` shared with GUI)
+
+    private static let settingKeyAliases: [String: String] = [
+        "launch_at_login": "launchAtLogin",
+        "keep_in_tray": "keepInTray",
+        "show_tray_shortcuts": "showTrayShortcuts",
+        "default_image_format": "defaultImageFormat",
+        "default_retina_scale": "defaultRetinaScale",
+        "include_window_shadow": "includeWindowShadow",
+        "include_cursor_in_still_capture": "includeCursorInStillCapture",
+        "play_capture_sound": "playCaptureSound",
+        "open_in_editor_after_capture": "openInEditorAfterCapture",
+        "open_video_in_editor_after_recording": "openVideoInEditorAfterRecording",
+        "auto_copy_to_clipboard": "autoCopyToClipboard",
+        "auto_copy_video_to_clipboard": "autoCopyVideoToClipboard",
+        "show_quick_shelf_after_capture": "showQuickShelfAfterCapture",
+        "quick_shelf_auto_dismiss_seconds": "quickShelfAutoDismissSeconds",
+        "auto_upload_after_capture": "autoUploadAfterCapture",
+        "filename_template": "filenameTemplate",
+        "video_codec": "videoCodec",
+        "video_fps": "videoFps",
+        "separate_audio_tracks": "separateAudioTracks",
+        "show_cursor_in_video": "showCursorInVideo",
+        "system_audio_on": "systemAudioOn",
+        "mic_on": "micOn",
+        "replay_seconds": "replaySeconds",
+        "countdown_seconds": "countdownSeconds",
+        "hide_desktop_icons": "hideDesktopIcons",
+        "theme_id": "themeId",
+        "default_provider_id": "defaultProviderId",
+        "local_vault_path": "localVaultPath",
+        "ai_offline_only": "aiOfflineOnly",
+        "ai_propose_mode": "aiProposeMode",
+        "video_auto_zoom": "videoAutoZoom",
+        "video_motion_blur": "videoMotionBlur",
+        "video_click_ripples": "videoClickRipples",
+        "video_cursor_smoothing": "videoCursorSmoothing",
+        "video_webcam_layout": "videoWebcamLayout",
+        "video_export_format": "videoExportFormat",
+        "video_size_target": "videoSizeTarget",
+        "live_privacy_rules": "livePrivacyRules",
+    ]
+
+    private func canonicalSettingKey(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self.settingKeyAliases[trimmed.lowercased()] ?? trimmed
+    }
+
+    private func clampQuickShelfSeconds(_ raw: Int) -> Int {
+        if raw <= 0 { return 0 }
+        let positives = QuickShelfPolicy.durationOptions.filter { $0 > 0 }
+        if positives.contains(raw) { return raw }
+        return positives.min(by: { abs($0 - raw) < abs($1 - raw) }) ?? QuickShelfPolicy.defaultAutoDismissSeconds
+    }
+
+    private func parseStrictBool(_ raw: String) -> Bool? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "true", "1", "yes", "on": return true
+        case "false", "0", "no", "off": return false
+        default: return nil
+        }
+    }
+
+    private func handleSettingsGet(cmd: String, args: [String: String]) -> CliEnvelope {
+        let settings = settingsStore.load()
+        guard let encodedData = try? JSONEncoder().encode(settings),
+              let rawJSON = String(data: encodedData, encoding: .utf8) else {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "SETTINGS_ENCODE_FAILED",
+                message: "Could not encode current settings.",
+                hint: "Inspect settings.json permissions."
+            ))
+        }
+        guard let rawKey = args["key"], !rawKey.isEmpty else {
+            return CliEnvelope(ok: true, command: cmd, dataJSON: rawJSON)
+        }
+        let key = canonicalSettingKey(rawKey)
+        guard let dict = (try? JSONSerialization.jsonObject(with: encodedData)) as? [String: Any],
+              dict.keys.contains(key) else {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "UNKNOWN_SETTING_KEY",
+                message: "Unknown setting key '\(rawKey)'.",
+                hint: "Run `ferro-capture settings-get --json` to list valid setting keys.",
+                fixCommand: "ferro-capture settings-get --json"
+            ))
+        }
+        let payload: [String: Any] = ["key": key, "value": dict[key] ?? NSNull()]
+        let outData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+        return CliEnvelope(ok: true, command: cmd, dataJSON: String(data: outData, encoding: .utf8))
+    }
+
+    private func handleSettingsSet(cmd: String, args: [String: String]) -> CliEnvelope {
+        guard let rawKey = args["key"], !rawKey.isEmpty else {
+            return missingArg(cmd: cmd, arg: "key")
+        }
+        guard let rawValue = args["value"] else {
+            return missingArg(cmd: cmd, arg: "value")
+        }
+        let key = canonicalSettingKey(rawKey)
+        var settings = settingsStore.load()
+
+        func badValue(_ expected: String) -> CliEnvelope {
+            CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "INVALID_SETTING_VALUE",
+                message: "Invalid value '\(rawValue)' for setting '\(key)'. Expected \(expected).",
+                hint: "Inspect valid keys and current types via `ferro-capture settings-get --json`.",
+                fixCommand: "ferro-capture settings-get --json"
+            ))
+        }
+
+        switch key {
+        case "launchAtLogin":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.launchAtLogin = v
+        case "keepInTray":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.keepInTray = v
+        case "showTrayShortcuts":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.showTrayShortcuts = v
+        case "defaultImageFormat":
+            settings.defaultImageFormat = rawValue
+        case "defaultRetinaScale":
+            settings.defaultRetinaScale = rawValue
+        case "includeWindowShadow":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.includeWindowShadow = v
+        case "includeCursorInStillCapture":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.includeCursorInStillCapture = v
+        case "playCaptureSound":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.playCaptureSound = v
+        case "openInEditorAfterCapture":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.openInEditorAfterCapture = v
+        case "openVideoInEditorAfterRecording":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.openVideoInEditorAfterRecording = v
+        case "autoCopyToClipboard":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.autoCopyToClipboard = v
+        case "autoCopyVideoToClipboard":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.autoCopyVideoToClipboard = v
+        case "showQuickShelfAfterCapture":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.showQuickShelfAfterCapture = v
+        case "quickShelfAutoDismissSeconds":
+            guard let v = Int(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                return badValue("integer (\(QuickShelfPolicy.durationOptions))")
+            }
+            settings.quickShelfAutoDismissSeconds = clampQuickShelfSeconds(v)
+        case "autoUploadAfterCapture":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.autoUploadAfterCapture = v
+        case "filenameTemplate":
+            guard !rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return badValue("non-empty template string")
+            }
+            settings.filenameTemplate = rawValue
+        case "videoCodec":
+            settings.videoCodec = rawValue
+        case "videoFps":
+            settings.videoFps = rawValue
+        case "separateAudioTracks":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.separateAudioTracks = v
+        case "showCursorInVideo":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.showCursorInVideo = v
+        case "systemAudioOn":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.systemAudioOn = v
+        case "micOn":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.micOn = v
+        case "replaySeconds":
+            guard let v = Int(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)), v > 0 else {
+                return badValue("positive integer")
+            }
+            settings.replaySeconds = v
+        case "countdownSeconds":
+            guard let v = Int(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)), v >= 0 else {
+                return badValue("non-negative integer")
+            }
+            settings.countdownSeconds = v
+        case "hideDesktopIcons":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.hideDesktopIcons = v
+        case "themeId":
+            settings.themeId = rawValue
+        case "defaultProviderId":
+            settings.defaultProviderId = rawValue
+        case "localVaultPath":
+            let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            settings.localVaultPath = trimmed.isEmpty ? nil : trimmed
+        case "aiOfflineOnly":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.aiOfflineOnly = v
+        case "aiProposeMode":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.aiProposeMode = v
+        case "videoAutoZoom":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.videoAutoZoom = v
+        case "videoMotionBlur":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.videoMotionBlur = v
+        case "videoClickRipples":
+            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            settings.videoClickRipples = v
+        case "videoCursorSmoothing":
+            guard let v = Double(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)), v >= 0, v <= 1 else {
+                return badValue("number between 0.0 and 1.0")
+            }
+            settings.videoCursorSmoothing = v
+        case "videoWebcamLayout":
+            settings.videoWebcamLayout = rawValue
+        case "videoExportFormat":
+            settings.videoExportFormat = rawValue
+        case "videoSizeTarget":
+            settings.videoSizeTarget = rawValue
+        case "livePrivacyRules":
+            guard let data = rawValue.data(using: .utf8),
+                  let rules = try? JSONDecoder().decode([LivePrivacyRule].self, from: data) else {
+                return badValue("JSON array of LivePrivacyRule objects")
+            }
+            settings.livePrivacyRules = rules
+        default:
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "UNKNOWN_SETTING_KEY",
+                message: "Unknown setting key '\(rawKey)'.",
+                hint: "Run `ferro-capture settings-get --json` to list valid setting keys.",
+                fixCommand: "ferro-capture settings-get --json"
+            ))
+        }
+
+        do {
+            try settingsStore.save(settings)
+            return CliEnvelope.success(command: cmd, encodable: settings)
+        } catch {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "SETTINGS_WRITE_FAILED",
+                message: safeMessage(error.localizedDescription),
+                hint: "Check write permissions for \(settingsStore.fileURL.path)."
             ))
         }
     }
@@ -1671,10 +2260,7 @@ public final class CommandDispatcher: @unchecked Sendable {
               let profile = try? JSONDecoder().decode(PersistedHotkeyProfile.self, from: data) else {
             return registry
         }
-        registry.applyPreset(profile.preset)
-        for binding in profile.bindings {
-            registry.updateBinding(action: binding.action, shortcut: binding.displayString)
-        }
+        registry.restore(from: profile)
         return registry
     }
 

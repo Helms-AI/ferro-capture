@@ -91,6 +91,48 @@ def format_bytes(size: int) -> str:
     return f"{size / (1024.0 * 1024.0 * 1024.0):.2f} GB"
 
 
+# --- Quick Shelf Policy & Live Privacy Rules ---
+
+ALLOWED_QUICK_SHELF_AUTO_DISMISS_SECONDS: tuple[int, ...] = (3, 5, 6, 10, 15, 30, 0)
+DEFAULT_QUICK_SHELF_AUTO_DISMISS_SECONDS = 6
+
+
+def normalize_quick_shelf_auto_dismiss_seconds(value: int) -> int:
+    try:
+        ival = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_QUICK_SHELF_AUTO_DISMISS_SECONDS
+    return ival if ival in ALLOWED_QUICK_SHELF_AUTO_DISMISS_SECONDS else DEFAULT_QUICK_SHELF_AUTO_DISMISS_SECONDS
+
+
+@dataclass
+class LivePrivacyRule:
+    id: str
+    label: str
+    match_pattern: str
+    enabled: bool = True
+
+
+def default_live_privacy_rules() -> list[LivePrivacyRule]:
+    return [
+        LivePrivacyRule(id="env-secrets", label=".env & API key buffers", match_pattern=".env", enabled=True),
+        LivePrivacyRule(id="slack-dms", label="Slack DM windows & toasts", match_pattern="slack", enabled=True),
+        LivePrivacyRule(id="os-toasts", label="Incoming OS notification banners", match_pattern="notification", enabled=True),
+    ]
+
+
+def should_mask_window(
+    title: str,
+    owner_name: str,
+    rules: list[LivePrivacyRule],
+) -> Optional[LivePrivacyRule]:
+    haystack = f"{owner_name} {title}".lower()
+    for rule in rules:
+        if rule.enabled and rule.match_pattern.lower() in haystack:
+            return rule
+    return None
+
+
 # --- Persistent Application Settings ---
 
 
@@ -99,6 +141,12 @@ class AppSettings:
     keep_in_tray: bool = True
     show_tray_shortcuts: bool = True
     open_in_editor_after_capture: bool = True
+    open_video_in_editor_after_recording: bool = True
+    include_cursor_in_still_capture: bool = False
+    play_capture_sound: bool = False
+    show_quick_shelf_after_capture: bool = True
+    quick_shelf_auto_dismiss_seconds: int = DEFAULT_QUICK_SHELF_AUTO_DISMISS_SECONDS
+    auto_upload_after_capture: bool = False
     auto_copy_to_clipboard: bool = True
     auto_copy_video_to_clipboard: bool = True
     include_window_shadow: bool = True
@@ -107,6 +155,7 @@ class AppSettings:
     video_codec: str = "H.264"
     video_fps: int = 30
     separate_audio_tracks: bool = True
+    show_cursor_in_video: bool = True
     system_audio_on: bool = False
     mic_on: bool = False
     replay_seconds: int = 60
@@ -119,6 +168,67 @@ class AppSettings:
     ollama_model: str = "qwen2.5vl"
     ollama_endpoint: str = "http://127.0.0.1:11434"
     video_size_target: str = "GitHub <= 10 MB"
+    live_privacy_rules: list[LivePrivacyRule] = field(default_factory=default_live_privacy_rules)
+
+
+_SETTING_CAMEL_TO_SNAKE: dict[str, str] = {
+    "keepInTray": "keep_in_tray",
+    "showTrayShortcuts": "show_tray_shortcuts",
+    "openInEditorAfterCapture": "open_in_editor_after_capture",
+    "openVideoInEditorAfterRecording": "open_video_in_editor_after_recording",
+    "includeCursorInStillCapture": "include_cursor_in_still_capture",
+    "playCaptureSound": "play_capture_sound",
+    "showQuickShelfAfterCapture": "show_quick_shelf_after_capture",
+    "quickShelfAutoDismissSeconds": "quick_shelf_auto_dismiss_seconds",
+    "autoUploadAfterCapture": "auto_upload_after_capture",
+    "autoCopyToClipboard": "auto_copy_to_clipboard",
+    "autoCopyVideoToClipboard": "auto_copy_video_to_clipboard",
+    "includeWindowShadow": "include_window_shadow",
+    "defaultImageFormat": "default_image_format",
+    "filenameTemplate": "filename_template",
+    "videoCodec": "video_codec",
+    "videoFps": "video_fps",
+    "separateAudioTracks": "separate_audio_tracks",
+    "showCursorInVideo": "show_cursor_in_video",
+    "systemAudioOn": "system_audio_on",
+    "micOn": "mic_on",
+    "replaySeconds": "replay_seconds",
+    "countdownSeconds": "countdown_seconds",
+    "hideDesktopIcons": "hide_desktop_icons",
+    "themeId": "theme_id",
+    "defaultProviderId": "default_provider_id",
+    "localVaultPath": "local_vault_path",
+    "aiOfflineOnly": "ai_offline_only",
+    "ollamaModel": "ollama_model",
+    "ollamaEndpoint": "ollama_endpoint",
+    "videoSizeTarget": "video_size_target",
+    "livePrivacyRules": "live_privacy_rules",
+}
+
+
+def resolve_setting_key(key: str) -> Optional[str]:
+    clean = key.strip()
+    if clean in _SETTING_CAMEL_TO_SNAKE:
+        return _SETTING_CAMEL_TO_SNAKE[clean]
+    defaults = asdict(AppSettings())
+    if clean in defaults:
+        return clean
+    return None
+
+
+def _parse_privacy_rules(raw: Any) -> list[LivePrivacyRule]:
+    if not isinstance(raw, list):
+        return default_live_privacy_rules()
+    out: list[LivePrivacyRule] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id", "")).strip()
+        label = str(item.get("label", rid)).strip()
+        pattern = str(item.get("match_pattern", item.get("matchPattern", ""))).strip()
+        if rid and pattern:
+            out.append(LivePrivacyRule(id=rid, label=label or rid, match_pattern=pattern, enabled=bool(item.get("enabled", True))))
+    return out if out else default_live_privacy_rules()
 
 
 class AppSettingsStore:
@@ -137,11 +247,24 @@ class AppSettingsStore:
         defaults = asdict(AppSettings())
         merged: dict[str, Any] = {}
         for key, default_val in defaults.items():
-            merged[key] = raw.get(key, default_val)
+            if key == "live_privacy_rules":
+                merged[key] = _parse_privacy_rules(raw.get("live_privacy_rules", raw.get("livePrivacyRules")))
+            elif key == "open_video_in_editor_after_recording":
+                open_img = bool(raw.get("open_in_editor_after_capture", raw.get("openInEditorAfterCapture", True)))
+                merged[key] = bool(raw.get(key, raw.get("openVideoInEditorAfterRecording", open_img)))
+            elif key == "quick_shelf_auto_dismiss_seconds":
+                raw_sec = raw.get(key, raw.get("quickShelfAutoDismissSeconds", DEFAULT_QUICK_SHELF_AUTO_DISMISS_SECONDS))
+                merged[key] = normalize_quick_shelf_auto_dismiss_seconds(raw_sec)
+            else:
+                merged[key] = raw.get(key, default_val)
         return AppSettings(**merged)
 
     def save(self, settings: AppSettings) -> None:
-        _atomic_write_json(self.path, asdict(settings))
+        data = asdict(settings)
+        data["quick_shelf_auto_dismiss_seconds"] = normalize_quick_shelf_auto_dismiss_seconds(
+            settings.quick_shelf_auto_dismiss_seconds
+        )
+        _atomic_write_json(self.path, data)
 
 
 # --- MCP Policy & Audit Log ---
@@ -1169,3 +1292,185 @@ def export_video(
     if res.returncode != 0:
         return False, f"ffmpeg failed: {res.stderr.strip()[:240]}"
     return True, f"Exported {output_path.name} ({format_bytes(output_path.stat().st_size)})"
+
+
+# --- Cross-Platform Parity Helpers (Reframe, Stitch, Silence Trim, Vault Sessions/Diff, AI Pipeline) ---
+
+
+def compute_reframe_crop(
+    width: int,
+    height: int,
+    aspect: str = "9:16",
+    focus_x: float = 0.5,
+    focus_y: float = 0.5,
+) -> dict[str, int]:
+    src_w = max(1, int(width))
+    src_h = max(1, int(height))
+    aspect_clean = aspect.strip()
+    ratios: dict[str, float] = {
+        "9:16": 9.0 / 16.0,
+        "1:1": 1.0,
+        "4:5": 4.0 / 5.0,
+        "16:9": 16.0 / 9.0,
+    }
+    target_ratio = ratios.get(aspect_clean, 9.0 / 16.0)
+    src_ratio = float(src_w) / float(src_h)
+    if src_ratio > target_ratio:
+        crop_h = src_h
+        crop_w = max(1, min(src_w, int(round(src_h * target_ratio))))
+    else:
+        crop_w = src_w
+        crop_h = max(1, min(src_h, int(round(src_w / target_ratio))))
+    fx = max(0.0, min(1.0, float(focus_x)))
+    fy = max(0.0, min(1.0, float(focus_y)))
+    x = max(0, min(src_w - crop_w, int(round(fx * src_w - crop_w / 2.0))))
+    y = max(0, min(src_h - crop_h, int(round(fy * src_h - crop_h / 2.0))))
+    return {"x": x, "y": y, "width": crop_w, "height": crop_h}
+
+
+def build_pipeline_from_prompt(
+    prompt: str,
+    existing_shortcuts: Optional[set[str]] = None,
+) -> PipelineDefinition:
+    lower = prompt.lower()
+    steps: list[str] = ["capture_window" if "window" in lower else "capture_region"]
+    if any(k in lower for k in ("redact", "secret", "pii")):
+        steps.append("redact_pii")
+    if any(k in lower for k in ("ocr", "text")):
+        steps.append("ocr_extract")
+    steps.append("save_vault")
+    destination = "local"
+    if "onedrive" in lower:
+        destination = "onedrive"
+        steps.append("upload_destination")
+    elif "google drive" in lower or "drive" in lower:
+        destination = "google-drive"
+        steps.append("upload_destination")
+    elif "dropbox" in lower:
+        destination = "dropbox"
+        steps.append("upload_destination")
+    elif "s3" in lower or "r2" in lower:
+        destination = "s3"
+        steps.append("upload_destination")
+    if "link" in lower or "copy" in lower:
+        steps.append("copy_clipboard")
+    used = existing_shortcuts or set()
+    candidates = ("Ctrl+Shift+2", "Ctrl+Shift+6", "Ctrl+Shift+7", "Ctrl+Shift+8", "Ctrl+Shift+9")
+    shortcut = next((c for c in candidates if c not in used), "Ctrl+Shift+9")
+    return PipelineDefinition(
+        id=f"ai-pipe-{uuid.uuid4().hex[:6]}",
+        name="AI Custom Pipeline",
+        enabled=True,
+        shortcut=shortcut,
+        steps=steps,
+        destination_provider_id=destination,
+    )
+
+
+def stitch_images(
+    paths: list[Path],
+    output_path: Path,
+    direction: str = "vertical",
+) -> tuple[Path, int, int]:
+    if not has_pillow():
+        raise RuntimeError("Pillow (python3-pil) is required for scroll-stitch.")
+    if not paths:
+        raise ValueError("At least one image path is required for scroll-stitch.")
+    from PIL import Image  # type: ignore[import-not-found]
+
+    images = [Image.open(p).convert("RGBA") for p in paths]
+    try:
+        horiz = direction.strip().lower() == "horizontal"
+        if horiz:
+            total_w = sum(im.width for im in images)
+            max_h = max(im.height for im in images)
+            canvas = Image.new("RGBA", (total_w, max_h), (0, 0, 0, 0))
+            offset_x = 0
+            for im in images:
+                canvas.paste(im, (offset_x, 0))
+                offset_x += im.width
+        else:
+            max_w = max(im.width for im in images)
+            # Deduplicate identical leading header rows across consecutive bands (FNV-1a-style hash check)
+            row_hashes_prev: list[bytes] = []
+            cropped_bands: list[Any] = []
+            for idx, im in enumerate(images):
+                if idx == 0:
+                    cropped_bands.append(im)
+                    row_hashes_prev = [im.crop((0, y, im.width, y + 1)).tobytes() for y in range(min(im.height, 120))]
+                else:
+                    skip = 0
+                    limit = min(len(row_hashes_prev), im.height)
+                    while skip < limit and im.crop((0, skip, im.width, skip + 1)).tobytes() == row_hashes_prev[skip]:
+                        skip += 1
+                    band = im.crop((0, skip, im.width, im.height)) if skip > 0 and skip < im.height else im
+                    cropped_bands.append(band)
+                    row_hashes_prev = [im.crop((0, y, im.width, y + 1)).tobytes() for y in range(min(im.height, 120))]
+            total_h = sum(b.height for b in cropped_bands)
+            canvas = Image.new("RGBA", (max_w, max(1, total_h)), (0, 0, 0, 0))
+            offset_y = 0
+            for b in cropped_bands:
+                canvas.paste(b, (0, offset_y))
+                offset_y += b.height
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        canvas.save(output_path, format="PNG")
+        return output_path, canvas.width, canvas.height
+    finally:
+        for im in images:
+            im.close()
+
+
+def trim_video_silence(
+    input_path: Path,
+    output_path: Path,
+    threshold_db: float = -42.0,
+    min_silence_sec: float = 0.6,
+) -> tuple[bool, str]:
+    if shutil.which("ffmpeg") is None:
+        return False, "ffmpeg is not installed (install ffmpeg)."
+    if not input_path.exists():
+        return False, f"Input video not found: {input_path}"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    af = f"silenceremove=stop_periods=-1:stop_duration={max(0.1, min_silence_sec):.2f}:stop_threshold={threshold_db:.1f}dB"
+    res = subprocess.run(
+        ["ffmpeg", "-y", "-i", str(input_path), "-af", af, "-c:v", "copy", str(output_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return False, f"ffmpeg silence trim failed: {res.stderr.strip()[:240]}"
+    return True, f"Trimmed {output_path.name} ({format_bytes(output_path.stat().st_size)})"
+
+
+def group_vault_sessions(entries: list[VaultEntry]) -> list[dict[str, Any]]:
+    grouped: dict[str, list[VaultEntry]] = {}
+    for entry in entries:
+        app = entry.app_name.strip() or "General"
+        grouped.setdefault(app, []).append(entry)
+    sessions: list[dict[str, Any]] = []
+    for app, items in sorted(grouped.items(), key=lambda kv: len(kv[1]), reverse=True):
+        sessions.append(
+            {
+                "app": app,
+                "count": len(items),
+                "total_bytes": sum(i.byte_count for i in items),
+                "entry_ids": [i.id for i in items],
+            }
+        )
+    return sessions
+
+
+def diff_vault_entries(left: VaultEntry, right: VaultEntry) -> dict[str, Any]:
+    left_lines = set(ln.strip() for ln in left.ocr_text.splitlines() if ln.strip())
+    right_lines = set(ln.strip() for ln in right.ocr_text.splitlines() if ln.strip())
+    return {
+        "left_id": left.id,
+        "right_id": right.id,
+        "byte_delta": right.byte_count - left.byte_count,
+        "same_hash": left.sha256 == right.sha256 and bool(left.sha256),
+        "ocr_added": sorted(right_lines - left_lines),
+        "ocr_removed": sorted(left_lines - right_lines),
+        "tags_added": sorted(set(right.tags) - set(left.tags)),
+        "tags_removed": sorted(set(left.tags) - set(right.tags)),
+    }

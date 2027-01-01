@@ -2,13 +2,32 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FERRO_COMPILER="${FERRO_BIN:-/Users/ryan/GitHub/helms-ai/ferro/ferro/target/release/ferro}"
+FERRO_COMPILER="${FERRO_BIN:-/Users/ryan/GitHub/helms-ai/ferro/target/release/ferro}"
+if [ -z "${FERRO_BIN:-}" ] && [ ! -x "$FERRO_COMPILER" ] && command -v ferro >/dev/null 2>&1; then
+  FERRO_COMPILER="$(command -v ferro)"
+fi
 PKG="$ROOT/hosts/macos-swiftui"
 APP="$ROOT/dist/FerroCapture.app"
 CONTENTS="$APP/Contents"
 
 echo "==> [1/4] Compiling pure-Ferro MVU core (ferro-capture-core)..."
 mkdir -p "$ROOT/.build" "$ROOT/dist" "$ROOT/plugin/runtime"
+NEED_PLUGGER_LOCK=1
+if [ -f "$ROOT/plugger.lock" ]; then
+  VERSION_FERRO_PATH="$(sed -n 's/^[[:space:]]*"\([^"]*\/src\/ui\/version\.ferro\)".*/\1/p' "$ROOT/plugger.lock" | head -n 1)"
+  if [ -n "$VERSION_FERRO_PATH" ] && [ -f "$VERSION_FERRO_PATH" ]; then
+    NEED_PLUGGER_LOCK=0
+  fi
+fi
+if [ "$NEED_PLUGGER_LOCK" -eq 1 ]; then
+  FERRO_UI_CACHE="$ROOT/.build/ferro-ui-v0.4.0"
+  if [ ! -f "$FERRO_UI_CACHE/src/ui/version.ferro" ]; then
+    echo "    Fetching pinned ferro-ui v0.4.0 for plugger.lock..."
+    rm -rf "$FERRO_UI_CACHE"
+    git clone --depth 1 --branch v0.4.0 https://github.com/Helms-AI/ferro-ui.git "$FERRO_UI_CACHE"
+  fi
+  sed "s|<FERRO_UI_ROOT>|$FERRO_UI_CACHE|g" "$ROOT/plugger.lock.example" > "$ROOT/plugger.lock"
+fi
 "$FERRO_COMPILER" build --plugger "$ROOT/plugger.lock" --target macos-arm64 "$ROOT/src/main.ferro" -o "$ROOT/.build/ferro-capture-core"
 
 echo "==> [2/4] Building SwiftUI 6 app + AI-native CLI/MCP (release)..."
@@ -52,9 +71,9 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.1</string>
+	<string>0.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>

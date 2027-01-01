@@ -252,7 +252,7 @@ private final class AuditLogFileWatcher: @unchecked Sendable {
 
 /// Persistent macOS `NSStatusItem` displaying the FerroCapture viewfinder glyph,
 /// categorized menu (`Open FerroCapture` + every capture/video/tool/pipeline action),
-/// and ownership of `GlobalHotkeyManager` registering all 23 global Carbon shortcuts.
+/// and ownership of `GlobalHotkeyManager` registering all 25 global Carbon shortcuts.
 @MainActor
 final class TrayMenuController: NSObject {
     static let didEnterTrayIdleNotification = Notification.Name("ai.ferrocapture.didEnterTrayIdle")
@@ -267,7 +267,7 @@ final class TrayMenuController: NSObject {
     private var pulseGeneration: UInt64 = 0
     private var isPulsing = false
 
-    /// Global Carbon hotkey manager registering all 23 `HotkeyAction` bindings.
+    /// Global Carbon hotkey manager registering all 25 `HotkeyAction` bindings.
     let hotkeyManager: GlobalHotkeyManager
 
     init(model: FerroCaptureAppModel, openMainWindow: @escaping () -> Void) {
@@ -287,7 +287,14 @@ final class TrayMenuController: NSObject {
         hotkeyManager.onAction = { [weak self] action in
             self?.handleHotkeyAction(action)
         }
-        hotkeyManager.register(registry: model.hotkeys)
+        hotkeyManager.onPipelineAction = { [weak self] pipeId in
+            self?.handlePipelineShortcut(id: pipeId)
+        }
+        hotkeyManager.onRegistrationChanged = { [weak model] in
+            model?.syncHotkeyRegistrationStates()
+        }
+        hotkeyManager.register(registry: model.hotkeys, pipelines: model.pipelines)
+        model.syncHotkeyRegistrationStates()
         rebuildMenu()
         startAuditWatcher()
         startWindowLifecycleObserver()
@@ -410,7 +417,7 @@ final class TrayMenuController: NSObject {
 
     func rebuildMenu() {
         guard let model else { return }
-        hotkeyManager.register(registry: model.hotkeys)
+        hotkeyManager.register(registry: model.hotkeys, pipelines: model.pipelines)
 
         let menu = NSMenu()
         let providerName = model.providers.first { $0.id == model.defaultProvider }?.displayName ?? "OneDrive"
@@ -450,29 +457,54 @@ final class TrayMenuController: NSObject {
     }
 
     /// Triggers the interactive full-screen Region Capture overlay and routes its action cleanly.
-    func presentRegionCaptureOverlay(actionTitle: String = "Region Capture") {
+    func presentRegionCaptureOverlay(
+        mode: RegionOverlayMode = .interactive,
+        actionTitle: String = "Region Capture"
+    ) {
         guard let model else { return }
-        guard model.ensurePermissions(for: .stillCapture, actionTitle: actionTitle) else { return }
-        model.openInteractiveRegionCapture(initialRect: lastRegionRect) { [weak self] action in
+        let operation: CaptureOperationKind = mode == .instantRecord ? .videoRecord(includeMic: model.micOn) : .stillCapture
+        guard model.ensurePermissions(for: operation, actionTitle: actionTitle) else { return }
+        model.openInteractiveRegionCapture(mode: mode, initialRect: nil) { [weak self] action in
             self?.handleRegionOverlayAction(action)
         }
     }
 
-    /// Routes any of the 23 global `HotkeyAction` triggers through the same canonical dispatcher as tray menu items.
+    /// Routes any of the 25 global `HotkeyAction` triggers through the same canonical dispatcher as tray menu items.
     func handleHotkeyAction(_ action: HotkeyAction) {
         dispatchAction(id: action.rawValue, label: action.title)
     }
 
+    private func handlePipelineShortcut(id: String) {
+        guard let model else { return }
+        guard let pipe = model.pipelines.first(where: { $0.id == id && $0.enabled }) else { return }
+        model.runPipeline(pipe)
+    }
+
     private func configureStatusButton() {
+        updateStatusButtonForRecordingTick()
+    }
+
+    func updateStatusButtonForRecordingTick() {
         guard let button = statusItem.button else { return }
-        let symbol = (model?.isRecording == true) ? "record.circle.fill" : "viewfinder"
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "FerroCapture")
-        if !isPulsing {
-            button.image?.isTemplate = (model?.isRecording != true)
-            button.contentTintColor = nil
+        if let model, model.isRecording {
+            button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "FerroCapture Recording")
+            button.image?.isTemplate = false
+            button.contentTintColor = model.isRecordingPaused ? NSColor.systemOrange : NSColor.systemRed
+            button.title = model.isRecordingPaused
+                ? " Paused"
+                : " \(RecordingFrameGeometry.formatElapsed(model.recordingElapsedSec))"
             button.alphaValue = 1.0
+            button.toolTip = "FerroCapture — Recording active (click for Stop / Pause)"
+        } else {
+            button.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "FerroCapture")
+            button.title = ""
+            if !isPulsing {
+                button.image?.isTemplate = true
+                button.contentTintColor = nil
+                button.alphaValue = 1.0
+            }
+            button.toolTip = "FerroCapture — Open or quick capture"
         }
-        button.toolTip = "FerroCapture — Open or quick capture"
     }
 
     @objc private func handleMenuItem(_ sender: NSMenuItem) {
@@ -488,7 +520,15 @@ final class TrayMenuController: NSObject {
         case "open_permissions":
             model.openPermissionsSheet()
         case "capture_region":
-            presentRegionCaptureOverlay(actionTitle: "Region Capture")
+            presentRegionCaptureOverlay(mode: .interactive, actionTitle: "Region Capture")
+        case "capture_region_image":
+            presentRegionCaptureOverlay(mode: .instantImage, actionTitle: "Capture Region Image")
+        case "record_region_video":
+            if model.isRecording {
+                model.toggleRecordingState()
+            } else {
+                presentRegionCaptureOverlay(mode: .instantRecord, actionTitle: "Record Region Video")
+            }
         case "capture_window":
             model.triggerCapture(mode: "window")
         case "capture_display":
@@ -496,7 +536,7 @@ final class TrayMenuController: NSObject {
         case "capture_scroll":
             model.triggerScrollStitch()
         case "repeat_last_region":
-            if let rect = lastRegionRect {
+            if let rect = model.lastCapturedRegionRect ?? lastRegionRect {
                 model.captureRegionRect(rect, runOcr: false, pinResult: false)
             } else {
                 presentRegionCaptureOverlay(actionTitle: "Repeat Last Region")
@@ -509,11 +549,13 @@ final class TrayMenuController: NSObject {
             }
         case "record_video":
             model.toggleRecordingState()
+        case "stop_recording":
+            if model.isRecording {
+                model.toggleRecordingState()
+            }
         case "pause_resume_record":
             if model.isRecording {
-                let paused = model.recorder.togglePause()
-                model.statusNotice = paused ? "Recording paused" : "Recording resumed"
-                rebuildMenu()
+                model.toggleRecordingPause()
             } else {
                 model.statusNotice = "No active recording to pause"
             }
@@ -527,8 +569,7 @@ final class TrayMenuController: NSObject {
             model.toggleMicrophone()
             rebuildMenu()
         case "ask_ai_region":
-            model.navigate("ai_studio")
-            openMainWindow()
+            model.triggerAskAiRegionCapture()
         case "grab_text_ocr":
             model.triggerDirectOcrCapture()
         case "decode_qr":
@@ -538,13 +579,7 @@ final class TrayMenuController: NSObject {
         case "ruler_color_picker":
             model.openPixelRulerOverlay()
         case "hide_desktop_icons":
-            let hidden = CaptureEngine.toggleDesktopIcons()
-            if model.hideDesktopIcons != hidden {
-                model.toggleHideDesktopIcons()
-            } else {
-                model.statusNotice = hidden ? "Desktop icons hidden" : "Desktop icons visible"
-                rebuildMenu()
-            }
+            model.toggleHideDesktopIcons()
         case "open_vault", "recent_captures":
             model.navigate("vault")
             openMainWindow()
@@ -554,9 +589,17 @@ final class TrayMenuController: NSObject {
             } else {
                 model.statusNotice = "Vault is empty — capture something first"
             }
-        case "run_pipeline", "run_pipeline_safe_share":
+        case "run_pipeline":
             model.navigate("pipelines")
             openMainWindow()
+        case "run_pipeline_safe_share":
+            if let target = model.pipelines.first(where: { $0.id == "share-safe-capture" && $0.enabled })
+                ?? model.pipelines.first(where: \.enabled) {
+                model.runPipeline(target)
+            } else {
+                model.navigate("pipelines")
+                openMainWindow()
+            }
         case "save_target":
             model.navigate("settings_storage")
             openMainWindow()
@@ -581,9 +624,12 @@ final class TrayMenuController: NSObject {
         case .capture(let rect):
             lastRegionRect = rect
             model.captureRegionRect(rect, runOcr: false, pinResult: false)
+        case .window(let windowID, let rect):
+            lastRegionRect = rect
+            model.captureWindowById(windowID, fallbackRect: rect)
         case .record(let rect):
             lastRegionRect = rect
-            model.startRecordingTarget(.region(rect, displayID: nil), skipCountdown: true)
+            model.startRecordingTarget(.region(rect, displayID: nil))
         case .gif(let rect):
             lastRegionRect = rect
             model.captureRegionGif(rect: rect)

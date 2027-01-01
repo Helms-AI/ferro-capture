@@ -1,4 +1,4 @@
-project('ferro-capture-linux', version: '0.2.1', meson_version: '>= 0.60')
+project('ferro-capture-linux', version: '0.3.0', meson_version: '>= 0.60')
 
 install_data(
   'ferro_capture_gtk4.py',

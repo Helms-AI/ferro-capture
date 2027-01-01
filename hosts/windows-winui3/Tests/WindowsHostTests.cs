@@ -27,12 +27,186 @@ public sealed class WindowsHostTests : IDisposable
     }
 
     [Fact]
+    public void HotkeyRegistry_Contains25ActionsAndNoConflictsAcrossPresets()
+    {
+        var expectedActions = new[]
+        {
+            "capture_region", "capture_window", "capture_display", "capture_scroll",
+            "repeat_last_region", "self_timer_capture", "capture_region_image",
+            "record_video", "record_gif", "save_replay", "pause_resume_record",
+            "presenter_draw", "toggle_mic", "record_region_video",
+            "ask_ai_region", "grab_text_ocr", "decode_qr", "pin_clipboard",
+            "ruler_color_picker", "hide_desktop_icons",
+            "open_main_app", "open_vault", "quick_upload_last", "run_pipeline_safe_share",
+            "open_settings",
+        };
+
+        foreach (var preset in Enum.GetValues<HotkeyPreset>())
+        {
+            var host = new HotkeyAndTrayHost(preset);
+            Assert.Equal(25, host.Bindings.Count);
+            Assert.Empty(host.DetectConflicts());
+            foreach (var actionId in expectedActions)
+            {
+                Assert.Contains(host.Bindings, b => b.ActionId == actionId);
+            }
+        }
+
+        var defaultHost = new HotkeyAndTrayHost(HotkeyPreset.Ferro);
+        Assert.Equal("Alt+Win+4", defaultHost.ShortcutFor(HotkeyAction.CaptureRegionImage));
+        Assert.Equal("Alt+Win+5", defaultHost.ShortcutFor(HotkeyAction.RecordRegionVideo));
+    }
+
+    [Fact]
+    public void SettingsStore_RoundTripsSplitEditorQuickShelfAndLivePrivacy()
+    {
+        var store = new WindowsSettingsStore(_tempDir);
+        var initial = store.Load();
+        Assert.True(initial.OpenInEditorAfterCapture);
+        Assert.True(initial.OpenVideoInEditorAfterRecording);
+        Assert.False(initial.IncludeCursorInStillCapture);
+        Assert.False(initial.PlayCaptureSound);
+        Assert.True(initial.ShowQuickShelfAfterCapture);
+        Assert.Equal(6, initial.QuickShelfAutoDismissSeconds);
+        Assert.False(initial.AutoUploadAfterCapture);
+        Assert.True(initial.ShowCursorInVideo);
+        Assert.Equal(3, initial.LivePrivacyRules.Count);
+        Assert.Equal(new[] { 3, 5, 6, 10, 15, 30, 0 }, QuickShelfPolicy.AllowedAutoDismissSeconds);
+
+        Assert.NotNull(LivePrivacyEngine.ShouldMaskWindow(".env - Visual Studio Code", "Code", initial.LivePrivacyRules));
+        Assert.NotNull(LivePrivacyEngine.ShouldMaskWindow("DM", "Slack", initial.LivePrivacyRules));
+        Assert.Null(LivePrivacyEngine.ShouldMaskWindow("README.md", "Notepad", initial.LivePrivacyRules));
+
+        var updatedRules = initial.LivePrivacyRules
+            .Select(r => r.Id == "env-secrets" ? r with { Enabled = false } : r)
+            .ToArray();
+        store.Save(initial with
+        {
+            OpenInEditorAfterCapture = false,
+            OpenVideoInEditorAfterRecording = true,
+            IncludeCursorInStillCapture = true,
+            PlayCaptureSound = true,
+            ShowQuickShelfAfterCapture = false,
+            QuickShelfAutoDismissSeconds = 12,
+            AutoUploadAfterCapture = true,
+            ShowCursorInVideo = false,
+            LivePrivacyRules = updatedRules,
+        });
+
+        var reloaded = store.Load();
+        Assert.False(reloaded.OpenInEditorAfterCapture);
+        Assert.True(reloaded.OpenVideoInEditorAfterRecording);
+        Assert.True(reloaded.IncludeCursorInStillCapture);
+        Assert.True(reloaded.PlayCaptureSound);
+        Assert.False(reloaded.ShowQuickShelfAfterCapture);
+        Assert.Equal(12, reloaded.QuickShelfAutoDismissSeconds);
+        Assert.True(reloaded.AutoUploadAfterCapture);
+        Assert.False(reloaded.ShowCursorInVideo);
+        Assert.Null(LivePrivacyEngine.ShouldMaskWindow(".env", "Code", reloaded.LivePrivacyRules));
+    }
+
+    [Fact]
+    public async Task CliAndMcp_ExposesExact37VerbsAndPersistsSettingsAndHotkeys()
+    {
+        var expectedCommands = new[]
+        {
+            "status", "permissions", "list-displays", "list-windows",
+            "capture-region", "capture-window", "capture-display",
+            "record-start", "record-stop", "record-status", "replay-save",
+            "scroll-stitch", "studio-export", "video-silence-trim", "video-reframe",
+            "vault-sessions", "vault-diff", "ai-build-pipeline",
+            "ocr-extract", "qr-decode", "redact-scan-pii",
+            "vault-search", "vault-get", "vault-tag", "vault-delete",
+            "storage-list-providers", "storage-upload", "storage-queue-status", "storage-retry-dlq",
+            "pipeline-list", "pipeline-run",
+            "hotkeys-list", "hotkeys-set", "hotkeys-preset", "ai-analyze",
+            "settings-get", "settings-set",
+        };
+
+        Assert.Equal(37, expectedCommands.Length);
+        Assert.Equal(37, WindowsAiNativeHelp.CommandSpecs.Count);
+        foreach (var cmd in expectedCommands)
+        {
+            Assert.Contains(WindowsAiNativeHelp.CommandSpecs, s => s.Command == cmd);
+        }
+
+        var llmsBytes = Encoding.UTF8.GetByteCount(WindowsAiNativeHelp.LlmsCheatSheet());
+        Assert.InRange(llmsBytes, 1, 2047);
+
+        var dispatcher = new WindowsCliDispatcher(_tempDir);
+        var server = new WindowsMcpServer(dispatcher);
+        var listResp = await server.HandleLineAsync("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/list\"}");
+        Assert.NotNull(listResp);
+        using var listDoc = JsonDocument.Parse(listResp!);
+        Assert.Equal(37, listDoc.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+
+        var setRes = await dispatcher.DispatchAsync("settings-set", new Dictionary<string, string>
+        {
+            ["key"] = "quickShelfAutoDismissSeconds",
+            ["value"] = "15",
+        });
+        Assert.True(setRes.Ok);
+
+        var getRes = await dispatcher.DispatchAsync("settings-get", new Dictionary<string, string>
+        {
+            ["key"] = "quickShelfAutoDismissSeconds",
+        });
+        Assert.True(getRes.Ok);
+        Assert.Equal(15, getRes.Data!.Value.GetProperty("value").GetInt32());
+
+        var hkSet = await dispatcher.DispatchAsync("hotkeys-set", new Dictionary<string, string>
+        {
+            ["action"] = "capture_region_image",
+            ["shortcut"] = "Ctrl+Alt+Shift+4",
+        });
+        Assert.True(hkSet.Ok);
+
+        var hkPreset = await dispatcher.DispatchAsync("hotkeys-preset", new Dictionary<string, string>
+        {
+            ["preset"] = "cleanshot",
+        });
+        Assert.True(hkPreset.Ok);
+
+        var reframe = await dispatcher.DispatchAsync("video-reframe", new Dictionary<string, string>
+        {
+            ["width"] = "3840",
+            ["height"] = "2160",
+            ["aspect"] = "9:16",
+        });
+        Assert.True(reframe.Ok);
+        Assert.Equal(1215, reframe.Data!.Value.GetProperty("width").GetInt32());
+        Assert.Equal(2160, reframe.Data!.Value.GetProperty("height").GetInt32());
+
+        var built = await dispatcher.DispatchAsync("ai-build-pipeline", new Dictionary<string, string>
+        {
+            ["prompt"] = "capture window redact secrets ocr upload google drive",
+        });
+        Assert.True(built.Ok);
+        Assert.Contains("Auto-Redact Secrets", built.ToJsonString());
+
+        var perms = await dispatcher.DispatchAsync("permissions", new Dictionary<string, string>());
+        Assert.True(perms.Ok);
+
+        var qStatus = await dispatcher.DispatchAsync("storage-queue-status", new Dictionary<string, string>());
+        Assert.True(qStatus.Ok);
+
+        var aiAnalyze = await dispatcher.DispatchAsync("ai-analyze", new Dictionary<string, string>
+        {
+            ["mode"] = "stacktrace-pack",
+            ["text"] = "token=sk-live-1234567890abcdef fatal crash",
+        });
+        Assert.True(aiAnalyze.Ok);
+        Assert.DoesNotContain("sk-live-1234567890abcdef", aiAnalyze.ToJsonString());
+    }
+
+    [Fact]
     public void SettingsStore_RoundTripsPersistenceAndClampsBounds()
     {
         var store = new WindowsSettingsStore(_tempDir);
         var initial = store.Load();
         Assert.True(initial.AutoCopyToClipboard);
-        Assert.False(initial.OpenInEditorAfterCapture);
+        Assert.True(initial.OpenInEditorAfterCapture);
+        Assert.True(initial.OpenVideoInEditorAfterRecording);
         Assert.False(initial.AutoCopyVideoToClipboard);
         Assert.Equal("ferro", initial.ThemeId);
 

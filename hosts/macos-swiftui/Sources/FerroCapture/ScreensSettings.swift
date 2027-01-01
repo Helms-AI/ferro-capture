@@ -90,7 +90,31 @@ struct SettingsShellScreen: View {
     // MARK: - Tab 1: General & Hotkeys (08-hotkeys-settings.png)
 
     private var hotkeysTab: some View {
-        let conflicts = model.hotkeys.detectConflicts().count
+        let builtInConflicts = model.hotkeys.detectConflicts()
+        let pipelineConflicts = model.hotkeys.detectPipelineConflicts(pipelines: model.pipelines)
+        let actionStates = model.hotkeyRegistrationStates
+        let pipeStates = model.pipelineHotkeyStates
+        let activeCount = HotkeyRegistry.countActiveGlobalBindings(
+            actionStates: actionStates,
+            pipelineStates: pipeStates,
+            pipelines: model.pipelines,
+            safeShareShortcut: model.hotkeys.shortcut(for: .runPipelineSafeShare)
+        )
+        let osConflictCount = actionStates.values.filter {
+            if case .osConflict = $0 { return true }
+            return false
+        }.count + pipeStates.values.filter {
+            if case .osConflict = $0 { return true }
+            return false
+        }.count
+        let totalProblems = builtInConflicts.count + pipelineConflicts.count + osConflictCount
+        let hasSystemHint = osConflictCount > 0 || model.hotkeys.bindings.contains {
+            HotkeyRegistry.knownMacOSSystemShortcutNote(for: $0.displayString) != nil
+        }
+        let q = model.hotkeySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filteredPipelines = model.pipelines.filter { pipe in
+            q.isEmpty || pipe.name.lowercased().contains(q) || pipe.shortcut.lowercased().contains(q)
+        }
         let presetBinding = Binding<HotkeyPreset>(
             get: { model.hotkeys.preset },
             set: { model.applyHotkeyPreset($0) }
@@ -127,7 +151,7 @@ struct SettingsShellScreen: View {
                     .font(.system(size: 12))
                     .foregroundStyle(theme.textPrimary)
                     .padding(.horizontal, 10)
-                    .frame(width: 240, height: 28)
+                    .frame(width: 185, height: 28)
                     .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                     .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
@@ -136,25 +160,35 @@ struct SettingsShellScreen: View {
                     options: HotkeyPreset.allCases,
                     label: { $0.displayName },
                     prefix: "Preset",
-                    minWidth: 160,
+                    minWidth: 148,
                     height: 28
                 )
 
-                FerroActionButton(title: "Reset Defaults", height: 28) {
+                FerroActionButton(title: "Reset", height: 28) {
                     model.resetHotkeysToDefault()
                 }
+                .fixedSize(horizontal: true, vertical: false)
 
-                Spacer()
+                if hasSystemHint {
+                    FerroActionButton(title: "macOS Shortcuts", height: 28) {
+                        model.openMacKeyboardShortcutsSettings()
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+
+                Spacer(minLength: 6)
 
                 FerroStatusLabel(
-                    text: "\(conflicts) shortcut conflicts",
-                    color: conflicts == 0 ? theme.success : theme.danger
+                    text: totalProblems == 0
+                        ? "\(activeCount) active · 0 conflicts"
+                        : "\(activeCount) active · \(totalProblems) conflict\(totalProblems == 1 ? "" : "s")",
+                    color: totalProblems == 0 ? theme.success : theme.danger
                 )
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(HotkeyCategory.allCases, id: \.self) { cat in
-                    let q = model.hotkeySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     let rows = model.hotkeys.bindings(in: cat).filter { b in
                         q.isEmpty || b.action.title.lowercased().contains(q) || b.displayString.lowercased().contains(q)
                     }
@@ -169,9 +203,37 @@ struct SettingsShellScreen: View {
 
                         ForEach(rows) { b in
                             let recording = model.recordingHotkeyAction == b.action
-                            HStack {
-                                Text(b.action.title).font(.system(size: 12)).foregroundStyle(theme.textPrimary)
-                                Spacer()
+                            let regState = actionStates[b.action]
+                            let sysNote = HotkeyRegistry.knownMacOSSystemShortcutNote(for: b.displayString)
+                            let noteText: String? = {
+                                if let regState {
+                                    switch regState {
+                                    case .appLocal: return "App-only"
+                                    case .duplicateConflict: return "Duplicate"
+                                    case .osConflict: return "OS conflict"
+                                    case .unsupportedPlatform: return "Non-macOS"
+                                    case .registered, .unbound: break
+                                    }
+                                }
+                                return sysNote
+                            }()
+                            let noteColor: Color = {
+                                if let regState, regState.isConflict { return theme.danger }
+                                if case .unsupportedPlatform = regState { return theme.warning }
+                                return theme.textMuted
+                            }()
+                            HStack(spacing: 6) {
+                                Text(b.action.title)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .lineLimit(1)
+                                if let noteText {
+                                    Text(noteText)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(noteColor)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 6)
                                 Button {
                                     if recording {
                                         model.cancelHotkeyCapture()
@@ -179,15 +241,32 @@ struct SettingsShellScreen: View {
                                         model.beginHotkeyCapture(for: b.action)
                                     }
                                 } label: {
-                                    Text(recording ? "Press keys… (\(b.displayString))" : b.displayString)
+                                    let isEmpty = b.displayString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    let captureLabel = model.liveCapturedModifiers.isEmpty ? "Press keys…" : model.liveCapturedModifiers
+                                    Text(recording ? captureLabel : (isEmpty ? "Not set" : b.displayString))
                                         .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(theme.textPrimary)
+                                        .foregroundStyle(isEmpty && !recording ? theme.textMuted : theme.textPrimary)
                                         .padding(.horizontal, 8)
                                         .frame(minWidth: 74, minHeight: 22)
                                         .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(recording ? theme.accent.opacity(0.16) : theme.canvas))
-                                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(recording ? theme.accent : theme.borderStrong, lineWidth: 1))
+                                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(recording ? theme.accent : (regState?.isConflict == true ? theme.danger : theme.borderStrong), lineWidth: 1))
                                 }
                                 .buttonStyle(.plain)
+
+                                if !b.displayString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !recording {
+                                    Button {
+                                        model.clearHotkey(b.action)
+                                    } label: {
+                                        Text("×")
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(theme.textMuted)
+                                            .frame(width: 20, height: 22)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Clear \(b.action.title) shortcut")
+                                    .help("Clear shortcut")
+                                }
                             }
                             .padding(.horizontal, 12).padding(.vertical, 7)
                             .overlay(alignment: .top) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
@@ -199,14 +278,91 @@ struct SettingsShellScreen: View {
                 }
             }
 
+            if !filteredPipelines.isEmpty {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Custom Pipelines").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                        Spacer()
+                        Text("\(filteredPipelines.count) bindings").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(theme.elevated)
+
+                    ForEach(filteredPipelines) { pipe in
+                        let recording = model.recordingPipelineHotkeyId == pipe.id
+                        let regState = pipeStates[pipe.id]
+                        let isEmpty = pipe.shortcut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        HStack(spacing: 6) {
+                            Text(pipe.name)
+                                .font(.system(size: 12))
+                                .foregroundStyle(theme.textPrimary)
+                                .lineLimit(1)
+                            if !pipe.enabled {
+                                Text("Paused")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(theme.textMuted)
+                            } else if let regState, regState.isConflict {
+                                Text(regState.shortLabel)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(theme.danger)
+                            } else if let sysNote = HotkeyRegistry.knownMacOSSystemShortcutNote(for: pipe.shortcut) {
+                                Text(sysNote)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(theme.textMuted)
+                            }
+                            Spacer(minLength: 6)
+                            Button {
+                                if recording {
+                                    model.cancelHotkeyCapture()
+                                } else {
+                                    model.beginPipelineHotkeyCapture(for: pipe.id)
+                                }
+                            } label: {
+                                let captureLabel = model.liveCapturedModifiers.isEmpty ? "Press keys…" : model.liveCapturedModifiers
+                                Text(recording ? captureLabel : (isEmpty ? "Not set" : pipe.shortcut))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(isEmpty && !recording ? theme.textMuted : theme.textPrimary)
+                                    .padding(.horizontal, 8)
+                                    .frame(minWidth: 74, minHeight: 22)
+                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(recording ? theme.accent.opacity(0.16) : theme.canvas))
+                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(recording ? theme.accent : (regState?.isConflict == true ? theme.danger : theme.borderStrong), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+
+                            if !isEmpty && !recording {
+                                Button {
+                                    model.clearPipelineShortcut(id: pipe.id)
+                                } label: {
+                                    Text("×")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(theme.textMuted)
+                                        .frame(width: 20, height: 22)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Clear \(pipe.name) shortcut")
+                                .help("Clear shortcut")
+                            }
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .overlay(alignment: .top) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            }
+
             HStack {
-                Text("Available presets: Ferro Default · macOS Native · CleanShot · ShareX")
+                Text("Presets: Ferro · macOS Native · CleanShot · ShareX")
                     .font(theme.monoFont(11))
                     .foregroundStyle(theme.textMuted)
+                    .lineLimit(1)
                 Spacer()
-                Text("Click any keycap to rebind · Esc cancels")
+                Text("Click any keycap to rebind · Delete clears · Esc cancels")
                     .font(theme.monoFont(11))
                     .foregroundStyle(theme.textMuted)
+                    .lineLimit(1)
             }
             .padding(.top, 4)
         }
@@ -215,13 +371,14 @@ struct SettingsShellScreen: View {
     // MARK: - Tab 2: Capture & Audio
 
     private var captureAudioTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let defaultProviderName = model.providers.first(where: { $0.id == model.defaultProvider })?.displayName ?? "Local Folder"
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Capture & Audio Defaults")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("Configure still format, filename templates, ScreenCaptureKit video encoding, and separate audio tracks.")
+                    Text("Configure still, video, post-capture editor behavior, clipboard, overlay, and AI defaults.")
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textMuted)
                 }
@@ -232,8 +389,8 @@ struct SettingsShellScreen: View {
             }
 
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Still Capture & Naming")
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Still Capture & After Capture")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
@@ -241,7 +398,13 @@ struct SettingsShellScreen: View {
                     HStack {
                         Text("Default Format").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
                         Spacer()
-                        FerroDropdown(selection: $model.defaultImageFormat, options: ["PNG", "WebP", "JPEG"], label: { $0 }, minWidth: 120, height: 28)
+                        FerroDropdown(
+                            selection: $model.defaultImageFormat,
+                            options: ["PNG", ImageStudioRenderer.smallFormatDisplayLabel, "JPEG"],
+                            label: { $0 },
+                            minWidth: 120,
+                            height: 28
+                        )
                     }
                     HStack {
                         Text("Retina Scale").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
@@ -260,9 +423,32 @@ struct SettingsShellScreen: View {
                             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
                     }
                     HStack { Text("Include window shadow").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeWindowShadow) { model.includeWindowShadow.toggle() } }
-                    HStack { Text("Open captures in Studio editor").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openInEditorAfterCapture) { model.openInEditorAfterCapture.toggle() } }
+                    HStack { Text("Include cursor in screenshots").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeCursorInStillCapture) { model.includeCursorInStillCapture.toggle() } }
+                    HStack { Text("Play capture sound").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.playCaptureSound) { model.playCaptureSound.toggle() } }
+                    HStack { Text("Open Image Studio after capturing").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openInEditorAfterCapture) { model.openInEditorAfterCapture.toggle() } }
                     HStack { Text("Auto-copy screenshots to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyToClipboard) { model.autoCopyToClipboard.toggle() } }
-                    HStack { Text("Auto-copy recordings & files to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyVideoToClipboard) { model.autoCopyVideoToClipboard.toggle() } }
+                    HStack { Text("Show Quick-Access shelf after capture").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showQuickShelfAfterCapture) { model.showQuickShelfAfterCapture.toggle() } }
+                    if model.showQuickShelfAfterCapture {
+                        HStack {
+                            Text("Auto-hide Quick-Access shelf").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                            Spacer()
+                            FerroDropdown(
+                                selection: $model.quickShelfAutoDismissSeconds,
+                                options: QuickShelfPolicy.durationOptions,
+                                label: { QuickShelfPolicy.durationLabel(for: $0) },
+                                minWidth: 120,
+                                height: 28
+                            )
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack { Text("Auto-upload to default cloud provider").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoUploadAfterCapture) { model.autoUploadAfterCapture.toggle() } }
+                        if model.defaultProvider == .local {
+                            Text("Select a cloud provider in Storage Providers to auto-upload.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.textMuted)
+                        }
+                    }
 
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
@@ -298,8 +484,8 @@ struct SettingsShellScreen: View {
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Video, Audio & Overlays")
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Video, Audio & After Recording")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
@@ -333,8 +519,124 @@ struct SettingsShellScreen: View {
                         Spacer()
                         FerroDropdown(selection: $model.countdownSeconds, options: [0, 3, 5, 10], label: { $0 == 0 ? "Off" : "\($0) s" }, minWidth: 140, height: 28)
                     }
+                    HStack { Text("Open Video Studio after recording").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openVideoInEditorAfterRecording) { model.openVideoInEditorAfterRecording.toggle() } }
+                    HStack { Text("Auto-copy recordings to clipboard").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyVideoToClipboard) { model.autoCopyVideoToClipboard.toggle() } }
+                    HStack { Text("Record system audio by default").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.systemAudioOn) { model.systemAudioOn.toggle() } }
+                    HStack { Text("Record microphone by default").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.micOn) { model.setMicrophoneEnabled(!model.micOn) } }
                     HStack { Text("Separate system & mic tracks").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.separateAudioTracks) { model.separateAudioTracks.toggle() } }
+                    HStack { Text("Show cursor in video recordings").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showCursorInVideo) { model.showCursorInVideo.toggle() } }
                     HStack { Text("Hide desktop icons on capture").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.hideDesktopIcons) { model.toggleHideDesktopIcons() } }
+
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Live Privacy Exclusions")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(theme.textPrimary)
+                        ForEach(model.livePrivacyRules) { rule in
+                            HStack {
+                                Text(rule.label)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                FerroToggleSwitch(isOn: rule.enabled) {
+                                    model.toggleLivePrivacyRule(id: rule.id)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Video Studio & Overlays")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    HStack {
+                        Text("Export Format").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        FerroDropdown(
+                            selection: $model.videoExportFormat,
+                            options: ["MP4 · H.264 Hardware", "MOV · HEVC 10-bit", "Smart GIF · Palette"],
+                            label: { $0 },
+                            minWidth: 170,
+                            height: 28
+                        )
+                    }
+                    HStack {
+                        Text("Size Target").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        FerroDropdown(
+                            selection: $model.videoSizeTarget,
+                            options: ["GitHub ≤ 10 MB", "Discord ≤ 25 MB", "Original Quality"],
+                            label: { $0 },
+                            minWidth: 170,
+                            height: 28
+                        )
+                    }
+                    HStack {
+                        Text("Webcam Layout").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        FerroDropdown(
+                            selection: $model.videoWebcamLayout,
+                            options: ["Circle · Bottom Right", "Rounded · Bottom Left", "Hidden"],
+                            label: { $0 },
+                            minWidth: 170,
+                            height: 28
+                        )
+                    }
+                    HStack { Text("Auto-zoom on click").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoAutoZoom) { model.videoAutoZoom.toggle() } }
+                    HStack { Text("Cursor motion blur").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoMotionBlur) { model.videoMotionBlur.toggle() } }
+                    HStack { Text("Click ripples & keys HUD").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoClickRipples) { model.videoClickRipples.toggle() } }
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("Cursor Smoothing").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            Spacer()
+                            Text("\(Int((model.videoCursorSmoothing * 100).rounded()))%").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
+                        }
+                        FerroSlider(value: $model.videoCursorSmoothing, in: 0...1)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("AI Studio & Privacy Defaults")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    HStack { Text("Offline-only AI mode").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiOfflineOnly) { model.aiOfflineOnly.toggle() } }
+                    HStack { Text("Require approval before applying AI proposals").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiProposeMode) { model.aiProposeMode.toggle() } }
+
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    HStack {
+                        Text("Default Storage").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        Text(defaultProviderName)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.textPrimary)
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        Text("Vault Location").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer(minLength: 8)
+                        Text(model.localVaultPathDisplay)
+                            .font(theme.monoFont(11))
+                            .foregroundStyle(theme.textMuted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .topLeading)

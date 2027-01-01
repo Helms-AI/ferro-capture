@@ -352,15 +352,21 @@ public enum ScrollStitchEngine {
 
 public final class ScrollStitchSession: @unchecked Sendable {
     private struct State {
-        var frames: [CGImage] = []
+        var frames: [SpillableImageBuffer] = []
         var lastFrameHash: UInt64?
         var options: StitchOptions
     }
 
     private let lock: OSAllocatedUnfairLock<State>
+    private let memoryPool: CaptureMemoryPool
 
-    public init(options: StitchOptions = StitchOptions()) {
+    public init(options: StitchOptions = StitchOptions(), memoryPool: CaptureMemoryPool = .shared) {
+        self.memoryPool = memoryPool
         self.lock = OSAllocatedUnfairLock(initialState: State(options: options))
+    }
+
+    deinit {
+        reset()
     }
 
     public var frameCount: Int {
@@ -368,34 +374,54 @@ public final class ScrollStitchSession: @unchecked Sendable {
     }
 
     public func latestFrame() -> CGImage? {
-        lock.withLock { $0.frames.last }
+        let last = lock.withLock { $0.frames.last }
+        return last?.materializeImage()
     }
 
     /// Appends a captured frame band, returning `false` when it duplicates the previous frame identically.
     @discardableResult
     public func appendFrame(_ frame: CGImage) -> Bool {
         let hash = quickFrameHash(frame)
-        return lock.withLock { state in
+        let isDuplicate = lock.withLock { state -> Bool in
+            if let lastHash = state.lastFrameHash, lastHash == hash {
+                return true
+            }
+            return false
+        }
+        guard !isDuplicate else { return false }
+        let buffered = memoryPool.store(frame)
+        let accepted = lock.withLock { state -> Bool in
             if let lastHash = state.lastFrameHash, lastHash == hash {
                 return false
             }
-            state.frames.append(frame)
+            state.frames.append(buffered)
             state.lastFrameHash = hash
             return true
         }
+        if !accepted {
+            buffered.release()
+        }
+        return accepted
     }
 
     public func reset() {
-        lock.withLock { state in
+        let old = lock.withLock { state -> [SpillableImageBuffer] in
+            let frames = state.frames
             state.frames.removeAll(keepingCapacity: false)
             state.lastFrameHash = nil
+            return frames
+        }
+        for frame in old {
+            frame.release()
         }
     }
 
     public func finish(options: StitchOptions? = nil) -> ScrollStitchEngine.StitchResult? {
-        let snapshot = lock.withLock { ($0.frames, options ?? $0.options) }
-        guard !snapshot.0.isEmpty else { return nil }
-        return ScrollStitchEngine.stitch(frames: snapshot.0, options: snapshot.1)
+        let (buffers, resolvedOptions) = lock.withLock { ($0.frames, options ?? $0.options) }
+        guard !buffers.isEmpty else { return nil }
+        let images = buffers.compactMap { $0.materializeImage() }
+        guard !images.isEmpty else { return nil }
+        return ScrollStitchEngine.stitch(frames: images, options: resolvedOptions)
     }
 
     private func quickFrameHash(_ image: CGImage) -> UInt64 {
