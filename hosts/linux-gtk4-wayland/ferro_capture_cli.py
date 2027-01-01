@@ -33,7 +33,7 @@ import ferro_capture_v04 as v04  # noqa: E402
 import hotkeys_and_tray as ht  # noqa: E402
 import storage_providers as sp  # noqa: E402
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 
 @dataclass(frozen=True)

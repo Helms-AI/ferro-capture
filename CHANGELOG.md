@@ -3,6 +3,33 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
+## [0.4.0] - 2026-12-31
+
+### Added
+- **Studio, Video, Metal & Cross-Platform Native Capture (PR #53, #49, #55):**
+  - **#1 Canvas Loupe, Snap & Resize Handles:** `AnnotationKind.magnifyLoupe`, optional annotation style overrides (`strokeColorHex`, `strokeWidth`, `fontSize`, `magnifyZoom`), `CanvasSnapEngine` alignment guides, `CanvasHandleHitTest` corner resize handles, and inline inspector style controls.
+  - **#2 Visual Pixel-Diff & Heatmap:** `VisualDiffEngine` (`sideBySide`, `curtainSplit`, `heatmapOverlay` + comparison card export) wired from Vault `Diff` into Image Studio.
+  - **#3 Video Studio Trim, Speed, Captions & Focus:** Non-destructive per-segment trim offsets and `0.5×–4.0×` speed multipliers (`ClipTimeline`), inline editable caption cues (`SrtCaptionGenerator`), and click-to-reposition `AutoZoomKeyframe.clamped`.
+  - **#4 Lossless WebP (`VP8L`) & Optimized PNG:** Pure-Swift RIFF/VP8L `WebPEncoder` (`isFallback: false`, `ImageIO` round-trip verified), `PngOptimizer` palette quantization + metadata stripping, and `PNG (Optimized)` / `WebP (Lossless)` / `HEIC (Small)` in Studio & Settings pickers.
+  - **#5 Multi-Monitor Window-Lock Recording:** `RecorderConfig.lockToWindowID` + `followWindowAcrossDisplays` using `SCContentFilter(desktopIndependentWindow:)` across Capture Hub & Video Studio.
+  - **#8 Hardware Metal Video Composition:** `MetalVideoCompositor` (`NSLock`-guarded for Swift 6.0 / macOS 15 CI) with CPU fallback and cache purging inside `VideoExporter`.
+  - **#10 Windows Native WGC/MF & QR (PR #49):** `INativeVideoRecorderBackend` (`Direct3D11CaptureFramePool` / `IMFSinkWriter` interop, `ffmpeg` strictly fallback) + `INativeBarcodeDecoder` (WinRT first, `zbarimg` fallback).
+- **Performance, Vault FTS5 & Automation (PR #52, #55):**
+  - **#6 & #7 Tray Memory Purge & Zero-Copy `CGImage`:** `TrayMemoryPurger`, `CaptureMemoryPool.purgeForTrayIdle()`, `MetalVideoCompositor.shared.clearCaches()`, and zero-copy `CGImage` handoff (`storeDirectImage` / `CaptureClipboard.copyDirectImage`).
+  - **#9 SQLite FTS5 & 64-bit `dHash`:** `VaultIndexFts5` (`vault_fts` BM25 + `vault_hashes`), `PerceptualHash.dHash`, and near-duplicate cluster detection wired into `LocalVaultStore`.
+  - **#11–#15 Automation & Event Bus:** `AutoPipelineRouter` app/window triggers (`auto-pipelines.json`), `ClipboardFormatPreset` + `OcrTableDetector` (Markdown/CSV tables), `WatchFolderIngestor` (SHA-256 dedupe + OCR/PII), `RetentionPlanner` (dry-run default, protects pinned/tagged), and `CaptureEventBus` (`O_APPEND` PII-scrubbed `events.jsonl` + allowlisted non-shell hooks).
+- **AI Multimodal Copilot & Agentic 45-Verb Parity (PR #51, #54, #49, #50, #55):**
+  - **#16 Semantic Multimodal Vault Search:** `SemanticVaultIndex` (`VNGenerateImageFeaturePrintRequest` + concept synonym expansion + BM25/trigrams + optional Ollama embeddings).
+  - **#17 Smart Context-Aware Visual PII Redaction:** `SmartRedactionEngine` (`PiiScanner` + currency/internal hostname/sender/SSN/Luhn credit-card/customer-column heuristics + opt-in face detection & local Ollama vision).
+  - **#18 1-Click Workflow Document Generator:** `WorkflowDocumentGenerator` (`SOP`, `PR Walkthrough`, `Bug Ticket`) with click-timestamp keyframes, step badges, aligned captions, and PII scrubbing.
+  - **#19 37 → 45 CLI/MCP Parity & Ratchet Lock:** Added `capture-wait-for-change`, `capture-assert-visual`, `capture-annotate`, `vault-semantic-search`, `vault-dedupe`, `vault-retention`, `replay-ask-ai`, and `sop-generate` across **macOS, Linux, and Windows** (`help --llms`: macOS `1,643 B`, Linux `1,594 B`, Windows `1,177 B`; `46/46` completeness ratchet checks locked at `0`).
+  - **#20 Live Replay Co-Pilot & 26th Hotkey:** `ReplayCopilotService` + `HotkeyAction.askAiReplay` (`⌥⌘A` / `Alt+Super+A` / `Alt+Win+A`, `26` global bindings across all 4 presets + `27 active · 0 conflicts` with 1 user pipeline).
+
+### Verified
+- **Test suites:** `197/197` macOS Swift tests (`154` Kit + `22` CLI + `21` ACP), `30/30` Linux host tests, `13/13` Windows `.NET 8` xUnit tests, and `46/46` completeness ratchet checks (`0` gaps).
+- **Live macOS E2E & Benchmarks:** Developer ID signed `dist/FerroCapture.app` (`9/9` screens `cy = 25.0 pt`, `Δ = (0,0,0,0)`); real lossless `.webp` (`RIFF WEBP`, `30,560 B`, `ImageIO` decoded `320×268`); active RSS `260.1 MB` → tray-only idle RSS **`237.3 MB` (`-22.8 MB`, `0.0%` CPU)**, core child `2.2 MB`.
+- **Platform notes:** Windows cross-compiled `ferro-capture-windows-x86_64.exe` (`535 KB`, `45` verbs) verified via `dotnet test` on `mass-laptop01`; native `win11-ide` GUI launch awaits adding `~/.ssh/vm_ed25519.pub` to `administrators_authorized_keys`.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
