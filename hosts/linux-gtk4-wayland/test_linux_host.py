@@ -592,7 +592,20 @@ class LinuxStateAndServicesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "hotkeys.json"
             reg = ht.load_hotkeys_registry(path)
-            self.assertEqual(len(reg.bindings), 23)
+            self.assertEqual(len(reg.bindings), 25)
+            self.assertEqual(reg.shortcut_for(ht.HotkeyAction.CAPTURE_REGION_IMAGE), "Alt+Super+4")
+            self.assertEqual(reg.shortcut_for(ht.HotkeyAction.RECORD_REGION_VIDEO), "Alt+Super+5")
+            for preset in ht.HotkeyPreset:
+                preg = ht.HotkeyAndTrayRegistry(preset)
+                self.assertEqual(len(preg.bindings), 25, f"preset {preset.value} binding count")
+                self.assertEqual(preg.detect_conflicts(), (), f"preset {preset.value} conflicts")
+            menu_ids = {
+                item.id
+                for section in reg.build_status_notifier_menu("Local Folder", 60, False, False, 0)
+                for item in section.items
+            }
+            self.assertIn("capture_region_image", menu_ids)
+            self.assertIn("record_region_video", menu_ids)
             reg.apply_preset(ht.HotkeyPreset.CLEANSHOT)
             reg.update_binding(ht.HotkeyAction.CAPTURE_REGION, "Ctrl+Shift+X")
             ht.save_hotkeys_registry(reg, path)
@@ -600,6 +613,51 @@ class LinuxStateAndServicesTests(unittest.TestCase):
             reloaded = ht.load_hotkeys_registry(path)
             self.assertEqual(reloaded.preset, ht.HotkeyPreset.CLEANSHOT)
             self.assertEqual(reloaded.shortcut_for(ht.HotkeyAction.CAPTURE_REGION), "Ctrl+Shift+X")
+
+    def test_split_editor_quick_shelf_and_live_privacy_settings(self) -> None:
+        import ferro_capture_state as state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            # Legacy JSON with only open_in_editor_after_capture=False should default video flag to False too
+            path.write_text(json.dumps({"open_in_editor_after_capture": False, "quick_shelf_auto_dismiss_seconds": 99}), encoding="utf-8")
+            store = state.AppSettingsStore(path)
+            legacy = store.load()
+            self.assertFalse(legacy.open_in_editor_after_capture)
+            self.assertFalse(legacy.open_video_in_editor_after_recording)
+            self.assertEqual(legacy.quick_shelf_auto_dismiss_seconds, 6)
+            self.assertEqual(len(legacy.live_privacy_rules), 3)
+            self.assertFalse(legacy.include_cursor_in_still_capture)
+            self.assertFalse(legacy.play_capture_sound)
+            self.assertTrue(legacy.show_quick_shelf_after_capture)
+            self.assertFalse(legacy.auto_upload_after_capture)
+            self.assertTrue(legacy.show_cursor_in_video)
+
+            for allowed in (3, 5, 6, 10, 15, 30, 0):
+                self.assertEqual(state.normalize_quick_shelf_auto_dismiss_seconds(allowed), allowed)
+            self.assertEqual(state.normalize_quick_shelf_auto_dismiss_seconds(42), 6)
+
+            rules = [
+                state.LivePrivacyRule(id="env-secrets", label=".env & API key buffers", match_pattern=".env", enabled=True),
+                state.LivePrivacyRule(id="slack-dms", label="Slack DM windows", match_pattern="slack", enabled=False),
+            ]
+            self.assertIsNotNone(state.should_mask_window("prod.env - Vim", "kitty", rules))
+            self.assertIsNone(state.should_mask_window("General", "Slack", rules))
+
+            updated = state.AppSettings(
+                open_in_editor_after_capture=True,
+                open_video_in_editor_after_recording=False,
+                include_cursor_in_still_capture=True,
+                play_capture_sound=True,
+                show_quick_shelf_after_capture=False,
+                quick_shelf_auto_dismiss_seconds=15,
+                auto_upload_after_capture=True,
+                show_cursor_in_video=False,
+                live_privacy_rules=rules,
+            )
+            store.save(updated)
+            reloaded = store.load()
+            self.assertEqual(reloaded, updated)
 
     def test_image_annotation_export_with_pil_if_available(self) -> None:
         import ferro_capture_state as state
@@ -665,7 +723,91 @@ class LinuxCliAndMcpTests(unittest.TestCase):
         self.assertEqual(catalog["schema_version"], 1)
         self.assertEqual(catalog["tool"], "ferro-capture")
         self.assertIn("commands", catalog)
-        self.assertGreaterEqual(len(catalog["commands"]), 20)
+        self.assertEqual(len(catalog["commands"]), 37)
+        cmd_names = {c["command"] for c in catalog["commands"]}
+        expected_37 = {
+            "status", "permissions", "list-displays", "list-windows",
+            "capture-region", "capture-window", "capture-display",
+            "record-start", "record-stop", "record-status", "replay-save",
+            "scroll-stitch", "studio-export", "video-silence-trim", "video-reframe",
+            "vault-sessions", "vault-diff", "ai-build-pipeline",
+            "ocr-extract", "qr-decode", "redact-scan-pii",
+            "vault-search", "vault-get", "vault-tag", "vault-delete",
+            "storage-list-providers", "storage-upload", "storage-queue-status", "storage-retry-dlq",
+            "pipeline-list", "pipeline-run",
+            "hotkeys-list", "hotkeys-set", "hotkeys-preset",
+            "ai-analyze", "settings-get", "settings-set",
+        }
+        self.assertEqual(cmd_names, expected_37)
+
+    def test_pr_b_new_cli_verbs_and_settings_persistence(self) -> None:
+        import ferro_capture_state as state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatcher = self._make_cli(tmp)
+
+            # settings-get / settings-set
+            sg = dispatcher.dispatch("settings-get", {})  # type: ignore[attr-defined]
+            self.assertTrue(sg["ok"])
+            self.assertEqual(sg["data"]["quick_shelf_auto_dismiss_seconds"], 6)
+
+            ss = dispatcher.dispatch("settings-set", {"key": "quick_shelf_auto_dismiss_seconds", "value": "15"})  # type: ignore[attr-defined]
+            self.assertTrue(ss["ok"])
+            self.assertEqual(ss["data"]["quick_shelf_auto_dismiss_seconds"], 15)
+
+            ss_clamp = dispatcher.dispatch("settings-set", {"key": "quickShelfAutoDismissSeconds", "value": "999"})  # type: ignore[attr-defined]
+            self.assertTrue(ss_clamp["ok"])
+            self.assertEqual(ss_clamp["data"]["quick_shelf_auto_dismiss_seconds"], 6)
+
+            ss_split = dispatcher.dispatch("settings-set", {"key": "open_video_in_editor_after_recording", "value": "false"})  # type: ignore[attr-defined]
+            self.assertTrue(ss_split["ok"])
+            self.assertFalse(ss_split["data"]["open_video_in_editor_after_recording"])
+            self.assertTrue(ss_split["data"]["open_in_editor_after_capture"])
+
+            # video-reframe geometry
+            vr = dispatcher.dispatch("video-reframe", {"width": "1920", "height": "1080", "aspect": "9:16"})  # type: ignore[attr-defined]
+            self.assertTrue(vr["ok"])
+            self.assertLess(vr["data"]["crop"]["width"], 1920)
+            self.assertEqual(vr["data"]["crop"]["height"], 1080)
+
+            # ai-build-pipeline
+            abp = dispatcher.dispatch("ai-build-pipeline", {"prompt": "capture window redact secrets ocr"})  # type: ignore[attr-defined]
+            self.assertTrue(abp["ok"])
+            self.assertIn("capture_window", abp["data"]["steps"])
+            self.assertIn("redact_pii", abp["data"]["steps"])
+
+            # replay-save clean error when no active buffer
+            rp = dispatcher.dispatch("replay-save", {})  # type: ignore[attr-defined]
+            self.assertFalse(rp["ok"])
+            self.assertEqual(rp["error"]["code"], "NO_REPLAY_BUFFER")
+
+            # vault-sessions & vault-diff
+            c1 = dispatcher.dispatch("capture-display", {})  # type: ignore[attr-defined]
+            c2 = dispatcher.dispatch("capture-display", {})  # type: ignore[attr-defined]
+            vs = dispatcher.dispatch("vault-sessions", {})  # type: ignore[attr-defined]
+            self.assertTrue(vs["ok"])
+            self.assertGreaterEqual(len(vs["data"]["sessions"]), 1)
+            vd = dispatcher.dispatch("vault-diff", {"left": c1["data"]["id"], "right": c2["data"]["id"]})  # type: ignore[attr-defined]
+            self.assertTrue(vd["ok"])
+            self.assertIn("byte_delta", vd["data"])
+
+            # default-editor-status remains callable on Linux
+            de = dispatcher.dispatch("default-editor-status", {})  # type: ignore[attr-defined]
+            self.assertTrue(de["ok"])
+
+            # scroll-stitch when Pillow available
+            if state.has_pillow():
+                from PIL import Image
+
+                p1 = Path(tmp) / "s1.png"
+                p2 = Path(tmp) / "s2.png"
+                out = Path(tmp) / "stitched.png"
+                Image.new("RGB", (80, 40), (10, 20, 30)).save(p1)
+                Image.new("RGB", (80, 40), (40, 50, 60)).save(p2)
+                st = dispatcher.dispatch("scroll-stitch", {"paths": f"{p1},{p2}", "out": str(out), "direction": "vertical"})  # type: ignore[attr-defined]
+                self.assertTrue(st["ok"])
+                self.assertTrue(out.exists())
+                self.assertEqual(st["data"]["width"], 80)
 
     def test_cli_status_capture_redact_and_policy_gates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -717,11 +859,17 @@ class LinuxCliAndMcpTests(unittest.TestCase):
 
             list_resp = json.loads(server.handle_line(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})) or "{}")
             tools = list_resp["result"]["tools"]
-            self.assertGreaterEqual(len(tools), 20)
+            self.assertEqual(len(tools), 37)
             tool_names = {t["name"] for t in tools}
             self.assertIn("capture_status", tool_names)
             self.assertIn("capture_display", tool_names)
             self.assertIn("storage_upload", tool_names)
+            self.assertIn("settings_get", tool_names)
+            self.assertIn("settings_set", tool_names)
+            self.assertIn("scroll_stitch", tool_names)
+            self.assertIn("video_reframe", tool_names)
+            self.assertIn("video_silence_trim", tool_names)
+            self.assertIn("replay_save", tool_names)
 
             call_ok = json.loads(
                 server.handle_line(

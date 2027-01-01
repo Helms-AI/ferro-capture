@@ -69,6 +69,14 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("record-start", "record_start", "Start X11/Wayland screen recording (video-only by default).", "local_write", {"out": "optional output mp4 path", "region": "optional x,y,w,h", "mic": "optional bool", "camera": "optional bool"}, (), ("ferro-capture record-start --out clip.mp4 --json",)),
     CommandSpec("record-stop", "record_stop", "Stop active screen recording and index it in the vault.", "local_write", {}, (), ("ferro-capture record-stop --json",)),
     CommandSpec("record-status", "record_status", "Report whether a recording session is active.", "read_only", {}, (), ("ferro-capture record-status --json",)),
+    CommandSpec("replay-save", "replay_save", "Save rolling replay buffer to an MP4 in the local vault.", "local_write", {"last_seconds": "optional trailing seconds", "out": "optional output mp4 path"}, (), ("ferro-capture replay-save --last-seconds 30 --json",)),
+    CommandSpec("scroll-stitch", "scroll_stitch", "Stitch sequential scrolling frames into a single PNG.", "local_write", {"paths": "required csv image paths", "out": "optional output png path", "direction": "optional vertical|horizontal"}, (), ("ferro-capture scroll-stitch --paths a.png,b.png --out stitched.png --json",)),
+    CommandSpec("studio-export", "studio_export", "Export an image file with optional drop shadow/format conversion.", "local_write", {"path": "required input image", "out": "optional output path", "format": "optional PNG|JPEG|WEBP", "shadow": "optional bool"}, (), ("ferro-capture studio-export --path in.png --format WEBP --json",)),
+    CommandSpec("video-silence-trim", "video_silence_trim", "Trim silent pauses from a video via ffmpeg silenceremove.", "local_write", {"path": "required input video", "out": "optional output mp4 path", "threshold_db": "optional dBFS (default -42)", "min_silence_sec": "optional seconds (default 0.6)"}, (), ("ferro-capture video-silence-trim --path in.mp4 --out out.mp4 --json",)),
+    CommandSpec("video-reframe", "video_reframe", "Compute cursor-aware 9:16, 1:1, 4:5, or 16:9 reframe crop rect (and optional export).", "read_only", {"width": "optional source width", "height": "optional source height", "aspect": "optional 9:16|1:1|4:5|16:9", "path": "optional video path"}, (), ("ferro-capture video-reframe --width 1920 --height 1080 --aspect 9:16 --json",)),
+    CommandSpec("vault-sessions", "vault_sessions", "Group local vault captures into app-based Smart Sessions.", "read_only", {}, (), ("ferro-capture vault-sessions --json",)),
+    CommandSpec("vault-diff", "vault_diff", "Compute OCR and metadata diff between two vault entries.", "read_only", {"left": "required left entry id", "right": "required right entry id"}, (), ("ferro-capture vault-diff --left vc-1 --right vc-2 --json",)),
+    CommandSpec("ai-build-pipeline", "ai_build_pipeline", "Build a conflict-free pipeline definition from plain English.", "read_only", {"prompt": "required workflow description"}, (), ("ferro-capture ai-build-pipeline --prompt \"capture window redact secrets\" --json",)),
     CommandSpec("ocr-extract", "ocr_extract", "Run offline Tesseract OCR on an image file.", "read_only", {"path": "required image path"}, (), ("ferro-capture ocr-extract --path shot.png --json",)),
     CommandSpec("qr-decode", "qr_decode", "Decode QR/barcodes offline using zbarimg.", "read_only", {"path": "required image path"}, (), ("ferro-capture qr-decode --path qr.png --json",)),
     CommandSpec("redact-scan-pii", "redact_scan_pii", "Scan and redact secrets, tokens, emails, and private IPs.", "read_only", {"text": "required text"}, (), ("ferro-capture redact-scan-pii --text \"...\" --json",)),
@@ -82,13 +90,12 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("storage-retry-dlq", "storage_retry_dlq", "Retry queued offline uploads (gated by allow_upload policy).", "network_upload", {}, ("allow_upload",), ("ferro-capture --allow-upload storage-retry-dlq --json",)),
     CommandSpec("pipeline-list", "pipeline_list", "List persisted automation pipelines from pipelines.json.", "read_only", {}, (), ("ferro-capture pipeline-list --json",)),
     CommandSpec("pipeline-run", "pipeline_run", "Execute a persisted pipeline by ID.", "local_write", {"id": "required pipeline id", "path": "optional existing image path"}, (), ("ferro-capture pipeline-run --id quick-ocr-clipboard --json",)),
-    CommandSpec("hotkeys-list", "hotkeys_list", "List all 23 global hotkey bindings and conflict status.", "read_only", {}, (), ("ferro-capture hotkeys-list --json",)),
+    CommandSpec("hotkeys-list", "hotkeys_list", "List all 25 global hotkey bindings and conflict status.", "read_only", {}, (), ("ferro-capture hotkeys-list --json",)),
     CommandSpec("hotkeys-set", "hotkeys_set", "Update and persist a hotkey binding in hotkeys.json.", "local_write", {"action": "required action id", "shortcut": "required combo"}, (), ("ferro-capture hotkeys-set --action capture_region --shortcut Ctrl+Shift+4 --json",)),
     CommandSpec("hotkeys-preset", "hotkeys_preset", "Switch hotkey preset (ferro|macos|cleanshot|sharex).", "local_write", {"preset": "required preset id"}, (), ("ferro-capture hotkeys-preset --preset cleanshot --json",)),
     CommandSpec("ai-analyze", "ai_analyze", "Analyze text via local Ollama or deterministic offline fallback.", "read_only", {"mode": "bug-report|stacktrace-pack|design-xray", "text": "required text", "model": "optional Ollama model", "offline": "optional bool"}, (), ("ferro-capture ai-analyze --mode stacktrace-pack --text \"...\" --json",)),
-    CommandSpec("studio-export", "studio_export", "Export an image file with optional drop shadow/format conversion.", "local_write", {"path": "required input image", "out": "optional output path", "format": "optional PNG|JPEG|WEBP", "shadow": "optional bool"}, (), ("ferro-capture studio-export --path in.png --format WEBP --json",)),
-    CommandSpec("default-editor-status", "default_editor_status", "Query xdg-mime default handler for image MIME types.", "read_only", {}, (), ("ferro-capture default-editor-status --json",)),
-    CommandSpec("default-editor-set", "default_editor_set", "Register ferro-capture.desktop as default image editor via xdg-mime.", "local_write", {}, (), ("ferro-capture default-editor-set --json",)),
+    CommandSpec("settings-get", "settings_get", "Read persisted application settings (all or a single key).", "read_only", {"key": "optional setting key"}, (), ("ferro-capture settings-get --json",)),
+    CommandSpec("settings-set", "settings_set", "Update and persist a typed setting in settings.json.", "local_write", {"key": "required setting key", "value": "required setting value"}, (), ("ferro-capture settings-set --key quick_shelf_auto_dismiss_seconds --value 10 --json",)),
 )
 
 _SPEC_BY_CMD: dict[str, CommandSpec] = {s.command: s for s in COMMAND_SPECS}
@@ -107,16 +114,16 @@ def build_help_llms() -> str:
             "- `ferro-capture <cmd> --help --json` — command schema & side effects",
             "- `ferro-capture mcp` — stdio JSON-RPC 2.0 server",
             "",
-            "## Core Commands",
+            "## Core Commands (37 parity verbs, 25 hotkeys)",
             "- Discovery: `status`, `permissions`, `list-displays`, `list-windows`",
             "- Capture: `capture-region`, `capture-window`, `capture-display`",
-            "- Video: `record-start`, `record-stop`, `record-status`",
+            "- Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `video-reframe`, `video-silence-trim`",
+            "- Studio: `scroll-stitch --paths`, `studio-export --path --format`",
             "- Vision/PII: `ocr-extract --path`, `qr-decode --path`, `redact-scan-pii --text`",
-            "- Studio/Desktop: `studio-export --path`, `default-editor-status`, `default-editor-set`",
-            "- Vault: `vault-search`, `vault-get`, `vault-tag`, `vault-delete`",
+            "- Vault: `vault-search`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`",
             "- Storage: `storage-list-providers`, `storage-upload --allow-upload`, `storage-queue-status`, `storage-retry-dlq`",
-            "- Automation: `pipeline-list`, `pipeline-run`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`",
-            "- AI: `ai-analyze --mode bug-report|stacktrace-pack|design-xray --text`",
+            "- Automation: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`",
+            "- AI & Settings: `ai-analyze --mode ... --text`, `settings-get`, `settings-set --key --value`",
             "",
             "## Policy Gates",
             "- Cloud uploads & mic/camera OFF by default (`mcp-policy.json`, `--allow-upload`, `--allow-av`).",
@@ -606,6 +613,122 @@ class LinuxCliDispatcher:
             exec_path = str((Path(__file__).resolve().parents[2] / "plugin" / "runtime" / "ferro-capture-linux-x86_64"))
             ok, msg = self.editor_service.set_as_default_image_editor(exec_path=exec_path)
             return _ok(cmd, {"configured": ok, "message": msg}) if ok else _err(cmd, "XDG_MIME_FAILED", msg, "Ensure xdg-utils is installed.")
+
+        if cmd == "replay-save":
+            return _err(
+                cmd,
+                "NO_REPLAY_BUFFER",
+                "No active rolling replay buffer is running in this process.",
+                "Start recording with `ferro-capture record-start --json` or enable Replay inside the desktop app.",
+                "ferro-capture record-start --help --json",
+            )
+
+        if cmd == "scroll-stitch":
+            raw_paths = args.get("paths", "")
+            parts = [Path(p.strip()) for p in raw_paths.split(",") if p.strip()]
+            if not parts:
+                return _err(cmd, "MISSING_ARG", "Missing required --paths argument.", "Provide comma-separated image paths.")
+            out = Path(args["out"]) if args.get("out") else self._new_capture_path("stitched", "png")
+            saved, w, h = state.stitch_images(parts, out, direction=args.get("direction", "vertical"))
+            entry = self.vault.add_file(saved, kind="image", app_name="Scroll Stitch")
+            return _ok(cmd, {"id": entry.id, "output_path": str(saved), "width": w, "height": h, "byte_count": entry.byte_count})
+
+        if cmd == "video-silence-trim":
+            raw_path = args.get("path", "")
+            if not raw_path:
+                return _err(cmd, "MISSING_ARG", "Missing required --path argument.", "Provide an input video path.")
+            src = Path(raw_path)
+            out = Path(args["out"]) if args.get("out") else src.with_name(f"{src.stem}-trimmed.mp4")
+            thr = float(args.get("threshold_db", "-42") or "-42")
+            min_s = float(args.get("min_silence_sec", "0.6") or "0.6")
+            ok, msg = state.trim_video_silence(src, out, threshold_db=thr, min_silence_sec=min_s)
+            if not ok:
+                return _err(cmd, "TRIM_FAILED", msg, "Ensure ffmpeg is installed and input contains an audio track.")
+            entry = self.vault.add_file(out, kind="video", app_name="Silence Trim")
+            return _ok(cmd, {"id": entry.id, "output_path": str(out), "message": msg, "byte_count": entry.byte_count})
+
+        if cmd == "video-reframe":
+            aspect = args.get("aspect", "9:16")
+            fx = float(args.get("focus_x", "0.5") or "0.5")
+            fy = float(args.get("focus_y", "0.5") or "0.5")
+            raw_path = args.get("path", "")
+            if raw_path:
+                src = Path(raw_path)
+                meta = state.probe_video_metadata(src)
+                w = meta.width or int(args.get("width", "1920") or "1920")
+                h = meta.height or int(args.get("height", "1080") or "1080")
+                crop = state.compute_reframe_crop(w, h, aspect=aspect, focus_x=fx, focus_y=fy)
+                out = Path(args["out"]) if args.get("out") else src.with_name(f"{src.stem}-reframed.mp4")
+                if shutil.which("ffmpeg") is None:
+                    return _err(cmd, "FFMPEG_MISSING", "ffmpeg is required to export reframed video.", "Install ffmpeg.")
+                vf = f"crop={crop['width']}:{crop['height']}:{crop['x']}:{crop['y']}"
+                res = subprocess.run(["ffmpeg", "-y", "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(out)], capture_output=True, text=True, check=False)
+                if res.returncode != 0:
+                    return _err(cmd, "REFRAME_FAILED", f"ffmpeg crop failed: {res.stderr.strip()[:200]}", "Verify input video.")
+                entry = self.vault.add_file(out, kind="video", app_name="Reframe")
+                return _ok(cmd, {"crop": crop, "aspect": aspect, "file_path": str(out), "id": entry.id, "byte_count": entry.byte_count})
+            w = int(args.get("width", "1920") or "1920")
+            h = int(args.get("height", "1080") or "1080")
+            crop = state.compute_reframe_crop(w, h, aspect=aspect, focus_x=fx, focus_y=fy)
+            return _ok(cmd, {"crop": crop, "aspect": aspect})
+
+        if cmd == "vault-sessions":
+            return _ok(cmd, {"sessions": state.group_vault_sessions(self.vault.list_entries())})
+
+        if cmd == "vault-diff":
+            left = self.vault.get(args.get("left", ""))
+            right = self.vault.get(args.get("right", ""))
+            if left is None or right is None:
+                return _err(cmd, "NOT_FOUND", "Both --left and --right vault entry IDs must exist.", "Run `ferro-capture vault-search --json`.")
+            return _ok(cmd, state.diff_vault_entries(left, right))
+
+        if cmd == "ai-build-pipeline":
+            prompt = args.get("prompt", "")
+            if not prompt.strip():
+                return _err(cmd, "MISSING_ARG", "Missing required --prompt argument.", "Describe the capture pipeline in plain English.")
+            existing = {p.shortcut for p in self.pipelines.load() if p.shortcut}
+            built = state.build_pipeline_from_prompt(prompt, existing_shortcuts=existing)
+            return _ok(cmd, built.__dict__)
+
+        if cmd == "settings-get":
+            from dataclasses import asdict as _asdict
+
+            data = _asdict(self.settings_store.load())
+            raw_key = args.get("key", "").strip()
+            if raw_key:
+                resolved = state.resolve_setting_key(raw_key)
+                if resolved is None:
+                    return _err(cmd, "INVALID_KEY", f"Unknown setting key '{raw_key}'.", "Run `ferro-capture settings-get --json` to list keys.")
+                return _ok(cmd, {"key": resolved, "value": data[resolved]})
+            return _ok(cmd, data)
+
+        if cmd == "settings-set":
+            from dataclasses import asdict as _asdict
+
+            raw_key = args.get("key", "").strip()
+            if not raw_key:
+                return _err(cmd, "MISSING_ARG", "Missing required --key argument.", "Provide a setting key.")
+            resolved = state.resolve_setting_key(raw_key)
+            if resolved is None:
+                return _err(cmd, "INVALID_KEY", f"Unknown setting key '{raw_key}'.", "Run `ferro-capture settings-get --json` to list keys.")
+            if "value" not in args:
+                return _err(cmd, "MISSING_ARG", "Missing required --value argument.", "Provide a value to persist.")
+            raw_val = args["value"]
+            curr = self.settings_store.load()
+            current_attr = getattr(curr, resolved)
+            if resolved == "quick_shelf_auto_dismiss_seconds":
+                setattr(curr, resolved, state.normalize_quick_shelf_auto_dismiss_seconds(int(raw_val)))
+            elif isinstance(current_attr, bool):
+                setattr(curr, resolved, _is_truthy(raw_val))
+            elif isinstance(current_attr, int):
+                setattr(curr, resolved, int(raw_val))
+            elif resolved == "live_privacy_rules":
+                parsed_rules = json.loads(raw_val)
+                setattr(curr, resolved, state._parse_privacy_rules(parsed_rules))
+            else:
+                setattr(curr, resolved, raw_val)
+            self.settings_store.save(curr)
+            return _ok(cmd, _asdict(self.settings_store.load()))
 
         return _err(cmd, "UNKNOWN_COMMAND", f"Unknown command '{cmd}'.", "Run `ferro-capture help --json` to list available commands.")
 

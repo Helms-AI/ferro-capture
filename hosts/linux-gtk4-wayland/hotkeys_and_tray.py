@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`@ferro/hotkeys@1` registry (all 23 actions, 4 presets, conflict detection)
+"""`@ferro/hotkeys@1` registry (all 25 actions, 4 presets, conflict detection)
 and StatusNotifierItem (`org.kde.StatusNotifierItem`) categorized tray menu builder.
 """
 from __future__ import annotations
@@ -27,15 +27,17 @@ class HotkeyPreset(Enum):
 
 
 class HotkeyAction(Enum):
-    # Still Capture (6)
+    # Still Capture (7)
     CAPTURE_REGION = "capture_region"
+    CAPTURE_REGION_IMAGE = "capture_region_image"
     CAPTURE_WINDOW = "capture_window"
     CAPTURE_DISPLAY = "capture_display"
     CAPTURE_SCROLL = "capture_scroll"
     REPEAT_LAST_REGION = "repeat_last_region"
     SELF_TIMER_CAPTURE = "self_timer_capture"
-    # Video & Replay (6)
+    # Video & Replay (7)
     RECORD_VIDEO = "record_video"
+    RECORD_REGION_VIDEO = "record_region_video"
     RECORD_GIF = "record_gif"
     SAVE_REPLAY = "save_replay"
     PAUSE_RESUME_RECORD = "pause_resume_record"
@@ -88,15 +90,17 @@ class TrayMenuSection:
 
 def _base_bindings() -> tuple[HotkeyBinding, ...]:
     return (
-        # Still Capture (6)
+        # Still Capture (7)
         HotkeyBinding(HotkeyAction.CAPTURE_REGION, "Capture Region", HotkeyCategory.STILL, "Ctrl+Shift+4", "<Control><Shift>4"),
+        HotkeyBinding(HotkeyAction.CAPTURE_REGION_IMAGE, "Capture Region Image", HotkeyCategory.STILL, "Alt+Super+4", "<Alt><Super>4"),
         HotkeyBinding(HotkeyAction.CAPTURE_WINDOW, "Smart Window", HotkeyCategory.STILL, "Ctrl+Shift+W", "<Control><Shift>w"),
         HotkeyBinding(HotkeyAction.CAPTURE_DISPLAY, "Fullscreen / Display", HotkeyCategory.STILL, "Ctrl+Shift+3", "<Control><Shift>3"),
         HotkeyBinding(HotkeyAction.CAPTURE_SCROLL, "Scrolling 2D Capture", HotkeyCategory.STILL, "Ctrl+Shift+S", "<Control><Shift>s"),
         HotkeyBinding(HotkeyAction.REPEAT_LAST_REGION, "Repeat Last Region", HotkeyCategory.STILL, "Ctrl+Shift+L", "<Control><Shift>l"),
         HotkeyBinding(HotkeyAction.SELF_TIMER_CAPTURE, "Self-Timer Capture", HotkeyCategory.STILL, "Ctrl+Shift+T", "<Control><Shift>t"),
-        # Video & Replay (6)
+        # Video & Replay (7)
         HotkeyBinding(HotkeyAction.RECORD_VIDEO, "Record Video 4K", HotkeyCategory.VIDEO, "Ctrl+Shift+5", "<Control><Shift>5"),
+        HotkeyBinding(HotkeyAction.RECORD_REGION_VIDEO, "Record Region Video", HotkeyCategory.VIDEO, "Alt+Super+5", "<Alt><Super>5"),
         HotkeyBinding(HotkeyAction.RECORD_GIF, "Record GIF / WebP", HotkeyCategory.VIDEO, "Ctrl+Shift+G", "<Control><Shift>g"),
         HotkeyBinding(HotkeyAction.SAVE_REPLAY, "Save Rolling Replay", HotkeyCategory.VIDEO, "Ctrl+Shift+R", "<Control><Shift>r"),
         HotkeyBinding(HotkeyAction.PAUSE_RESUME_RECORD, "Pause / Resume Recording", HotkeyCategory.VIDEO, "Ctrl+Shift+Space", "<Control><Shift>space"),
@@ -154,7 +158,7 @@ def preset_bindings(preset: HotkeyPreset) -> tuple[HotkeyBinding, ...]:
 
 
 class HotkeyAndTrayRegistry:
-    """Manages all 23 global hotkeys (XDG GlobalShortcuts portal / X11 fallback)
+    """Manages all 25 global hotkeys (XDG GlobalShortcuts portal / X11 fallback)
     and projects the full categorized StatusNotifierItem tray menu.
     """
 
@@ -237,6 +241,7 @@ class HotkeyAndTrayRegistry:
                 heading="Capture Still",
                 items=(
                     TrayMenuItem("capture_region", "Capture Region", self.shortcut_for(HotkeyAction.CAPTURE_REGION)),
+                    TrayMenuItem("capture_region_image", "Capture Region Image", self.shortcut_for(HotkeyAction.CAPTURE_REGION_IMAGE)),
                     TrayMenuItem("capture_window", "Smart Window", self.shortcut_for(HotkeyAction.CAPTURE_WINDOW)),
                     TrayMenuItem("capture_display", "Fullscreen / Display", self.shortcut_for(HotkeyAction.CAPTURE_DISPLAY)),
                     TrayMenuItem("capture_scroll", "Scrolling 2D Capture", self.shortcut_for(HotkeyAction.CAPTURE_SCROLL)),
@@ -249,6 +254,7 @@ class HotkeyAndTrayRegistry:
                 heading="Video & Motion",
                 items=(
                     TrayMenuItem("record_video", "Record Video 4K", self.shortcut_for(HotkeyAction.RECORD_VIDEO)),
+                    TrayMenuItem("record_region_video", "Record Region Video", self.shortcut_for(HotkeyAction.RECORD_REGION_VIDEO)),
                     TrayMenuItem("record_gif", "Record GIF / WebP", self.shortcut_for(HotkeyAction.RECORD_GIF)),
                     TrayMenuItem("save_replay", f"Save Rolling Replay ({replay_seconds}s)", self.shortcut_for(HotkeyAction.SAVE_REPLAY)),
                     TrayMenuItem("pause_resume_record", "Pause / Resume Recording", self.shortcut_for(HotkeyAction.PAUSE_RESUME_RECORD)),
@@ -295,7 +301,7 @@ def _atomic_write_json(path: Path, payload: dict[str, object]) -> None:
 
 
 def save_hotkeys_registry(registry: HotkeyAndTrayRegistry, path: Path) -> None:
-    """Persist preset and all 23 shortcut bindings atomically to `hotkeys.json`."""
+    """Persist preset and all 25 shortcut bindings atomically to `hotkeys.json`."""
     payload: dict[str, object] = {
         "schema_version": 1,
         "preset": registry.preset.value,
