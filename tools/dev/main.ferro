@@ -34,6 +34,7 @@ Test
 
 Build and package
   build core|macos           Ferro core, or the signed app and CLI
+  build linux                Linux runtime (one Python file)
   build windows [--out DIR]  Windows runtime (needs dotnet)
   package dmg|linux [--out DIR]
                              Installers, in dist/ by default
@@ -189,6 +190,7 @@ pub fn main() -> u8 {
     if command == "ci" { return finish(o, command, run_ci(root), "", "") }
     if command == "build core" { return finish(o, command, build_core(root), "", "") }
     if command == "build macos" { return finish(o, command, build_macos(root), "", "") }
+    if command == "build linux" { return finish(o, command, build_linux(root), "", "") }
     if command == "build windows" { return finish(o, command, build_windows(root, absolute(o.out_dir, join(root, "plugin/runtime"))), "", "") }
     if command == "package dmg" { return finish(o, command, package_dmg(root, dist), "", "") }
     if command == "package linux" { return finish(o, command, package_linux(root, dist), "", "") }

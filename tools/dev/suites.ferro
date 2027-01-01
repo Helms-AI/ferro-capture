@@ -15,6 +15,7 @@ pub fn check_llms_help(label: str, command: str, version: str) -> bool {
 }
 
 pub fn check_runtime(root: str) -> bool {
+    if !check_linux_runtime(root) { return false }
     let wrapper: str = join(root, "plugin/runtime/ferro-capture")
     let platform: str = output("echo $(uname -s)-$(uname -m)")
     if platform == "Darwin-arm64" && !exists(join(root, "plugin/runtime/ferro-capture-macos-arm64")) {

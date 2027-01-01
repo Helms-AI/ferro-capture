@@ -7,6 +7,8 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Fixed
 - **Linux package crash:** the package left out `ferro_capture_v04.py`, so the packaged CLI failed to start. Packaging now includes every host module and starts the packaged CLI before it writes the archive.
+- **Linux plugin and download:** `ferro-capture-linux-x86_64` only worked inside this repository, so every command failed for plugin users. It is now one self-contained Python file. It needs `python3` and also runs on ARM.
+- **Linux default editor:** "Set as default editor" now registers the launcher that is running, not a path that exists only in this repository.
 - **Windows CI gap:** CI now compiles and tests the portable Windows host code, builds and runs the Windows CLI, and fails when the shipped Windows runtime has the wrong version. The syntax check now covers `Views/`, `Cli/` and `Tests/`. CI still does not compile the WinUI 3 app.
 
 ### Added

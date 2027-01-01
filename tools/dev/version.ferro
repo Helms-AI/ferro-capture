@@ -117,6 +117,7 @@ pub fn set_version(root: str, version: str) -> bool {
     let heading: str = "## [${version}] - ${output("date +%Y-%m-%d")}\n"
     if !write(log_path, replace_all(log, "## [Unreleased]\n", heading)) { return false }
     if !write(join(root, "VERSION"), "${version}\n") { return false }
+    if !build_linux(root) { return false }
     say("Version ${old} -> ${version}. Next: ferro-capture-dev build windows (needs dotnet), then ferro-capture-dev check version")
     true
 }
