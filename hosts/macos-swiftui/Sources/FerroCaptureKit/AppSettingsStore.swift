@@ -1,6 +1,8 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
+import os
 import UniformTypeIdentifiers
 
 // MARK: - Persistent Application Settings (`<stateDir>/settings.json`)
@@ -21,6 +23,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var openVideoInEditorAfterRecording: Bool
     public var autoCopyToClipboard: Bool
     public var autoCopyVideoToClipboard: Bool
+    public var clipboardFormatPreset: ClipboardFormatPreset
     public var showQuickShelfAfterCapture: Bool
     public var quickShelfAutoDismissSeconds: Int
     public var autoUploadAfterCapture: Bool
@@ -71,6 +74,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         openVideoInEditorAfterRecording: Bool = true,
         autoCopyToClipboard: Bool = true,
         autoCopyVideoToClipboard: Bool = true,
+        clipboardFormatPreset: ClipboardFormatPreset = .rawImage,
         showQuickShelfAfterCapture: Bool = true,
         quickShelfAutoDismissSeconds: Int = QuickShelfPolicy.defaultAutoDismissSeconds,
         autoUploadAfterCapture: Bool = false,
@@ -110,6 +114,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.openVideoInEditorAfterRecording = openVideoInEditorAfterRecording
         self.autoCopyToClipboard = autoCopyToClipboard
         self.autoCopyVideoToClipboard = autoCopyVideoToClipboard
+        self.clipboardFormatPreset = clipboardFormatPreset
         self.showQuickShelfAfterCapture = showQuickShelfAfterCapture
         self.quickShelfAutoDismissSeconds = QuickShelfPolicy.normalizedAutoDismissSeconds(quickShelfAutoDismissSeconds)
         self.autoUploadAfterCapture = autoUploadAfterCapture
@@ -154,6 +159,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.openVideoInEditorAfterRecording = try c.decodeIfPresent(Bool.self, forKey: .openVideoInEditorAfterRecording) ?? openImg
         self.autoCopyToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyToClipboard) ?? d.autoCopyToClipboard
         self.autoCopyVideoToClipboard = try c.decodeIfPresent(Bool.self, forKey: .autoCopyVideoToClipboard) ?? d.autoCopyVideoToClipboard
+        self.clipboardFormatPreset = try c.decodeIfPresent(ClipboardFormatPreset.self, forKey: .clipboardFormatPreset) ?? d.clipboardFormatPreset
         self.showQuickShelfAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .showQuickShelfAfterCapture) ?? d.showQuickShelfAfterCapture
         let rawShelfDismiss = try c.decodeIfPresent(Int.self, forKey: .quickShelfAutoDismissSeconds) ?? d.quickShelfAutoDismissSeconds
         self.quickShelfAutoDismissSeconds = QuickShelfPolicy.normalizedAutoDismissSeconds(rawShelfDismiss)
@@ -524,7 +530,67 @@ public enum DefaultImageEditorService {
 
 // MARK: - Dual Image + File URL Clipboard Helper
 
+private final class DirectImagePasteboardProvider: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
+    private let image: CGImage
+
+    init(image: CGImage) {
+        self.image = image
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        if type == .png {
+            let buffer = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(buffer, UTType.png.identifier as CFString, 1, nil) else { return }
+            CGImageDestinationAddImage(dest, image, nil)
+            if CGImageDestinationFinalize(dest) {
+                item.setData(buffer as Data, forType: .png)
+            }
+        } else if type == .tiff {
+            let buffer = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(buffer, UTType.tiff.identifier as CFString, 1, nil) else { return }
+            CGImageDestinationAddImage(dest, image, nil)
+            if CGImageDestinationFinalize(dest) {
+                item.setData(buffer as Data, forType: .tiff)
+            }
+        }
+    }
+}
+
 public enum CaptureClipboard {
+    private static let providerLock = OSAllocatedUnfairLock<DirectImagePasteboardProvider?>(initialState: nil)
+
+    /// Zero-copy pasteboard handoff backed by a lazy `NSPasteboardItemDataProvider` (encodes PNG/TIFF only on paste).
+    public static func copyDirectImage(
+        _ image: CGImage,
+        to pasteboard: NSPasteboard = .general
+    ) {
+        let provider = DirectImagePasteboardProvider(image: image)
+        providerLock.withLock { $0 = provider }
+
+        let item = NSPasteboardItem()
+        item.setDataProvider(provider, forTypes: [.png, .tiff])
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
+    }
+
+    /// Writes a smart clipboard payload (raw image, Markdown image/table, CSV, or plain OCR).
+    public static func writeSmartPayload(
+        _ payload: SmartClipboardPayload,
+        image: CGImage? = nil,
+        to pasteboard: NSPasteboard = .general
+    ) {
+        if payload.preset == .rawImage, let image {
+            copyDirectImage(image, to: pasteboard)
+            return
+        }
+        pasteboard.clearContents()
+        if let text = payload.text {
+            pasteboard.setString(text, forType: .string)
+        } else if let url = payload.imageURL {
+            pasteboard.writeObjects([url.standardizedFileURL as NSURL])
+        }
+    }
+
     /// Writes BOTH image data (PNG/TIFF) AND file URL (`NSURL`) to the pasteboard.
     public static func writeImageCapture(
         url: URL,
