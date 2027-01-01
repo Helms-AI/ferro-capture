@@ -19,7 +19,7 @@ public enum HotkeyPreset
 }
 
 /// <summary>
-/// Canonical 25 global hotkey actions matching <c>@ferro/hotkeys@1</c> and macOS <c>HotkeyAction</c> 1:1.
+/// Canonical 26 global hotkey actions matching <c>@ferro/hotkeys@1</c> and macOS <c>HotkeyAction</c> 1:1.
 /// </summary>
 public enum HotkeyAction
 {
@@ -39,8 +39,9 @@ public enum HotkeyAction
     PresenterDraw,
     ToggleMic,
     RecordRegionVideo,
-    // Tools, OCR & Pins (6)
+    // Tools, OCR & Pins (7)
     AskAiRegion,
+    AskAiReplay,
     GrabTextOcr,
     DecodeQr,
     PinClipboard,
@@ -117,7 +118,7 @@ public sealed class Win32GlobalHotkeyBackend : IGlobalHotkeyBackend
 }
 
 /// <summary>
-/// Complete <c>@ferro/hotkeys@1</c> registry (all 25 actions, 4 presets, conflict detector)
+/// Complete <c>@ferro/hotkeys@1</c> registry (all 26 actions, 4 presets, conflict detector)
 /// plus Win32 <c>RegisterHotKey</c> backend and full NotifyIcon categorized tray menu builder.
 /// </summary>
 public sealed class HotkeyAndTrayHost
@@ -158,6 +159,7 @@ public sealed class HotkeyAndTrayHost
         HotkeyAction.ToggleMic => "toggle_mic",
         HotkeyAction.RecordRegionVideo => "record_region_video",
         HotkeyAction.AskAiRegion => "ask_ai_region",
+        HotkeyAction.AskAiReplay => "ask_ai_replay",
         HotkeyAction.GrabTextOcr => "grab_text_ocr",
         HotkeyAction.DecodeQr => "decode_qr",
         HotkeyAction.PinClipboard => "pin_clipboard",
@@ -272,6 +274,7 @@ public sealed class HotkeyAndTrayHost
             new("tools", "Tools & Utilities",
             [
                 new("ask_ai_region", "Ask AI About Region", ShortcutFor(HotkeyAction.AskAiRegion)),
+                new("ask_ai_replay", "Ask AI About Last 30s", ShortcutFor(HotkeyAction.AskAiReplay)),
                 new("grab_text_ocr", "Grab Text (Offline OCR)", ShortcutFor(HotkeyAction.GrabTextOcr)),
                 new("decode_qr", "Decode QR / Barcode", ShortcutFor(HotkeyAction.DecodeQr)),
                 new("pin_clipboard", "Pin Clipboard to Screen", ShortcutFor(HotkeyAction.PinClipboard)),
@@ -311,8 +314,9 @@ public sealed class HotkeyAndTrayHost
             Make(HotkeyAction.PresenterDraw, "Presenter Draw & Laser", HotkeyCategory.Video, "Ctrl+Shift+D", ModControl | ModShift, 0x44),
             Make(HotkeyAction.ToggleMic, "Toggle Microphone", HotkeyCategory.Video, "Ctrl+Shift+M", ModControl | ModShift, 0x4D),
             Make(HotkeyAction.RecordRegionVideo, "Record Region Video", HotkeyCategory.Video, "Alt+Win+5", ModAlt | ModWin, 0x35),
-            // Tools, OCR & Pins (6)
+            // Tools, OCR & Pins (7)
             Make(HotkeyAction.AskAiRegion, "Ask AI About Region", HotkeyCategory.Tools, "Ctrl+Shift+A", ModControl | ModShift, 0x41),
+            Make(HotkeyAction.AskAiReplay, "Ask AI About Last 30s", HotkeyCategory.Tools, "Alt+Win+A", ModAlt | ModWin, 0x41),
             Make(HotkeyAction.GrabTextOcr, "Grab Text (Offline OCR)", HotkeyCategory.Tools, "Ctrl+Shift+O", ModControl | ModShift, 0x4F),
             Make(HotkeyAction.DecodeQr, "Decode QR / Barcode", HotkeyCategory.Tools, "Ctrl+Shift+Q", ModControl | ModShift, 0x51),
             Make(HotkeyAction.PinClipboard, "Pin Clipboard to Screen", HotkeyCategory.Tools, "Ctrl+Alt+P", ModControl | ModAlt, 0x50),

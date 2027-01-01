@@ -704,6 +704,7 @@ public sealed class WindowsCaptureEngine : IWindowsCaptureEngine
         StorageProviderCatalog.ForWindows().Select(p => p.Id).ToArray();
 
     private readonly IClipboardService _clipboard;
+    private readonly INativeBarcodeDecoder _barcodeDecoder;
     private readonly SegmentedRecordingPlan _recordingPlan = new();
     private readonly RollingReplayBuffer _replayBuffer = new(60, 5);
 
@@ -722,9 +723,12 @@ public sealed class WindowsCaptureEngine : IWindowsCaptureEngine
     public bool IsRollingReplayActive => _replayProcess is { HasExited: false };
     public int ReplayBufferSeconds => _replayBuffer.MaxWindowSeconds;
 
-    public WindowsCaptureEngine(IClipboardService? clipboard = null)
+    public WindowsCaptureEngine(
+        IClipboardService? clipboard = null,
+        INativeBarcodeDecoder? barcodeDecoder = null)
     {
         _clipboard = clipboard ?? new WindowsClipboardHelper();
+        _barcodeDecoder = barcodeDecoder ?? new CompositeBarcodeDecoder();
     }
 
     public Task<IReadOnlyList<WindowsDisplayInfo>> ListDisplaysAsync(CancellationToken ct = default)
@@ -1417,41 +1421,8 @@ public sealed class WindowsCaptureEngine : IWindowsCaptureEngine
     }
 #endif
 
-    public async Task<IReadOnlyList<WindowsQrResult>> DecodeQrCodesAsync(string imagePath, CancellationToken ct = default)
-    {
-        ct.ThrowIfCancellationRequested();
-        try
-        {
-            var psi = new ProcessStartInfo("zbarimg")
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-            };
-            psi.ArgumentList.Add("--raw");
-            psi.ArgumentList.Add("-q");
-            psi.ArgumentList.Add(imagePath);
-            using var proc = Process.Start(psi)
-                ?? throw new InvalidOperationException("zbarimg QR decoder binary not found on PATH.");
-            var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
-            var stderr = await proc.StandardError.ReadToEndAsync(ct);
-            await proc.WaitForExitAsync(ct);
-            if (proc.ExitCode == 4) return Array.Empty<WindowsQrResult>();
-            if (proc.ExitCode != 0)
-            {
-                throw new InvalidOperationException($"zbarimg failed (exit {proc.ExitCode}): {stderr.Trim()}");
-            }
-            return stdout
-                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(line => new WindowsQrResult(line, "QR/Barcode"))
-                .ToArray();
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            throw new InvalidOperationException("QR decoding requires 'zbarimg' on PATH.");
-        }
-    }
+    public Task<IReadOnlyList<WindowsQrResult>> DecodeQrCodesAsync(string imagePath, CancellationToken ct = default)
+        => _barcodeDecoder.DecodeAsync(imagePath, ct);
 
     public Task<bool> SetDesktopIconsVisibleAsync(bool visible, CancellationToken ct = default)
     {
