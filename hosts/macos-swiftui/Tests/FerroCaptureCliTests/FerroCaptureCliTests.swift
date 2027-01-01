@@ -15,7 +15,7 @@ final class FerroCaptureCliTests: XCTestCase {
         let data = try XCTUnwrap(jsonStr.data(using: .utf8))
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(root["schema_version"] as? Int, 1)
-        XCTAssertEqual(root["version"] as? String, "0.4.0")
+        XCTAssertEqual(root["version"] as? String, "0.4.1")
         let commands = try XCTUnwrap(root["commands"] as? [[String: Any]])
         XCTAssertGreaterThanOrEqual(commands.count, 35)
         XCTAssertTrue(commands.contains { ($0["mcp_tool"] as? String) == "capture_region" })
@@ -37,7 +37,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let llms = AiNativeHelp.llmsCheatSheet()
         XCTAssertLessThan(llms.utf8.count, 2048, "help --llms must stay strictly under 2 KB (got \(llms.utf8.count) bytes)")
-        XCTAssertTrue(llms.contains("v0.4.0"))
+        XCTAssertTrue(llms.contains("v0.4.1"))
         XCTAssertTrue(llms.contains("ferro-capture help --json"))
     }
 
@@ -69,6 +69,64 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertTrue(encoded.contains("REDACTED"))
     }
 
+    /// Checks the guard directly (never `dispatch`) so a regression cannot start a real recording.
+    func testAvPolicyBlocksEveryTruthySpellingTheRecorderAccepts() {
+        let stateDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-av-policy-\(UUID().uuidString)")
+        func makeGuard(allowAv: Bool) -> McpPolicyGuard {
+            McpPolicyGuard(
+                policy: McpPolicyConfig(autoRedactPii: true, pulseTrayOnActivity: true, allowUpload: false, allowAv: allowAv),
+                stateDirectory: stateDir
+            )
+        }
+        let denying = makeGuard(allowAv: false)
+        let allowing = makeGuard(allowAv: true)
+
+        for key in ["mic", "camera", "webcam"] {
+            for value in ["true", "1", "yes", "on", "ON", " on "] {
+                XCTAssertEqual(
+                    denying.check(command: "record-start", args: [key: value])?.code,
+                    "POLICY_AV_DISABLED",
+                    "\(key)=\(value) must be blocked"
+                )
+                XCTAssertNil(allowing.check(command: "record-start", args: [key: value]))
+            }
+            for value in ["false", "0", "no", "off", ""] {
+                XCTAssertNil(denying.check(command: "record-start", args: [key: value]), "\(key)=\(value) must stay allowed")
+            }
+        }
+        XCTAssertNil(denying.check(command: "record-start", args: [:]))
+    }
+
+    /// Builds and parses the worker command line only; no worker process is launched.
+    func testRecordWorkerArgumentsCannotSmuggleFlagsPastAvPolicy() {
+        let policy = McpPolicyConfig(autoRedactPii: true, pulseTrayOnActivity: true, allowUpload: false, allowAv: false)
+        let root = URL(fileURLWithPath: "/tmp/ferro-capture-worker-args")
+        func workerView(of args: [String: String]) -> FerroCaptureCliArgs {
+            FerroCaptureCliArgs.parse(CommandDispatcher.recordWorkerArguments(
+                args: args, policy: policy, vaultRoot: root, outputURL: root.appendingPathComponent("clip.mp4")
+            ))
+        }
+
+        for args in [["cursor": "--mic"], ["zzz": "--mic"], ["allow-av": "true", "cursor": "--mic"], ["no-auto-redact-pii": "true"]] {
+            let parsed = workerView(of: args)
+            XCTAssertNil(parsed.flags["mic"], "\(args) must not enable the microphone")
+            XCTAssertFalse(parsed.allowAvFlag, "\(args) must not grant mic/camera access")
+            XCTAssertFalse(parsed.noAutoRedactPiiFlag, "\(args) must not disable redaction")
+        }
+
+        let recorderArgs = [
+            "display": "1", "window-id": "7", "window_id": "7", "fps": "30", "codec": "hevc", "cursor": "false",
+            "system-audio": "true", "system_audio": "true", "mic": "off", "replay-window": "30", "replay_window": "30",
+            "region": "-10,0,640,480", "width": "640", "height": "480",
+        ]
+        let parsed = workerView(of: recorderArgs)
+        for (key, value) in recorderArgs {
+            XCTAssertEqual(parsed.flags[key], value, "\(key) must still reach the worker")
+        }
+        XCTAssertEqual(parsed.positional, ["__record-worker"])
+    }
+
     func testMcpJsonRpcInitializeListCallPolicyAndAuditPersistence() throws {
         let tmpDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ferro-capture-mcp-test-\(UUID().uuidString)")
@@ -79,7 +137,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let initOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#))
         XCTAssertTrue(initOut.contains("ferro-capture"))
-        XCTAssertTrue(initOut.contains("0.4.0"))
+        XCTAssertTrue(initOut.contains("0.4.1"))
 
         let listOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#))
         XCTAssertTrue(listOut.contains("capture_region"))

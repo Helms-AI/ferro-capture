@@ -220,14 +220,7 @@ public final class CommandDispatcher: @unchecked Sendable {
     }
 
     private func parseBool(_ value: String?, default defaultValue: Bool) -> Bool {
-        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else {
-            return defaultValue
-        }
-        switch raw {
-        case "true", "1", "yes", "on": return true
-        case "false", "0", "no", "off": return false
-        default: return defaultValue
-        }
+        value.flatMap(BooleanArgument.parse) ?? defaultValue
     }
 
     private func checkPermissions(for operation: CaptureOperationKind, cmd: String) -> CliEnvelope? {
@@ -277,7 +270,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             let currentHotkeys = refreshHotkeys()
             let recording = currentRecordingStatus().isRecording
             let dto = StatusDTO(
-                version: "0.4.0",
+                version: "0.4.1",
                 coreBinary: "ferro-capture-core",
                 vaultCount: vault.allEntries().count,
                 storageProvidersEnabled: StorageProviderCatalog.defaultProviders(isAppleOS: true).count,
@@ -1650,15 +1643,12 @@ public final class CommandDispatcher: @unchecked Sendable {
 
         let worker = Process()
         worker.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        var workerArgs = ["__record-worker", "--vault-root", vault.rootDirectory.path, "--out", setup.outputURL.path]
-        if policyGuard.policy.allowAv { workerArgs.append("--allow-av") }
-        if policyGuard.policy.allowUpload { workerArgs.append("--allow-upload") }
-        if !policyGuard.policy.autoRedactPii { workerArgs.append("--no-auto-redact-pii") }
-        for (k, v) in args.sorted(by: { $0.key < $1.key }) where k != "json" && k != "out" && k != "vault-root" {
-            workerArgs.append("--\(k)")
-            workerArgs.append(v)
-        }
-        worker.arguments = workerArgs
+        worker.arguments = Self.recordWorkerArguments(
+            args: args,
+            policy: policyGuard.policy,
+            vaultRoot: vault.rootDirectory,
+            outputURL: setup.outputURL
+        )
         worker.standardInput = FileHandle.nullDevice
         worker.standardOutput = FileHandle.nullDevice
         worker.standardError = FileHandle.nullDevice
@@ -1716,6 +1706,32 @@ public final class CommandDispatcher: @unchecked Sendable {
             byteCount: 0,
             droppedFrames: 0
         ))
+    }
+
+    /// Every option `buildRecorderSetup` reads, except `out`, which is passed separately.
+    private static let recordWorkerOptionKeys: Set<String> = [
+        "display", "window-id", "window_id", "fps", "codec", "cursor", "system-audio", "system_audio",
+        "mic", "replay-window", "replay_window", "region", "width", "height",
+    ]
+
+    /// Builds the detached worker's command line. The worker re-parses it and does not check policy again,
+    /// so unknown keys and flag-like values are dropped: either could enable `--mic` or `--allow-av`.
+    static func recordWorkerArguments(
+        args: [String: String],
+        policy: McpPolicyConfig,
+        vaultRoot: URL,
+        outputURL: URL
+    ) -> [String] {
+        var workerArgs = ["__record-worker", "--vault-root", vaultRoot.path, "--out", outputURL.path]
+        if policy.allowAv { workerArgs.append("--allow-av") }
+        if policy.allowUpload { workerArgs.append("--allow-upload") }
+        if !policy.autoRedactPii { workerArgs.append("--no-auto-redact-pii") }
+        for (k, v) in args.sorted(by: { $0.key < $1.key })
+            where recordWorkerOptionKeys.contains(k) && !v.hasPrefix("--") {
+            workerArgs.append("--\(k)")
+            workerArgs.append(v)
+        }
+        return workerArgs
     }
 
     private func handleRecordStop(cmd: String) -> CliEnvelope {
@@ -2765,14 +2781,6 @@ public final class CommandDispatcher: @unchecked Sendable {
         return positives.min(by: { abs($0 - raw) < abs($1 - raw) }) ?? QuickShelfPolicy.defaultAutoDismissSeconds
     }
 
-    private func parseStrictBool(_ raw: String) -> Bool? {
-        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "true", "1", "yes", "on": return true
-        case "false", "0", "no", "off": return false
-        default: return nil
-        }
-    }
-
     private func handleSettingsGet(cmd: String, args: [String: String]) -> CliEnvelope {
         let settings = settingsStore.load()
         guard let encodedData = try? JSONEncoder().encode(settings),
@@ -2822,41 +2830,41 @@ public final class CommandDispatcher: @unchecked Sendable {
 
         switch key {
         case "launchAtLogin":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.launchAtLogin = v
         case "keepInTray":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.keepInTray = v
         case "showTrayShortcuts":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.showTrayShortcuts = v
         case "defaultImageFormat":
             settings.defaultImageFormat = rawValue
         case "defaultRetinaScale":
             settings.defaultRetinaScale = rawValue
         case "includeWindowShadow":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.includeWindowShadow = v
         case "includeCursorInStillCapture":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.includeCursorInStillCapture = v
         case "playCaptureSound":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.playCaptureSound = v
         case "openInEditorAfterCapture":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.openInEditorAfterCapture = v
         case "openVideoInEditorAfterRecording":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.openVideoInEditorAfterRecording = v
         case "autoCopyToClipboard":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.autoCopyToClipboard = v
         case "autoCopyVideoToClipboard":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.autoCopyVideoToClipboard = v
         case "showQuickShelfAfterCapture":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.showQuickShelfAfterCapture = v
         case "quickShelfAutoDismissSeconds":
             guard let v = Int(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)) else {
@@ -2864,7 +2872,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             }
             settings.quickShelfAutoDismissSeconds = clampQuickShelfSeconds(v)
         case "autoUploadAfterCapture":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.autoUploadAfterCapture = v
         case "filenameTemplate":
             guard !rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -2876,16 +2884,16 @@ public final class CommandDispatcher: @unchecked Sendable {
         case "videoFps":
             settings.videoFps = rawValue
         case "separateAudioTracks":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.separateAudioTracks = v
         case "showCursorInVideo":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.showCursorInVideo = v
         case "systemAudioOn":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.systemAudioOn = v
         case "micOn":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.micOn = v
         case "replaySeconds":
             guard let v = Int(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)), v > 0 else {
@@ -2898,7 +2906,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             }
             settings.countdownSeconds = v
         case "hideDesktopIcons":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.hideDesktopIcons = v
         case "themeId":
             settings.themeId = rawValue
@@ -2908,19 +2916,19 @@ public final class CommandDispatcher: @unchecked Sendable {
             let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
             settings.localVaultPath = trimmed.isEmpty ? nil : trimmed
         case "aiOfflineOnly":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.aiOfflineOnly = v
         case "aiProposeMode":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.aiProposeMode = v
         case "videoAutoZoom":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.videoAutoZoom = v
         case "videoMotionBlur":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.videoMotionBlur = v
         case "videoClickRipples":
-            guard let v = parseStrictBool(rawValue) else { return badValue("boolean") }
+            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.videoClickRipples = v
         case "videoCursorSmoothing":
             guard let v = Double(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)), v >= 0, v <= 1 else {

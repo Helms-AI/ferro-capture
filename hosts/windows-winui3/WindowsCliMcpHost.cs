@@ -110,7 +110,7 @@ public sealed record CliEnvelope(
 
 public static class WindowsAiNativeHelp
 {
-    public const string Version = "0.4.0";
+    public const string Version = "0.4.1";
 
     /// <summary>
     /// All 37 canonical CLI/MCP verbs matching macOS <c>AiNativeHelp.swift</c> (35) plus
@@ -214,7 +214,7 @@ public static class WindowsAiNativeHelp
     }
 
     public static string LlmsCheatSheet() => string.Join('\n',
-        "# ferro-capture Windows CLI & MCP (v0.4.0)",
+        "# ferro-capture Windows CLI & MCP (v0.4.1)",
         "45 verbs, 26 hotkeys, WGC/MF+OCR+QR, dHash/diff, PII redaction & stdio MCP.",
         "Discovery: `help --json` (`schema_version:1`), `<cmd> --help --json`, `mcp`.",
         "",
