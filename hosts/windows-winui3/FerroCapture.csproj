@@ -17,7 +17,7 @@
     <DefineConstants>$(DefineConstants);WINDOWS_APP_SDK</DefineConstants>
     <Platforms>x64</Platforms>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Tests\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tests\**;Cli\**</DefaultItemExcludes>
     <FerroCoreObjectPath>$(MSBuildProjectDirectory)\..\..\.build\ferro-capture-core-win64.obj</FerroCoreObjectPath>
   </PropertyGroup>
 

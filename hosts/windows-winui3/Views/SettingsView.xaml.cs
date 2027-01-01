@@ -44,14 +44,31 @@ public sealed partial class SettingsView : UserControl
         {
             var settings = _getSettings();
             OpenInEditorToggle.IsOn = settings.OpenInEditorAfterCapture;
+            OpenVideoInEditorToggle.IsOn = settings.OpenVideoInEditorAfterRecording;
+            IncludeCursorStillToggle.IsOn = settings.IncludeCursorInStillCapture;
+            PlayCaptureSoundToggle.IsOn = settings.PlayCaptureSound;
             AutoCopyImageToggle.IsOn = settings.AutoCopyToClipboard;
             AutoCopyVideoToggle.IsOn = settings.AutoCopyVideoToClipboard;
+            AutoUploadToggle.IsOn = settings.AutoUploadAfterCapture;
+            ShowQuickShelfToggle.IsOn = settings.ShowQuickShelfAfterCapture;
+            foreach (var item in QuickShelfDurationCombo.Items.OfType<ComboBoxItem>())
+            {
+                if (int.TryParse(item.Tag?.ToString(), out var secs) && secs == settings.QuickShelfAutoDismissSeconds)
+                {
+                    QuickShelfDurationCombo.SelectedItem = item;
+                    break;
+                }
+            }
             IncludeShadowToggle.IsOn = settings.IncludeWindowShadow;
             HideIconsToggle.IsOn = settings.HideDesktopIcons;
             SeparateTracksToggle.IsOn = settings.SeparateAudioTracks;
+            ShowCursorVideoToggle.IsOn = settings.ShowCursorInVideo;
             SystemAudioToggle.IsOn = settings.SystemAudioOn;
             MicAudioToggle.IsOn = settings.MicOn;
             ReplaySecondsSlider.Value = settings.ReplaySeconds;
+            PrivacyEnvToggle.IsOn = settings.LivePrivacyRules.FirstOrDefault(r => r.Id == "env-secrets")?.Enabled ?? true;
+            PrivacySlackToggle.IsOn = settings.LivePrivacyRules.FirstOrDefault(r => r.Id == "slack-dms")?.Enabled ?? true;
+            PrivacyToastToggle.IsOn = settings.LivePrivacyRules.FirstOrDefault(r => r.Id == "os-toasts")?.Enabled ?? true;
 
             foreach (var item in ThemeCombo.Items.OfType<ComboBoxItem>())
             {
@@ -167,18 +184,38 @@ public sealed partial class SettingsView : UserControl
     private void EmitSettings()
     {
         var themeId = (ThemeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "ferro";
-        var updated = _getSettings() with
+        var dismissSecs = int.TryParse((QuickShelfDurationCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var s)
+            ? s
+            : QuickShelfPolicy.DefaultAutoDismissSeconds;
+        var current = _getSettings();
+        var updatedRules = LivePrivacyEngine.DefaultRules.Select(r => r.Id switch
+        {
+            "env-secrets" => r with { Enabled = PrivacyEnvToggle.IsOn },
+            "slack-dms" => r with { Enabled = PrivacySlackToggle.IsOn },
+            "os-toasts" => r with { Enabled = PrivacyToastToggle.IsOn },
+            _ => r,
+        }).ToArray();
+
+        var updated = current with
         {
             OpenInEditorAfterCapture = OpenInEditorToggle.IsOn,
+            OpenVideoInEditorAfterRecording = OpenVideoInEditorToggle.IsOn,
+            IncludeCursorInStillCapture = IncludeCursorStillToggle.IsOn,
+            PlayCaptureSound = PlayCaptureSoundToggle.IsOn,
             AutoCopyToClipboard = AutoCopyImageToggle.IsOn,
             AutoCopyVideoToClipboard = AutoCopyVideoToggle.IsOn,
+            AutoUploadAfterCapture = AutoUploadToggle.IsOn,
+            ShowQuickShelfAfterCapture = ShowQuickShelfToggle.IsOn,
+            QuickShelfAutoDismissSeconds = dismissSecs,
             IncludeWindowShadow = IncludeShadowToggle.IsOn,
             HideDesktopIcons = HideIconsToggle.IsOn,
             SeparateAudioTracks = SeparateTracksToggle.IsOn,
+            ShowCursorInVideo = ShowCursorVideoToggle.IsOn,
             SystemAudioOn = SystemAudioToggle.IsOn,
             MicOn = MicAudioToggle.IsOn,
             ReplaySeconds = (int)ReplaySecondsSlider.Value,
             ThemeId = themeId,
+            LivePrivacyRules = updatedRules,
         };
         _settingsStore.Save(updated);
         _onSettingsChanged(updated);
