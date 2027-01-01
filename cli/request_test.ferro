@@ -1,0 +1,78 @@
+namespace capture;
+
+priv fn given(name: str, value: str) -> Vec<Value> {
+    let v: Vec<Value> = Vec.new()
+    v.push(Value { name: name, value: value })
+    v
+}
+priv fn and(v: Vec<Value>, name: str, value: str) -> Vec<Value> { v.push(Value { name: name, value: value }); v }
+priv fn code(command: str, v: Vec<Value>) -> str { build_request(command, v).problem.code }
+
+test "cli_and_mcp_names_reach_the_same_command" {
+    assert build_request("record-start", Vec.new()).command == "record-start"
+    assert build_request("record_start", Vec.new()).command == "record-start"
+    assert build_request("capture_status", Vec.new()).command == "status"
+    assert build_request("capture-status", Vec.new()).command == "status"
+}
+
+test "internal_and_unknown_commands_are_refused" {
+    assert code("__record-worker", Vec.new()) == "UNKNOWN_COMMAND" && code("--record-worker", Vec.new()) == "UNKNOWN_COMMAND"
+    assert code("", Vec.new()) == "UNKNOWN_COMMAND" && code("mcp", Vec.new()) == "UNKNOWN_COMMAND"
+}
+
+test "argument_names_accept_dashes" {
+    let r: Request = build_request("capture-window", given("window-id", "42"))
+    assert r.problem.code == "" && value_of(r, "window_id") == "42"
+}
+
+test "unknown_arguments_are_refused_with_the_valid_names" {
+    let r: Request = build_request("capture-window", given("windowid", "42"))
+    assert r.problem.code == "UNKNOWN_ARGUMENT" && r.problem.hint.find("window_id") < r.problem.hint.len()
+    assert code("status", given("allow-av", "true")) == "UNKNOWN_ARGUMENT"
+}
+
+test "old_names_keep_working" {
+    assert value_of(build_request("capture-assert-visual", and(given("left", "a"), "right", "b")), "baseline") == "a"
+    assert value_of(build_request("capture-assert-visual", and(given("left", "a"), "right", "b")), "path") == "b"
+    assert value_of(build_request("capture-assert-visual", given("max_diff", "1")), "max_diff_percent") == "1"
+    assert value_of(build_request("capture-wait-for-change", given("threshold-percent", "2")), "threshold") == "2"
+    assert value_of(build_request("replay-save", given("seconds", "9")), "last_seconds") == "9"
+    assert value_of(build_request("sop-generate", given("text", "t")), "notes") == "t"
+    assert value_of(build_request("record-start", given("webcam", "on")), "camera") == "true"
+}
+
+test "seconds_become_milliseconds" {
+    assert value_of(build_request("capture-wait-for-change", given("timeout_sec", "5")), "timeout_ms") == "5000"
+    assert value_of(build_request("capture-wait-for-change", given("timeout_sec", "0.25")), "timeout_ms") == "250"
+    assert code("capture-wait-for-change", given("timeout_sec", "soon")) == "INVALID_NUMBER"
+    assert code("capture-wait-for-change", given("timeout_sec", "-1")) == "INVALID_NUMBER"
+    assert code("capture-wait-for-change", given("timeout_sec", "99999999999999999999")) == "INVALID_NUMBER"
+}
+
+test "dry_run_is_the_opposite_of_apply" {
+    assert value_of(build_request("vault-retention", given("dry_run", "false")), "apply") == "true"
+    assert value_of(build_request("vault-retention", given("dry-run", "true")), "apply") == "false"
+    assert value_of(build_request("vault-retention", Vec.new()), "apply") == ""
+}
+
+// A value that is not clearly yes or no must never delete captures or turn on a microphone.
+test "unclear_booleans_are_refused" {
+    assert code("vault-retention", given("dry_run", "maybe")) == "INVALID_BOOLEAN"
+    assert code("vault-retention", given("apply", "")) == "INVALID_BOOLEAN"
+    assert code("record-start", given("mic", "enabled")) == "INVALID_BOOLEAN"
+}
+
+test "one_argument_cannot_be_given_twice" {
+    assert code("record-start", and(given("mic", "false"), "mic", "true")) == "DUPLICATE_ARGUMENT"
+    assert code("vault-retention", and(given("dry_run", "true"), "apply", "true")) == "DUPLICATE_ARGUMENT"
+    assert code("capture-window", and(given("window-id", "1"), "window_id", "2")) == "DUPLICATE_ARGUMENT"
+}
+
+test "every_boolean_spelling_reads_the_same" {
+    let yes: Vec<str> = "true,1,yes,on, ON ,True".split(",")
+    let i: u64 = 0u64
+    while i < yes.len() { assert value_of(build_request("record-start", given("mic", yes[i])), "mic") == "true"; i = i + 1u64 }
+    let no: Vec<str> = "false,0,no,off, Off ".split(",")
+    i = 0u64
+    while i < no.len() { assert value_of(build_request("record-start", given("mic", no[i])), "mic") == "false"; i = i + 1u64 }
+}

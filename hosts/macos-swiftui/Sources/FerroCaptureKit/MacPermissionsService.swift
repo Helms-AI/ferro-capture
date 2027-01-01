@@ -255,8 +255,16 @@ public enum MacPermissionsService {
         )
     }
 
+    /// A bare CLI reports its folder as the main bundle, so its signature is on the executable instead.
+    public static func signingTarget(
+        bundleURL: URL = Bundle.main.bundleURL,
+        executableURL: URL? = Bundle.main.executableURL
+    ) -> URL {
+        bundleURL.pathExtension.lowercased() == "app" ? bundleURL : executableURL ?? bundleURL
+    }
+
     /// Inspects the bundle's macOS code signature to report whether TCC permissions will persist across rebuilds.
-    public static func inspectCodeSigning(bundleURL: URL = Bundle.main.bundleURL) -> CodeSigningInfo {
+    public static func inspectCodeSigning(bundleURL: URL = signingTarget()) -> CodeSigningInfo {
         let standardized = bundleURL.standardizedFileURL
         guard FileManager.default.fileExists(atPath: standardized.path) else {
             return CodeSigningInfo(

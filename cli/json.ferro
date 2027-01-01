@@ -1,0 +1,200 @@
+// Strict JSON reader shared by the capture CLI and ferro-capture-dev (through a link in tools/dev).
+namespace json;
+
+// One value and its path, for example commands.3.args_schema.region.
+// A dot inside a key is stored as byte 1, so a key cannot pass for a nested path.
+pub struct Entry { pub path: str, pub value: str, pub quoted: bool }
+
+// entries is empty when the text is not valid JSON.
+pub struct Document { pub valid: bool, pub entries: Vec<Entry> }
+
+pub fn parse(text: str) -> Document {
+    let out: Vec<Entry> = Vec.new()
+    let end: u64 = read_value(text, skip_space(text, 0u64), "", 0u64, mut out)
+    if end <= text.len() && skip_space(text, end) == text.len() { return Document { valid: true, entries: out } }
+    Document { valid: false, entries: Vec.new() }
+}
+
+// The first value at this path, or "".
+pub fn first(d: Document, path: str) -> str {
+    let i: u64 = 0u64
+    while i < d.entries.len() {
+        if d.entries[i].path == path { return d.entries[i].value }
+        i = i + 1u64
+    }
+    ""
+}
+
+// Readers return the position after what they read. A position past the end means the text is invalid.
+priv fn invalid(text: str) -> u64 { text.len() + 1u64 }
+priv fn max_depth() -> u64 { 64u64 }
+
+priv fn at(text: str, i: u64) -> u8 { if i < text.len() { text.byte(i) } else { 0u8 } }
+
+priv fn skip_space(text: str, start: u64) -> u64 {
+    let i: u64 = start
+    while i < text.len() && (text.byte(i) == 32u8 || text.byte(i) == 10u8 || text.byte(i) == 13u8 || text.byte(i) == 9u8) { i = i + 1u64 }
+    i
+}
+
+priv fn child(path: str, key: str) -> str {
+    let out: str = ""
+    if path.len() > 0u64 { out.push(path); out.push(".") }
+    let i: u64 = 0u64
+    while i < key.len() {
+        if key.byte(i) == 46u8 { out.push_byte(1u8) } else { out.push_byte(key.byte(i)) }
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn read_value(text: str, i: u64, path: str, depth: u64, mut out: Vec<Entry>) -> u64 {
+    if depth > max_depth() { return invalid(text) }
+    let b: u8 = at(text, i)
+    if b == 123u8 { return read_members(text, i, path, depth, true, mut out) }
+    if b == 91u8 { return read_members(text, i, path, depth, false, mut out) }
+    if b == 34u8 {
+        let s: Text = read_string(text, i)
+        if s.next <= text.len() { out.push(Entry { path: path, value: s.value, quoted: true }) }
+        return s.next
+    }
+    let end: u64 = read_word(text, i)
+    if end <= text.len() { out.push(Entry { path: path, value: part(text, i, end), quoted: false }) }
+    end
+}
+
+// An object or an array, without trailing commas.
+priv fn read_members(text: str, start: u64, path: str, depth: u64, object: bool, mut out: Vec<Entry>) -> u64 {
+    let close: u8 = if object { 125u8 } else { 93u8 }
+    let i: u64 = skip_space(text, start + 1u64)
+    if at(text, i) == close { return i + 1u64 }
+    let index: u64 = 0u64
+    while i < text.len() {
+        let key: str = "${index}"
+        if object {
+            if at(text, i) != 34u8 { return invalid(text) }
+            let s: Text = read_string(text, i)
+            if s.next > text.len() { return invalid(text) }
+            key = s.value
+            i = skip_space(text, s.next)
+            if at(text, i) != 58u8 { return invalid(text) }
+            i = skip_space(text, i + 1u64)
+        }
+        i = read_value(text, i, child(path, key), depth + 1u64, mut out)
+        if i > text.len() { return invalid(text) }
+        i = skip_space(text, i)
+        if at(text, i) == close { return i + 1u64 }
+        if at(text, i) != 44u8 { return invalid(text) }
+        i = skip_space(text, i + 1u64)
+        index = index + 1u64
+    }
+    invalid(text)
+}
+
+priv struct Text { value: str, next: u64 }
+
+// Returns 65536 when the four characters are not hexadecimal.
+priv fn hex4(text: str, start: u64) -> u64 {
+    let code: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 4u64 {
+        let b: u64 = at(text, start + i).to_u64()
+        let digit: u64 = 16u64
+        if b >= 48u64 && b <= 57u64 { digit = b - 48u64 }
+        if b >= 97u64 && b <= 102u64 { digit = b - 87u64 }
+        if b >= 65u64 && b <= 70u64 { digit = b - 55u64 }
+        if digit == 16u64 { return 65536u64 }
+        code = code * 16u64 + digit
+        i = i + 1u64
+    }
+    code
+}
+
+priv fn utf8(code: u64) -> str {
+    let out: str = ""
+    if code < 128u64 { out.push_byte(code.to_u8()); return out }
+    if code < 2048u64 { out.push_byte((192u64 + code / 64u64).to_u8()) }
+    else if code < 65536u64 {
+        out.push_byte((224u64 + code / 4096u64).to_u8())
+        out.push_byte((128u64 + code / 64u64 % 64u64).to_u8())
+    } else {
+        out.push_byte((240u64 + code / 262144u64).to_u8())
+        out.push_byte((128u64 + code / 4096u64 % 64u64).to_u8())
+        out.push_byte((128u64 + code / 64u64 % 64u64).to_u8())
+    }
+    out.push_byte((128u64 + code % 64u64).to_u8())
+    out
+}
+
+priv fn read_string(text: str, start: u64) -> Text {
+    let bad: Text = Text { value: "", next: invalid(text) }
+    let out: str = ""
+    let i: u64 = start + 1u64
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        if b == 34u8 { return Text { value: out, next: i + 1u64 } }
+        if b < 32u8 { return bad }
+        if b != 92u8 { out.push_byte(b); i = i + 1u64; continue }
+        let e: u8 = at(text, i + 1u64)
+        i = i + 2u64
+        if e == 34u8 || e == 92u8 || e == 47u8 { out.push_byte(e) }
+        else if e == 110u8 { out.push_byte(10u8) }
+        else if e == 116u8 { out.push_byte(9u8) }
+        else if e == 114u8 { out.push_byte(13u8) }
+        else if e == 98u8 { out.push_byte(8u8) }
+        else if e == 102u8 { out.push_byte(12u8) }
+        else if e == 117u8 {
+            let code: u64 = hex4(text, i)
+            i = i + 4u64
+            if code == 65536u64 || (code >= 56320u64 && code < 57344u64) { return bad }
+            if code >= 55296u64 && code < 56320u64 {
+                if at(text, i) != 92u8 || at(text, i + 1u64) != 117u8 { return bad }
+                let low: u64 = hex4(text, i + 2u64)
+                if low < 56320u64 || low >= 57344u64 { return bad }
+                code = 65536u64 + (code - 55296u64) * 1024u64 + (low - 56320u64)
+                i = i + 6u64
+            }
+            out.push(utf8(code))
+        }
+        else { return bad }
+    }
+    bad
+}
+
+priv fn part(text: str, start: u64, end: u64) -> str {
+    let out: str = ""
+    let i: u64 = start
+    while i < end { out.push_byte(text.byte(i)); i = i + 1u64 }
+    out
+}
+
+priv fn digits(text: str, start: u64) -> u64 {
+    let i: u64 = start
+    while at(text, i) >= 48u8 && at(text, i) <= 57u8 { i = i + 1u64 }
+    i
+}
+
+// true, false, null or a number.
+priv fn read_word(text: str, start: u64) -> u64 {
+    if part(text, start, least(start + 4u64, text.len())) == "true" || part(text, start, least(start + 4u64, text.len())) == "null" { return start + 4u64 }
+    if part(text, start, least(start + 5u64, text.len())) == "false" { return start + 5u64 }
+    let i: u64 = if at(text, start) == 45u8 { start + 1u64 } else { start }
+    let whole: u64 = digits(text, i)
+    if whole == i || (at(text, i) == 48u8 && whole > i + 1u64) { return invalid(text) }
+    i = whole
+    if at(text, i) == 46u8 {
+        let end: u64 = digits(text, i + 1u64)
+        if end == i + 1u64 { return invalid(text) }
+        i = end
+    }
+    if at(text, i) == 101u8 || at(text, i) == 69u8 {
+        i = i + 1u64
+        if at(text, i) == 43u8 || at(text, i) == 45u8 { i = i + 1u64 }
+        let end: u64 = digits(text, i)
+        if end == i { return invalid(text) }
+        i = end
+    }
+    i
+}
+
+priv fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }

@@ -73,6 +73,7 @@ plugin/
 ├── runtime/
 │   ├── ferro-capture                     # Smart macOS/Linux launcher
 │   ├── ferro-capture-macos-arm64         # Native macOS host + ferro-capture-core
+│   ├── ferro-capture-shared-macos-arm64  # Shared front end: checks arguments and policy first
 │   ├── ferro-capture-linux-aarch64       # Native Linux host (Build 3)
 │   └── ferro-capture-windows-x86_64.exe  # Native Windows host (Build 2)
 └── skills/ferro-capture/SKILL.md

@@ -115,11 +115,15 @@ public final class CommandDispatcher: @unchecked Sendable {
         }
     }
 
+    func auditRefusal(command: String, target: String, harness: String) {
+        policyGuard.appendAudit(harness: harness, tool: command, target: target, status: "Blocked (policy)", isWarning: true)
+    }
+
     public func dispatch(command rawCmd: String, args: [String: String], harness: String = "CLI") -> CliEnvelope {
         let cmd = normalizeCommandName(rawCmd)
 
         if let violation = policyGuard.check(command: cmd, args: args) {
-            policyGuard.appendAudit(harness: harness, tool: cmd, target: args["provider"] ?? "", status: "Blocked (policy)", isWarning: true)
+            auditRefusal(command: cmd, target: args["provider"] ?? "", harness: harness)
             return CliEnvelope.failure(command: cmd, error: violation)
         }
 
@@ -270,7 +274,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             let currentHotkeys = refreshHotkeys()
             let recording = currentRecordingStatus().isRecording
             let dto = StatusDTO(
-                version: "0.4.2",
+                version: "0.5.0",
                 coreBinary: "ferro-capture-core",
                 vaultCount: vault.allEntries().count,
                 storageProvidersEnabled: StorageProviderCatalog.defaultProviders(isAppleOS: true).count,

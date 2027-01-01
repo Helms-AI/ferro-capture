@@ -1,0 +1,234 @@
+// Turns a command name and raw arguments into one checked request, the same way for the CLI and MCP.
+namespace capture;
+
+pub struct Value { pub name: str, pub value: str }
+
+// An empty code means there is no problem.
+pub struct Problem { pub code: str, pub message: str, pub hint: str, pub fix_command: str }
+
+// Only these values may reach a platform. The raw input must never be passed on.
+pub struct Request { pub command: str, pub effect: str, pub values: Vec<Value>, pub problem: Problem }
+
+// How an older argument name maps to the shared one.
+priv enum Change { Rename, Opposite, SecondsToMilliseconds }
+priv struct OldName { command: str, old: str, name: str, change: Change }
+
+priv fn old_names() -> Vec<OldName> {
+    let all: Vec<OldName> = Vec.new()
+    all.push(OldName { command: "capture-wait-for-change", old: "threshold_percent", name: "threshold", change: .Rename })
+    all.push(OldName { command: "capture-wait-for-change", old: "heatmap", name: "heatmap_out", change: .Rename })
+    all.push(OldName { command: "capture-wait-for-change", old: "timeout_sec", name: "timeout_ms", change: .SecondsToMilliseconds })
+    all.push(OldName { command: "capture-assert-visual", old: "left", name: "baseline", change: .Rename })
+    all.push(OldName { command: "capture-assert-visual", old: "right", name: "path", change: .Rename })
+    all.push(OldName { command: "capture-assert-visual", old: "candidate", name: "path", change: .Rename })
+    all.push(OldName { command: "capture-assert-visual", old: "max_diff", name: "max_diff_percent", change: .Rename })
+    all.push(OldName { command: "capture-assert-visual", old: "threshold", name: "max_diff_percent", change: .Rename })
+    all.push(OldName { command: "capture-assert-visual", old: "heatmap", name: "heatmap_out", change: .Rename })
+    all.push(OldName { command: "record-start", old: "webcam", name: "camera", change: .Rename })
+    all.push(OldName { command: "replay-save", old: "seconds", name: "last_seconds", change: .Rename })
+    all.push(OldName { command: "sop-generate", old: "text", name: "notes", change: .Rename })
+    all.push(OldName { command: "vault-retention", old: "dry_run", name: "apply", change: .Opposite })
+    all
+}
+
+// Arguments that at least one platform reads but the shared definition does not list.
+priv fn unlisted_arguments(command: str) -> Vec<str> {
+    if command == "capture-region" || command == "capture-window" || command == "capture-display" { return "region,window_id,display".split(",") }
+    if command == "capture-wait-for-change" { return "pixel_threshold".split(",") }
+    if command == "capture-assert-visual" { return "display".split(",") }
+    if command == "capture-annotate" { return "shadow,x,y,width,height".split(",") }
+    if command == "record-start" { return "width,height,replay_window".split(",") }
+    if command == "studio-export" { return "shadow".split(",") }
+    if command == "replay-ask-ai" { return "text".split(",") }
+    if command == "vault-delete" { return "delete_file".split(",") }
+    if command == "pipeline-run" { return "region,display,window_id".split(",") }
+    if command == "hotkeys-set" { return "clear".split(",") }
+    Vec.new()
+}
+
+priv fn find(text: str, part: str) -> bool { text.find(part) < text.len() }
+
+priv fn is_boolean(c: CommandSpec, name: str) -> bool {
+    let i: u64 = 0u64
+    while i < c.arguments.len() {
+        if c.arguments[i].name == name { return find(c.arguments[i].help, "optional bool") }
+        i = i + 1u64
+    }
+    name == "shadow" || name == "delete_file" || name == "clear"
+}
+
+priv fn accepts(c: CommandSpec, name: str) -> bool {
+    let i: u64 = 0u64
+    while i < c.arguments.len() {
+        if c.arguments[i].name == name { return true }
+        i = i + 1u64
+    }
+    let more: Vec<str> = unlisted_arguments(c.name)
+    i = 0u64
+    while i < more.len() {
+        if more[i] == name { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn swapped(s: str, from: u8, to: u8) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < s.len() {
+        out.push_byte(if s.byte(i) == from { to } else { s.byte(i) })
+        i = i + 1u64
+    }
+    out
+}
+
+// "true", "false", or "" when the text is neither.
+pub fn boolean(raw: str) -> str {
+    let word: str = ""
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b: u8 = raw.byte(i)
+        if b >= 65u8 && b <= 90u8 { word.push_byte(b + 32u8) } else { word.push_byte(b) }
+        i = i + 1u64
+    }
+    let start: u64 = 0u64
+    let end: u64 = word.len()
+    while start < end && word.byte(start) <= 32u8 { start = start + 1u64 }
+    while end > start && word.byte(end - 1u64) <= 32u8 { end = end - 1u64 }
+    let trimmed: str = ""
+    i = start
+    while i < end { trimmed.push_byte(word.byte(i)); i = i + 1u64 }
+    if trimmed == "true" || trimmed == "1" || trimmed == "yes" || trimmed == "on" { return "true" }
+    if trimmed == "false" || trimmed == "0" || trimmed == "no" || trimmed == "off" { return "false" }
+    ""
+}
+
+// "2.5" becomes "2500". Returns "" for anything that is not a plain number of up to nine digits.
+priv fn milliseconds(raw: str) -> str {
+    let whole: u64 = 0u64
+    let fraction: u64 = 0u64
+    let places: u64 = 0u64
+    let count: u64 = 0u64
+    let dots: u64 = 0u64
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b: u8 = raw.byte(i)
+        if b == 46u8 { dots = dots + 1u64 }
+        else if b < 48u8 || b > 57u8 { return "" }
+        else if dots == 0u64 { whole = whole * 10u64 + (b - 48u8).to_u64(); count = count + 1u64 }
+        else if places < 3u64 { fraction = fraction * 10u64 + (b - 48u8).to_u64(); places = places + 1u64 }
+        if count > 9u64 { return "" }
+        i = i + 1u64
+    }
+    if count == 0u64 || dots > 1u64 { return "" }
+    while places < 3u64 { fraction = fraction * 10u64; places = places + 1u64 }
+    "${whole * 1000u64 + fraction}"
+}
+
+pub fn no_problem() -> Problem { Problem { code: "", message: "", hint: "", fix_command: "" } }
+
+pub fn refused(command: str, code: str, message: str, hint: str) -> Request {
+    Request { command: command, effect: "", values: Vec.new(), problem: Problem { code: code, message: message, hint: hint, fix_command: if code == "UNKNOWN_COMMAND" { "ferro-capture help --json" } else { "ferro-capture ${command} --help --json" } } }
+}
+
+pub fn value_of(r: Request, name: str) -> str {
+    let i: u64 = 0u64
+    while i < r.values.len() {
+        if r.values[i].name == name { return r.values[i].value }
+        i = i + 1u64
+    }
+    ""
+}
+
+priv fn has_value(values: Vec<Value>, name: str) -> bool {
+    let i: u64 = 0u64
+    while i < values.len() {
+        if values[i].name == name { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn argument_names(c: CommandSpec) -> str {
+    if c.arguments.len() == 0u64 { return "${c.name} takes no arguments." }
+    let out: str = "Valid arguments: "
+    let i: u64 = 0u64
+    while i < c.arguments.len() {
+        if i > 0u64 { out.push(", ") }
+        out.push(c.arguments[i].name)
+        i = i + 1u64
+    }
+    out.push(".")
+    out
+}
+
+priv fn find_command(raw: str) -> u64 {
+    let all: Vec<CommandSpec> = all_commands()
+    let dashed: str = swapped(raw, 95u8, 45u8)
+    let i: u64 = 0u64
+    while i < all.len() && all[i].name != dashed && swapped(all[i].mcp_tool, 95u8, 45u8) != dashed { i = i + 1u64 }
+    i
+}
+
+// Returns "" when there is no such command.
+pub fn command_help(raw: str) -> str {
+    let all: Vec<CommandSpec> = all_commands()
+    let i: u64 = find_command(raw)
+    if i < all.len() { command_json(all[i]) } else { "" }
+}
+
+// True when the argument is a yes or no, so it may be given without a value.
+pub fn is_switch(raw_command: str, raw_name: str) -> bool {
+    let all: Vec<CommandSpec> = all_commands()
+    let found: u64 = find_command(raw_command)
+    if found == all.len() { return false }
+    let name: str = swapped(raw_name, 45u8, 95u8)
+    let renames: Vec<OldName> = old_names()
+    let i: u64 = 0u64
+    while i < renames.len() {
+        if renames[i].command == all[found].name && renames[i].old == name { return is_boolean(all[found], renames[i].name) }
+        i = i + 1u64
+    }
+    is_boolean(all[found], name)
+}
+
+pub fn build_request(raw_command: str, raw: Vec<Value>) -> Request {
+    let all: Vec<CommandSpec> = all_commands()
+    let found: u64 = find_command(raw_command)
+    if found == all.len() { return refused(raw_command, "UNKNOWN_COMMAND", "Unknown command: ${raw_command}", "Run `ferro-capture help --json` to list every command.") }
+    let c: CommandSpec = all[found]
+    let renames: Vec<OldName> = old_names()
+    let values: Vec<Value> = Vec.new()
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let name: str = swapped(raw[i].name, 45u8, 95u8)
+        let value: str = raw[i].value
+        let opposite: bool = false
+        let j: u64 = 0u64
+        while j < renames.len() {
+            if renames[j].command == c.name && renames[j].old == name {
+                name = renames[j].name
+                match renames[j].change {
+                    .Rename => {},
+                    .Opposite => { opposite = true },
+                    .SecondsToMilliseconds => {
+                        value = milliseconds(value)
+                        if value.len() == 0u64 { return refused(c.name, "INVALID_NUMBER", "${raw[i].name} must be a number of seconds.", "Example: 2.5") }
+                    },
+                }
+                break
+            }
+            j = j + 1u64
+        }
+        if !accepts(c, name) { return refused(c.name, "UNKNOWN_ARGUMENT", "${c.name} has no argument named ${raw[i].name}.", argument_names(c)) }
+        if has_value(values, name) { return refused(c.name, "DUPLICATE_ARGUMENT", "${name} was given more than once.", "Give each argument once. An older name counts as the same argument.") }
+        if is_boolean(c, name) {
+            value = boolean(value)
+            if value.len() == 0u64 { return refused(c.name, "INVALID_BOOLEAN", "${raw[i].name} must be true or false.", "Accepted: true, false, yes, no, on, off, 1, 0.") }
+            if opposite { value = if value == "true" { "false" } else { "true" } }
+        }
+        values.push(Value { name: name, value: value })
+        i = i + 1u64
+    }
+    Request { command: c.name, effect: effect_id(c.effect), values: values, problem: no_problem() }
+}
