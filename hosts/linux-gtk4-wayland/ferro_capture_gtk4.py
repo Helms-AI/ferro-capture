@@ -1054,10 +1054,13 @@ def _format_duration(seconds: float) -> str:
     return f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
-def _launcher_exec_path() -> str:
+def launcher_exec_path() -> str:
     local_bin = Path.home() / ".local" / "bin" / "ferro-capture"
     if local_bin.exists():
         return str(local_bin)
+    runtime = Path(__file__).resolve().parent
+    if runtime.is_file():  # Running from the single-file runtime: the "folder" is the archive itself.
+        return str(runtime)
     launcher = Path(__file__).resolve().parents[2] / "plugin" / "runtime" / "ferro-capture-linux-x86_64"
     if launcher.exists():
         return str(launcher)
@@ -2868,7 +2871,7 @@ def run_gtk4_app(
             set_btn.add_css_class("ferro-primary-btn")
 
             def _set_default(_b: Any) -> None:
-                editor_service.install_desktop_entry(exec_path=_launcher_exec_path())
+                editor_service.install_desktop_entry(exec_path=launcher_exec_path())
                 ok, msg = editor_service.set_as_default_image_editor()
                 self.set_status(msg if ok else f"Default editor error: {msg}")
                 self.navigate("settings")
@@ -2879,7 +2882,7 @@ def run_gtk4_app(
             inst_btn.connect(
                 "clicked",
                 lambda _b: (
-                    self.set_status(f"Installed {editor_service.install_desktop_entry(exec_path=_launcher_exec_path())}"),
+                    self.set_status(f"Installed {editor_service.install_desktop_entry(exec_path=launcher_exec_path())}"),
                     self.navigate("settings"),
                 ),
             )

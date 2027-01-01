@@ -33,6 +33,50 @@ priv fn stage_linux(root: str, stage_dir: str) -> bool {
         && check_llms_help("Packaged Linux CLI", "PYTHONDONTWRITEBYTECODE=1 ${q(join(stage_dir, "bin/ferro-capture"))}", current_version(root))
 }
 
+pub fn linux_runtime() -> str { "plugin/runtime/ferro-capture-linux-x86_64" }
+
+// Packs every host module into one file that python3 can run directly.
+// Fixed timestamps and modes keep the file unchanged when the sources are unchanged.
+pub fn build_linux(root: str) -> bool {
+    let work: str = make_temp_dir()
+    let modules: Vec<str> = linux_modules(root)
+    let sources: str = ""
+    let i: u64 = 0u64
+    while i < modules.len() { sources.push(" ${q(join(root, modules[i]))}"); i = i + 1u64 }
+    let stage: str = join(work, "app")
+    let built: str = join(work, "runtime")
+    let target: str = join(root, linux_runtime())
+    let ok: bool = sh("mkdir ${q(stage)} && cp${sources} ${q(stage)}")
+        && write(join(stage, "__main__.py"), "from ferro_capture_cli import main\n\nraise SystemExit(main())\n")
+        && sh("export TZ=UTC; chmod 644 ${q(stage)}/*.py && touch -t 202001010000 ${q(stage)}/*.py && python3 -m zipapp ${q(stage)} -p '/usr/bin/env python3' -o ${q(built)}")
+        && check_llms_help("Linux runtime", q(built), current_version(root))
+        && sh("cp ${q(built)} ${q(target)} && chmod 755 ${q(target)}")
+    drop_temp_dir(work)
+    if ok { say("Built ${target}") }
+    ok
+}
+
+// The runtime is committed, so it must hold the current modules, and it must run without the repository.
+pub fn check_linux_runtime(root: str) -> bool {
+    if !have("unzip") || !have("python3") { return fail_with("unzip and python3 are required to check the Linux runtime") }
+    let runtime: str = join(root, linux_runtime())
+    let modules: Vec<str> = linux_modules(root)
+    let packed: u64 = number_at(output("unzip -Z1 ${q(runtime)} 2>/dev/null | grep -c '[.]py$'"), 0u64)
+    let current: bool = packed == modules.len() + 1u64
+    let i: u64 = 0u64
+    while i < modules.len() {
+        let file: str = q(join(root, modules[i]))
+        if !sh_quiet("unzip -p ${q(runtime)} \"$(basename ${file})\" | cmp -s - ${file}") { current = false }
+        i = i + 1u64
+    }
+    if !current { return fail_with("${linux_runtime()} does not match its sources. Run: ferro-capture-dev build linux") }
+    let work: str = make_temp_dir()
+    let copy: str = join(work, "ferro-capture")
+    let ok: bool = sh("cp ${q(runtime)} ${q(copy)}") && check_llms_help("Linux runtime", "cd / && ${q(copy)}", current_version(root))
+    drop_temp_dir(work)
+    ok
+}
+
 pub fn package_linux(root: str, out_dir: str) -> bool {
     let name: str = "ferro-capture-${current_version(root)}-linux-${output("uname -m")}"
     let work: str = make_temp_dir()

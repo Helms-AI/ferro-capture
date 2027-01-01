@@ -1048,6 +1048,17 @@ class LinuxCliAndMcpTests(unittest.TestCase):
             # Notification returns None
             self.assertIsNone(server.handle_line(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})))
 
+    def test_launcher_path_points_at_the_single_file_runtime(self) -> None:
+        import ferro_capture_gtk4 as gtk_host
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp).resolve() / "ferro-capture-linux-x86_64"
+            runtime.write_bytes(b"archive")
+            with mock.patch.object(Path, "home", return_value=Path(tmp)), mock.patch.object(
+                gtk_host, "__file__", str(runtime / "ferro_capture_gtk4.py")
+            ):
+                self.assertEqual(gtk_host.launcher_exec_path(), str(runtime))
+
     def test_cli_main_help_llms_and_json_stdout(self) -> None:
         import ferro_capture_cli as cli
 

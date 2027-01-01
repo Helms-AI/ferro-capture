@@ -629,8 +629,7 @@ class LinuxCliDispatcher:
             return _ok(cmd, {"handlers": self.editor_service.query_status()})
 
         if cmd == "default-editor-set":
-            exec_path = str((Path(__file__).resolve().parents[2] / "plugin" / "runtime" / "ferro-capture-linux-x86_64"))
-            ok, msg = self.editor_service.set_as_default_image_editor(exec_path=exec_path)
+            ok, msg = self.editor_service.set_as_default_image_editor(exec_path=gtk_host.launcher_exec_path())
             return _ok(cmd, {"configured": ok, "message": msg}) if ok else _err(cmd, "XDG_MIME_FAILED", msg, "Ensure xdg-utils is installed.")
 
         if cmd == "replay-save":
