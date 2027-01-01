@@ -3,7 +3,7 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
-## [Unreleased]
+## [0.5.0] - 2027-01-01
 
 ### Changed
 - **macOS uses the shared CLI:** the plugin launcher now starts `ferro-capture-shared-macos-arm64`, which checks each typed command and agent request before the macOS program runs it. If either program is missing, nothing runs. Linux and Windows are unchanged.
@@ -21,6 +21,10 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - **Shared argument and policy rules** (`cli/`): the CLI and MCP read arguments the same way on every platform. Older Linux and Windows names, such as `dry_run`, still work. Unknown, repeated and unclear arguments are refused. Uploads, the microphone and the camera stay off unless the policy file clearly allows them.
 - **Shared MCP relay** (`cli/`): checks every agent request before the platform program sees it. The macOS program checks policy again and records refusals in the audit log. `ferro-capture-dev check relay` runs both together.
 - **Shared command line** (`cli/`): typed commands go through the same checks. Mistyped arguments, missing values and stray text return an error instead of being ignored.
+
+### Verified
+- **Test suites:** `204/204` macOS Swift tests, `31/31` Linux host tests, `13/13` Windows `.NET 8` xUnit tests, `20/20` developer CLI tests, `39/39` shared CLI tests, and `46/46` completeness checks (`0` gaps).
+- **macOS, signed build:** a screenshot and a short recording work through the new launcher. With the microphone policy off, `record-start --mic=on` is refused.
 
 ## [0.4.2] - 2027-01-01
 
