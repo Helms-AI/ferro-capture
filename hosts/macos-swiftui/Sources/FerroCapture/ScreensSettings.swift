@@ -398,7 +398,13 @@ struct SettingsShellScreen: View {
                     HStack {
                         Text("Default Format").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
                         Spacer()
-                        FerroDropdown(selection: $model.defaultImageFormat, options: ["PNG", "WebP", "JPEG"], label: { $0 }, minWidth: 120, height: 28)
+                        FerroDropdown(
+                            selection: $model.defaultImageFormat,
+                            options: ["PNG", ImageStudioRenderer.smallFormatDisplayLabel, "JPEG"],
+                            label: { $0 },
+                            minWidth: 120,
+                            height: 28
+                        )
                     }
                     HStack {
                         Text("Retina Scale").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
@@ -520,6 +526,26 @@ struct SettingsShellScreen: View {
                     HStack { Text("Separate system & mic tracks").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.separateAudioTracks) { model.separateAudioTracks.toggle() } }
                     HStack { Text("Show cursor in video recordings").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showCursorInVideo) { model.showCursorInVideo.toggle() } }
                     HStack { Text("Hide desktop icons on capture").font(.system(size: 12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.hideDesktopIcons) { model.toggleHideDesktopIcons() } }
+
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Live Privacy Exclusions")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(theme.textPrimary)
+                        ForEach(model.livePrivacyRules) { rule in
+                            HStack {
+                                Text(rule.label)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                FerroToggleSwitch(isOn: rule.enabled) {
+                                    model.toggleLivePrivacyRule(id: rule.id)
+                                }
+                            }
+                        }
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .topLeading)

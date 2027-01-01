@@ -190,6 +190,15 @@ public struct BeautifierConfig: Codable, Sendable, Equatable {
 // MARK: - High-Performance Off-Main-Thread CoreGraphics Renderer
 
 public enum ImageStudioRenderer {
+    public static let supportsNativeWebPEncoding: Bool = {
+        let supported = (CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? []
+        return supported.contains("org.webmproject.webp") || supported.contains("public.webp")
+    }()
+
+    public static var smallFormatDisplayLabel: String {
+        supportsNativeWebPEncoding ? "WebP" : "HEIC (Small)"
+    }
+
     public enum ExportFormat: String, Sendable, CaseIterable {
         case png
         case webp
@@ -198,7 +207,7 @@ public enum ImageStudioRenderer {
 
         public static func from(displayLabel: String) -> ExportFormat {
             let lower = displayLabel.lowercased()
-            if lower.contains("webp") { return .webp }
+            if lower.contains("webp") || lower.contains("heic") { return .webp }
             if lower.contains("jpg") || lower.contains("jpeg") { return .jpeg }
             if lower.contains("pdf") { return .pdf }
             return .png

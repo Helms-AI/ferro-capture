@@ -150,6 +150,65 @@ public enum CaptureEngine {
         listWindows(limit: limit)
     }
 
+    /// Pure testable filter returning IDs of windows matching any enabled `LivePrivacyRule`.
+    public static func matchingPrivacyWindowIDs(
+        windows: [WindowDescriptor],
+        rules: [LivePrivacyRule]
+    ) -> [CGWindowID] {
+        guard rules.contains(where: \.enabled) else { return [] }
+        return windows.compactMap { win in
+            guard LivePrivacyEngine.shouldMaskWindow(title: win.title, ownerName: win.ownerName, rules: rules) != nil else {
+                return nil
+            }
+            return CGWindowID(win.id)
+        }
+    }
+
+    /// Returns on-screen `CGWindowID`s that match active `LivePrivacyRule`s.
+    public static func excludedWindowIDs(for rules: [LivePrivacyRule]) -> [CGWindowID] {
+        guard rules.contains(where: \.enabled) else { return [] }
+        return matchingPrivacyWindowIDs(windows: listWindows(limit: 200), rules: rules)
+    }
+
+    /// Fast 16×16 downsample returning the average/dominant `#rrggbb` color of an image file, or `nil` if unreadable.
+    public static func sampleDominantHex(at url: URL) -> String? {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            return nil
+        }
+        let dim = 16
+        let bytesPerRow = dim * 4
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * dim)
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: &pixels,
+                  width: dim,
+                  height: dim,
+                  bitsPerComponent: 8,
+                  bytesPerRow: bytesPerRow,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dim, height: dim))
+        var totalR: UInt64 = 0
+        var totalG: UInt64 = 0
+        var totalB: UInt64 = 0
+        let count = UInt64(dim * dim)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            totalR += UInt64(pixels[i])
+            totalG += UInt64(pixels[i + 1])
+            totalB += UInt64(pixels[i + 2])
+        }
+        let r = Int((totalR / count) & 0xFF)
+        let g = Int((totalG / count) & 0xFF)
+        let b = Int((totalB / count) & 0xFF)
+        return String(format: "#%02x%02x%02x", r, g, b)
+    }
+
     public static func hasScreenRecordingPermission() -> Bool {
         CGPreflightScreenCaptureAccess()
     }
