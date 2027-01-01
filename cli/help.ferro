@@ -1,0 +1,83 @@
+// Machine-readable help.
+namespace capture;
+
+pub fn json_text(s: str) -> str {
+    let hex: str = "0123456789abcdef"
+    let out: str = "\""
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == 34u8 || b == 92u8 { out.push_byte(92u8); out.push_byte(b) }
+        else if b < 32u8 { out.push("\\u00"); out.push_byte(hex.byte((b / 16u8).to_u64())); out.push_byte(hex.byte((b % 16u8).to_u64())) }
+        else { out.push_byte(b) }
+        i = i + 1u64
+    }
+    out.push("\"")
+    out
+}
+
+priv fn json_list(items: Vec<str>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    while i < items.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_text(items[i]))
+        i = i + 1u64
+    }
+    out.push("]")
+    out
+}
+
+pub fn command_json(c: CommandSpec) -> str {
+    let schema: str = "{"
+    let i: u64 = 0u64
+    while i < c.arguments.len() {
+        if i > 0u64 { schema.push(",") }
+        schema.push("${json_text(c.arguments[i].name)}:${json_text(c.arguments[i].help)}")
+        i = i + 1u64
+    }
+    schema.push("}")
+    "{\"command\":${json_text(c.name)},\"mcp_tool\":${json_text(c.mcp_tool)},\"summary\":${json_text(c.summary)},\"side_effects\":${json_text(effect_id(c.effect))},\"requires_permission\":${json_list(c.permissions)},\"requires_policy\":${json_list(c.policies)},\"args_schema\":${schema},\"examples\":${json_list(c.examples)}}"
+}
+
+pub fn help_json() -> str {
+    let all: Vec<CommandSpec> = all_commands()
+    let out: str = "{\"schema_version\":1,\"tool\":\"ferro-capture\",\"commands\":["
+    let i: u64 = 0u64
+    while i < all.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(command_json(all[i]))
+        i = i + 1u64
+    }
+    out.push("]}")
+    out
+}
+
+test "every_command_is_complete_and_unique" {
+    let all: Vec<CommandSpec> = all_commands()
+    assert all.len() == 45u64
+    let i: u64 = 0u64
+    while i < all.len() {
+        assert all[i].name.len() > 0u64 && all[i].summary.len() > 0u64 && all[i].examples.len() > 0u64
+        let j: u64 = i + 1u64
+        while j < all.len() {
+            assert all[i].name != all[j].name && all[i].mcp_tool != all[j].mcp_tool
+            j = j + 1u64
+        }
+        i = i + 1u64
+    }
+}
+
+test "uploads_and_recording_always_name_their_policy" {
+    let all: Vec<CommandSpec> = all_commands()
+    let i: u64 = 0u64
+    while i < all.len() {
+        let effect: str = effect_id(all[i].effect)
+        if effect == "network_upload" || effect == "av_capture" { assert all[i].policies.len() == 1u64 }
+        i = i + 1u64
+    }
+}
+
+test "json_escapes_quotes_and_control_bytes" {
+    assert json_text("a\"b\\c\n") == "\"a\\\"b\\\\c\\u000a\""
+}
