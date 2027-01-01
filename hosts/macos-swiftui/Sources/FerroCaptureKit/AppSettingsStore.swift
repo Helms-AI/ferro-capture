@@ -54,6 +54,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var videoWebcamLayout: String
     public var videoExportFormat: String
     public var videoSizeTarget: String
+    public var livePrivacyRules: [LivePrivacyRule]
 
     public static let `default` = AppSettings()
 
@@ -94,7 +95,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         videoCursorSmoothing: Double = 0.78,
         videoWebcamLayout: String = "Circle · Bottom Right",
         videoExportFormat: String = "MP4 · H.264 Hardware",
-        videoSizeTarget: String = "GitHub ≤ 10 MB"
+        videoSizeTarget: String = "GitHub ≤ 10 MB",
+        livePrivacyRules: [LivePrivacyRule] = LivePrivacyEngine.defaultRules
     ) {
         self.launchAtLogin = launchAtLogin
         self.keepInTray = keepInTray
@@ -133,6 +135,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.videoWebcamLayout = videoWebcamLayout
         self.videoExportFormat = videoExportFormat
         self.videoSizeTarget = videoSizeTarget
+        self.livePrivacyRules = livePrivacyRules
     }
 
     public init(from decoder: Decoder) throws {
@@ -177,6 +180,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.videoWebcamLayout = try c.decodeIfPresent(String.self, forKey: .videoWebcamLayout) ?? d.videoWebcamLayout
         self.videoExportFormat = try c.decodeIfPresent(String.self, forKey: .videoExportFormat) ?? d.videoExportFormat
         self.videoSizeTarget = try c.decodeIfPresent(String.self, forKey: .videoSizeTarget) ?? d.videoSizeTarget
+        self.livePrivacyRules = try c.decodeIfPresent([LivePrivacyRule].self, forKey: .livePrivacyRules) ?? d.livePrivacyRules
     }
 }
 
@@ -560,5 +564,85 @@ public enum CaptureClipboard {
     ) {
         pasteboard.clearContents()
         pasteboard.writeObjects([url.standardizedFileURL as NSURL])
+    }
+}
+
+// MARK: - Webcam Bubble Corner Positioning
+
+public enum WebcamCorner: String, Sendable, Equatable {
+    case bottomRight
+    case bottomLeft
+    case topRight
+    case topLeft
+
+    public static func from(layoutLabel: String) -> WebcamCorner {
+        let lower = layoutLabel.lowercased()
+        let isTop = lower.contains("top")
+        let isLeft = lower.contains("left")
+        switch (isTop, isLeft) {
+        case (true, true): return .topLeft
+        case (true, false): return .topRight
+        case (false, true): return .bottomLeft
+        case (false, false): return .bottomRight
+        }
+    }
+}
+
+// MARK: - Cross-Process Rolling Replay Save IPC Contract
+
+public enum ReplaySaveIpcContract {
+    public static let notificationName = Notification.Name("ai.helms.ferrocapture.saveReplay")
+}
+
+public struct ReplaySaveIpcRequest: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let responsePath: String
+    public let outputPath: String?
+    public let lastSeconds: Double?
+
+    public init(
+        requestId: String,
+        responsePath: String,
+        outputPath: String? = nil,
+        lastSeconds: Double? = nil
+    ) {
+        self.requestId = requestId
+        self.responsePath = responsePath
+        self.outputPath = outputPath
+        self.lastSeconds = lastSeconds
+    }
+}
+
+public struct ReplaySaveIpcResponse: Codable, Sendable, Equatable {
+    public let schemaVersion: Int
+    public let requestId: String
+    public let ok: Bool
+    public let filePath: String?
+    public let byteCount: Int64?
+    public let durationSec: Double?
+    public let width: Int?
+    public let height: Int?
+    public let error: String?
+
+    public init(
+        schemaVersion: Int = 1,
+        requestId: String,
+        ok: Bool,
+        filePath: String? = nil,
+        byteCount: Int64? = nil,
+        durationSec: Double? = nil,
+        width: Int? = nil,
+        height: Int? = nil,
+        error: String? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.requestId = requestId
+        self.ok = ok
+        self.filePath = filePath
+        self.byteCount = byteCount
+        self.durationSec = durationSec
+        self.width = width
+        self.height = height
+        self.error = error
     }
 }

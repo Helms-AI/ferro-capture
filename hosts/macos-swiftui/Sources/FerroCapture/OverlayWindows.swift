@@ -678,7 +678,7 @@ final class OverlayWindowManager {
 
     /// Opens a floating non-activating webcam preview bubble (`"Circle"` or `"Rounded"`).
     /// Passing `"Off"` or lacking camera permission cleanly dismisses without prompting repeatedly.
-    func showWebcamBubble(shape: String, theme: UiThemeStyle) {
+    func showWebcamBubble(shape: String, corner: WebcamCorner = .bottomRight, theme: UiThemeStyle) {
         let normalized = shape.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard normalized == "circle" || normalized == "rounded" else {
             dismissWebcamBubble()
@@ -688,13 +688,13 @@ final class OverlayWindowManager {
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         switch status {
         case .authorized:
-            presentWebcamPanel(isCircle: isCircle, theme: theme)
+            presentWebcamPanel(isCircle: isCircle, corner: corner, theme: theme)
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 Task { @MainActor in
                     guard let self else { return }
                     if granted {
-                        self.presentWebcamPanel(isCircle: isCircle, theme: theme)
+                        self.presentWebcamPanel(isCircle: isCircle, corner: corner, theme: theme)
                     } else {
                         self.dismissWebcamBubble()
                     }
@@ -707,7 +707,27 @@ final class OverlayWindowManager {
         }
     }
 
-    private func presentWebcamPanel(isCircle: Bool, theme: UiThemeStyle) {
+    func repositionWebcamBubble(corner: WebcamCorner) {
+        guard let panel = webcamPanel else { return }
+        let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        panel.setFrameOrigin(Self.webcamOrigin(for: panel.frame.size, in: visible, corner: corner))
+    }
+
+    private static func webcamOrigin(for size: NSSize, in visible: NSRect, corner: WebcamCorner) -> NSPoint {
+        let inset: CGFloat = 24
+        switch corner {
+        case .bottomRight:
+            return NSPoint(x: visible.maxX - size.width - inset, y: visible.minY + inset)
+        case .bottomLeft:
+            return NSPoint(x: visible.minX + inset, y: visible.minY + inset)
+        case .topRight:
+            return NSPoint(x: visible.maxX - size.width - inset, y: visible.maxY - size.height - inset)
+        case .topLeft:
+            return NSPoint(x: visible.minX + inset, y: visible.maxY - size.height - inset)
+        }
+    }
+
+    private func presentWebcamPanel(isCircle: Bool, corner: WebcamCorner, theme: UiThemeStyle) {
         dismissWebcamBubble()
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device) else {
@@ -731,8 +751,9 @@ final class OverlayWindowManager {
 
         let w: CGFloat = isCircle ? 148 : 176
         let h: CGFloat = isCircle ? 148 : 124
+        let size = NSSize(width: w, height: h)
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let rect = NSRect(x: visible.maxX - w - 24, y: visible.minY + 24, width: w, height: h)
+        let rect = NSRect(origin: Self.webcamOrigin(for: size, in: visible, corner: corner), size: size)
 
         let panel = NSPanel(
             contentRect: rect,

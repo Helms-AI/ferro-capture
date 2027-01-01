@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreMedia
 import Foundation
 import XCTest
 @testable import FerroCaptureCli
@@ -529,5 +531,274 @@ final class FerroCaptureCliTests: XCTestCase {
         let pinClipboard = bindings.first { ($0["action"] as? String) == "pin_clipboard" }
         XCTAssertEqual(decodeQr?["displayString"] as? String, "")
         XCTAssertEqual(pinClipboard?["displayString"] as? String, "")
+    }
+
+    func testAiNativeHelpIncludes37VerbsWithSettingsGetAndSet() throws {
+        let jsonStr = AiNativeHelp.rootHelpJSON()
+        let data = try XCTUnwrap(jsonStr.data(using: .utf8))
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let commands = try XCTUnwrap(root["commands"] as? [[String: Any]])
+        XCTAssertEqual(commands.count, 37, "Expected 37 1:1 CLI/MCP verbs")
+        XCTAssertTrue(commands.contains { ($0["command"] as? String) == "settings-get" && ($0["mcp_tool"] as? String) == "settings_get" })
+        XCTAssertTrue(commands.contains { ($0["command"] as? String) == "settings-set" && ($0["mcp_tool"] as? String) == "settings_set" })
+
+        let llms = AiNativeHelp.llmsCheatSheet()
+        XCTAssertLessThan(llms.utf8.count, 2048, "help --llms must stay strictly under 2 KB (got \(llms.utf8.count) bytes)")
+        XCTAssertTrue(llms.contains("settings-get"))
+        XCTAssertTrue(llms.contains("settings-set"))
+    }
+
+    func testCliSettingsGetAndSetRoundTripAndValidation() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-cli-settings-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+
+        // Full settings-get
+        let allResp = dispatcher.dispatch(command: "settings-get", args: [:])
+        XCTAssertTrue(allResp.ok, allResp.toJSONString())
+        let allObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(allResp.toJSONString().utf8)) as? [String: Any])
+        let allData = try XCTUnwrap(allObj["data"] as? [String: Any])
+        XCTAssertEqual(allData["quickShelfAutoDismissSeconds"] as? Int, QuickShelfPolicy.defaultAutoDismissSeconds)
+
+        // Single-key settings-get
+        let oneResp = dispatcher.dispatch(command: "settings-get", args: ["key": "defaultImageFormat"])
+        XCTAssertTrue(oneResp.ok, oneResp.toJSONString())
+        let oneObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(oneResp.toJSONString().utf8)) as? [String: Any])
+        let oneData = try XCTUnwrap(oneObj["data"] as? [String: Any])
+        XCTAssertEqual(oneData["key"] as? String, "defaultImageFormat")
+        XCTAssertEqual(oneData["value"] as? String, "PNG")
+
+        // settings-set persists atomically and clamps quickShelfAutoDismissSeconds to allowed options
+        let setFmt = dispatcher.dispatch(command: "settings-set", args: ["key": "defaultImageFormat", "value": "JPEG"])
+        XCTAssertTrue(setFmt.ok, setFmt.toJSONString())
+
+        let setBool = dispatcher.dispatch(command: "settings-set", args: ["key": "openVideoInEditorAfterRecording", "value": "false"])
+        XCTAssertTrue(setBool.ok, setBool.toJSONString())
+
+        let setShelf = dispatcher.dispatch(command: "settings-set", args: ["key": "quickShelfAutoDismissSeconds", "value": "999"])
+        XCTAssertTrue(setShelf.ok, setShelf.toJSONString())
+        let shelfObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(setShelf.toJSONString().utf8)) as? [String: Any])
+        let shelfData = try XCTUnwrap(shelfObj["data"] as? [String: Any])
+        XCTAssertEqual(shelfData["quickShelfAutoDismissSeconds"] as? Int, 30)
+
+        let setShelfNeg = dispatcher.dispatch(command: "settings-set", args: ["key": "quickShelfAutoDismissSeconds", "value": "-5"])
+        XCTAssertTrue(setShelfNeg.ok, setShelfNeg.toJSONString())
+        let shelfNegObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(setShelfNeg.toJSONString().utf8)) as? [String: Any])
+        let shelfNegData = try XCTUnwrap(shelfNegObj["data"] as? [String: Any])
+        XCTAssertEqual(shelfNegData["quickShelfAutoDismissSeconds"] as? Int, 0)
+
+        // Reload verifies persistence on disk
+        let reloaded = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+        let reloadedFmt = reloaded.dispatch(command: "settings-get", args: ["key": "defaultImageFormat"])
+        XCTAssertTrue(reloadedFmt.ok)
+        XCTAssertTrue(reloadedFmt.toJSONString().contains("JPEG"))
+
+        // Unknown key fails closed
+        let badKey = dispatcher.dispatch(command: "settings-set", args: ["key": "doesNotExist", "value": "123"])
+        XCTAssertFalse(badKey.ok)
+        XCTAssertEqual(badKey.error?.code, "UNKNOWN_SETTING_KEY")
+
+        // Invalid typed value fails closed
+        let badBool = dispatcher.dispatch(command: "settings-set", args: ["key": "openInEditorAfterCapture", "value": "maybe"])
+        XCTAssertFalse(badBool.ok)
+        XCTAssertEqual(badBool.error?.code, "INVALID_SETTING_VALUE")
+    }
+
+    func testCliVideoReframeGeometryAndMissingFile() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-cli-reframe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+
+        // Geometry-only mode supports 9:16, 1:1, 4:5, 16:9 and custom focus
+        let geom9x16 = dispatcher.dispatch(command: "video-reframe", args: [
+            "width": "1920", "height": "1080", "aspect": "9:16", "focus-x": "0.5", "focus-y": "0.5",
+        ])
+        XCTAssertTrue(geom9x16.ok, geom9x16.toJSONString())
+        let gObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(geom9x16.toJSONString().utf8)) as? [String: Any])
+        let gData = try XCTUnwrap(gObj["data"] as? [String: Any])
+        XCTAssertEqual(gData["height"] as? Int, 1080)
+        XCTAssertEqual(gData["width"] as? Int, 608)
+
+        let geom4x5 = dispatcher.dispatch(command: "video-reframe", args: [
+            "width": "1920", "height": "1080", "aspect": "4:5",
+        ])
+        XCTAssertTrue(geom4x5.ok, geom4x5.toJSONString())
+        let g45Obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(geom4x5.toJSONString().utf8)) as? [String: Any])
+        let g45Data = try XCTUnwrap(g45Obj["data"] as? [String: Any])
+        XCTAssertEqual(g45Data["width"] as? Int, 864)
+
+        // Real export mode with missing video returns FILE_MISSING
+        let missing = dispatcher.dispatch(command: "video-reframe", args: [
+            "path": tmpDir.appendingPathComponent("missing.mp4").path,
+            "aspect": "9:16",
+        ])
+        XCTAssertFalse(missing.ok)
+        XCTAssertEqual(missing.error?.code, "FILE_MISSING")
+    }
+
+    func testCliVideoReframeExportsRealMP4() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-cli-reframe-mp4-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let srcURL = tmpDir.appendingPathComponent("src.mp4")
+        let outURL = tmpDir.appendingPathComponent("reframed.mp4")
+
+        // Generate a tiny real 320x180 H.264 MP4 fixture
+        try await Self.writeSolidTestVideo(to: srcURL, width: 320, height: 180, frameCount: 12, fps: 12)
+
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+        let resp = dispatcher.dispatch(command: "video-reframe", args: [
+            "path": srcURL.path,
+            "out": outURL.path,
+            "aspect": "9:16",
+            "focus-x": "0.5",
+            "focus-y": "0.5",
+        ])
+        XCTAssertTrue(resp.ok, resp.toJSONString())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outURL.path))
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(resp.toJSONString().utf8)) as? [String: Any])
+        let data = try XCTUnwrap(obj["data"] as? [String: Any])
+        XCTAssertEqual(data["filePath"] as? String, outURL.path)
+        XCTAssertGreaterThan(data["byteCount"] as? Int ?? 0, 0)
+        XCTAssertGreaterThan(data["durationSec"] as? Double ?? 0, 0.2)
+        XCTAssertNotNil(data["crop"] as? [String: Any])
+        XCTAssertNotNil(data["vaultEntryId"] as? String)
+    }
+
+    func testCliAiAnalyzeDesignXRayOfflineHasNoHardcodedMockDefaults() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-cli-xray-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+        let resp = dispatcher.dispatch(command: "ai-analyze", args: [
+            "mode": "design-xray",
+            "text": "Simple layout check",
+            "offline": "true",
+        ])
+        XCTAssertTrue(resp.ok, resp.toJSONString())
+        XCTAssertFalse(resp.toJSONString().contains("1280×760"), "Must not fabricate 1280x760 when no image path is provided")
+        XCTAssertFalse(resp.toJSONString().contains("#dc2626"), "Must not fabricate #dc2626 when no image path is provided")
+
+        // With real image path, uses real dimensions and sampled dominant hex
+        let solid = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 96, height: 64, hex: "#1e40af"))
+        let imgURL = tmpDir.appendingPathComponent("blue.png")
+        try XCTUnwrap(ImageStudioRenderer.encode(solid, format: .png)).write(to: imgURL)
+        let imgResp = dispatcher.dispatch(command: "ai-analyze", args: [
+            "mode": "design-xray",
+            "text": "Check blue card",
+            "path": imgURL.path,
+            "offline": "true",
+        ])
+        XCTAssertTrue(imgResp.ok, imgResp.toJSONString())
+        XCTAssertTrue(imgResp.toJSONString().contains("96"), imgResp.toJSONString())
+        XCTAssertTrue(imgResp.toJSONString().contains("64"), imgResp.toJSONString())
+        XCTAssertTrue(imgResp.toJSONString().lowercased().contains("#1e40af"), imgResp.toJSONString())
+        XCTAssertFalse(imgResp.toJSONString().contains("#dc2626"))
+    }
+
+    func testReplaySaveIpcContractRoundTrip() throws {
+        let center = DistributedNotificationCenter.default()
+        let queue = OperationQueue()
+        let observer = center.addObserver(
+            forName: ReplaySaveIpcContract.notificationName,
+            object: nil,
+            queue: queue
+        ) { notification in
+            guard let reqPath = notification.object as? String,
+                  let data = try? Data(contentsOf: URL(fileURLWithPath: reqPath)),
+                  let req = try? JSONDecoder().decode(ReplaySaveIpcRequest.self, from: data) else {
+                return
+            }
+            let resp = ReplaySaveIpcResponse(
+                requestId: req.requestId,
+                ok: true,
+                filePath: req.outputPath ?? "/tmp/mock-replay.mp4",
+                byteCount: 4096,
+                durationSec: 5.0,
+                width: 1280,
+                height: 720
+            )
+            if let encoded = try? JSONEncoder().encode(resp) {
+                try? encoded.write(to: URL(fileURLWithPath: req.responsePath), options: .atomic)
+            }
+        }
+        defer { center.removeObserver(observer) }
+
+        let resp = CommandDispatcher.sendReplaySaveIpc(
+            outputPath: "/tmp/test-replay-ipc.mp4",
+            lastSeconds: 10.0,
+            timeoutSec: 2.0
+        )
+        XCTAssertNotNil(resp)
+        XCTAssertEqual(resp?.ok, true)
+        XCTAssertEqual(resp?.filePath, "/tmp/test-replay-ipc.mp4")
+        XCTAssertEqual(resp?.byteCount, 4096)
+        XCTAssertEqual(resp?.durationSec, 5.0)
+    }
+
+    private static func writeSolidTestVideo(
+        to outputURL: URL,
+        width: Int,
+        height: Int,
+        frameCount: Int,
+        fps: Int
+    ) async throws {
+        try? FileManager.default.removeItem(at: outputURL)
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
+            ]
+        )
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+
+        for idx in 0..<frameCount {
+            while !input.isReadyForMoreMediaData {
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+            var pb: CVPixelBuffer?
+            CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32ARGB, nil, &pb)
+            guard let pixelBuffer = pb else { continue }
+            CVPixelBufferLockBaseAddress(pixelBuffer, [])
+            if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
+                let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+                let ptr = base.assumingMemoryBound(to: UInt8.self)
+                for y in 0..<height {
+                    for x in 0..<width {
+                        let o = y * bytesPerRow + x * 4
+                        ptr[o] = 255
+                        ptr[o + 1] = UInt8((idx * 15) % 255)
+                        ptr[o + 2] = 100
+                        ptr[o + 3] = 180
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+            adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: Int64(idx), timescale: Int32(fps)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
     }
 }

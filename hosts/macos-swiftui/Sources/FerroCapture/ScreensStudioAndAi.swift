@@ -297,7 +297,7 @@ struct ImageStudioScreen: View {
                         HStack(spacing: 6) {
                             FerroDropdown(
                                 selection: $model.studioExportFormat,
-                                options: ["PNG", "WebP", "JPEG", "PDF"],
+                                options: ["PNG", ImageStudioRenderer.smallFormatDisplayLabel, "JPEG", "PDF"],
                                 label: { $0 },
                                 fullWidth: true
                             )
@@ -1436,7 +1436,7 @@ struct VideoStudioScreen: View {
                         Text("Webcam Layout").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                         FerroDropdown(
                             selection: $model.videoWebcamLayout,
-                            options: ["Circle · Bottom Right", "Rounded · Bottom Left", "Hidden"],
+                            options: ["Circle · Bottom Right", "Rounded · Bottom Left", "Circle · Top Right", "Rounded · Top Left", "Hidden"],
                             label: { $0 },
                             fullWidth: true
                         )
@@ -1460,6 +1460,26 @@ struct VideoStudioScreen: View {
                             label: { $0 },
                             fullWidth: true
                         )
+                    }
+
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Live Privacy")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.textSecondary)
+                        ForEach(model.livePrivacyRules) { rule in
+                            HStack {
+                                Text(rule.label)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                FerroToggleSwitch(isOn: rule.enabled) {
+                                    model.toggleLivePrivacyRule(id: rule.id)
+                                }
+                            }
+                        }
                     }
 
                     Spacer()
