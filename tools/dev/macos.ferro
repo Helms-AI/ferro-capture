@@ -105,7 +105,24 @@ priv fn is_developer_id(identity: str) -> bool {
         || sh_quiet("security find-identity -v -p codesigning | grep -F ${q(identity)} | grep -q 'Developer ID Application'")
 }
 
-priv fn sign_app(app: str) -> bool {
+// Names the first thing missing from a codesign report, or returns "" for a complete Developer ID signature.
+// The hardened runtime blocks the microphone and camera unless the program declares both entitlements.
+pub fn signature_problem(report: str) -> str {
+    if !has(report, "Authority=Developer ID Application") { return "no Developer ID signature" }
+    if !has(report, "(runtime)") { return "no hardened runtime" }
+    if !has(report, "com.apple.security.device.audio-input") { return "no microphone entitlement" }
+    if !has(report, "com.apple.security.device.camera") { return "no camera entitlement" }
+    ""
+}
+
+pub fn check_signature(path: str) -> bool {
+    if !sh("codesign --verify --strict ${q(path)}") { return false }
+    let problem: str = signature_problem(output("codesign -dvv --entitlements - ${q(path)} 2>&1"))
+    if problem.len() > 0u64 { return fail_with("${path}: ${problem}. Set FERRO_CODESIGN_IDENTITY and run: ferro-capture-dev build macos") }
+    true
+}
+
+priv fn sign_app(root: str, app: str) -> bool {
     let identity: str = signing_identity()
     if identity == "-" {
         say("Signing ad hoc...")
@@ -113,9 +130,12 @@ priv fn sign_app(app: str) -> bool {
     }
     let options: str = if is_developer_id(identity) { "--options runtime --timestamp " } else { "" }
     let sign: str = "codesign --force ${options}--sign ${q(identity)}"
+    let granted: str = "${sign} --entitlements ${q(join(root, "hosts/macos-swiftui/FerroCapture.entitlements"))}"
+    let cli: str = join(app, "Contents/Resources/ferro-capture")
     say("Signing with the configured identity...")
-    sh("${sign} ${q(join(app, "Contents/Resources/ferro-capture-core"))} && ${sign} ${q(join(app, "Contents/Resources/ferro-capture"))} && ${sign} --deep ${q(app)}")
+    sh("${sign} ${q(join(app, "Contents/Resources/ferro-capture-core"))} && ${granted} ${q(cli)} && ${granted} --deep ${q(app)}")
         && sh("codesign --verify --deep --strict ${q(app)}")
+        && (!is_developer_id(identity) || (check_signature(app) && check_signature(cli)))
 }
 
 priv fn stage_swift_bundle(release: str, resources: str, name: str) -> bool {
@@ -139,8 +159,9 @@ pub fn build_macos(root: str) -> bool {
         && sh("cp ${q(join(release, "FerroCapture"))} ${q(join(contents, "MacOS/FerroCapture"))}")
         && sh("cp ${q(join(root, ".build/ferro-capture-core"))} ${q(join(release, "ferro-capture"))} ${q(join(root, "branding/AppIcon.icns"))} ${q(resources)}")
         && stage_swift_bundle(release, resources, "FerroCapture_FerroCapture.bundle")
-        && sh("cp ${q(join(release, "ferro-capture"))} ${q(runtime)} && chmod 755 ${q(runtime)}")
-    if !copied || !write_info_plist(root, contents) || !sign_app(app) { return false }
+    if !copied || !write_info_plist(root, contents) || !sign_app(root, app) { return false }
+    // The plugin ships the same signed CLI as the app.
+    if !sh("rm -f ${q(runtime)} && cp ${q(join(resources, "ferro-capture"))} ${q(runtime)} && chmod 755 ${q(runtime)}") { return false }
     say("Built ${app}")
     true
 }
@@ -200,4 +221,14 @@ test "only_requested_swift_bundles_are_staged_and_missing_resources_fail" {
     drop_temp_dir(work)
     assert copied && ready
     assert !missing
+}
+
+test "signature_report_needs_developer_id_runtime_and_entitlements" {
+    let good: str = "flags=0x10000(runtime)\nAuthority=Developer ID Application: X (Y)\ncom.apple.security.device.audio-input\ncom.apple.security.device.camera\n"
+    assert signature_problem(good) == ""
+    assert has(signature_problem(replace_all(good, "Developer ID Application", "Apple Development")), "Developer ID")
+    assert has(signature_problem(replace_all(good, "(runtime)", "(none)")), "hardened runtime")
+    assert has(signature_problem(replace_all(good, "device.audio-input", "x")), "microphone")
+    assert has(signature_problem(replace_all(good, "device.camera", "x")), "camera")
+    assert signature_problem("") != ""
 }

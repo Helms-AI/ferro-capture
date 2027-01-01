@@ -55,7 +55,7 @@ priv fn run_windows_cli(root: str, work: str, version: str) -> bool {
     if !sh("${dotnet_env()}dotnet build ${q(project)} --nologo -c Release --artifacts-path ${q(join(work, "cli"))}") { return false }
     let dll: str = output("find ${q(join(work, "cli/bin"))} -name ferro-capture-windows-x86_64.dll | head -n 1")
     if dll.len() == 0u64 { return fail_with("the Windows CLI build produced no ferro-capture-windows-x86_64.dll") }
-    check_llms_help("Windows CLI", "dotnet ${q(dll)}", version)
+    check_llms_help("Windows CLI", "dotnet ${q(dll)}", version) && check_platform_commands(root, "windows", "dotnet ${q(dll)} help --json")
 }
 
 // CI must have dotnet. Elsewhere a missing dotnet skips the compile steps.
