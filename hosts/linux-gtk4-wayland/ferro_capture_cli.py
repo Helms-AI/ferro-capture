@@ -29,6 +29,7 @@ if str(HERE) not in sys.path:
 
 import ferro_capture_gtk4 as gtk_host  # noqa: E402
 import ferro_capture_state as state  # noqa: E402
+import ferro_capture_v04 as v04  # noqa: E402
 import hotkeys_and_tray as ht  # noqa: E402
 import storage_providers as sp  # noqa: E402
 
@@ -66,16 +67,24 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("capture-region", "capture_region", "Capture a screen region (x,y,w,h or interactive) to the local vault.", "local_write", {"region": "optional x,y,w,h", "out": "optional output path"}, (), ("ferro-capture capture-region --region 0,0,640,480 --json",)),
     CommandSpec("capture-window", "capture_window", "Capture a window by ID or active window.", "local_write", {"window_id": "optional window id", "out": "optional output path"}, (), ("ferro-capture capture-window --json",)),
     CommandSpec("capture-display", "capture_display", "Capture the full primary display to the local vault.", "local_write", {"out": "optional output path"}, (), ("ferro-capture capture-display --json",)),
+    CommandSpec("capture-wait-for-change", "capture_wait_for_change", "Poll display captures until pixel diff exceeds threshold.", "local_write", {"threshold_percent": "optional float (default 0.5)", "timeout_sec": "optional float (default 10)"}, (), ("ferro-capture capture-wait-for-change --threshold-percent 0.5 --json",)),
+    CommandSpec("capture-assert-visual", "capture_assert_visual", "Compare two images pixel-by-pixel with optional heatmap.", "read_only", {"baseline": "required image path", "candidate": "required image path", "max_diff_percent": "optional float (default 1.0)", "heatmap": "optional output png path"}, (), ("ferro-capture capture-assert-visual --baseline a.png --candidate b.png --json",)),
+    CommandSpec("capture-annotate", "capture_annotate", "Apply JSON annotations/crop/shadow and export image.", "local_write", {"path": "required input image", "out": "optional output path", "annotations": "optional JSON array", "format": "optional PNG|JPEG|WEBP", "shadow": "optional bool"}, (), ("ferro-capture capture-annotate --path in.png --annotations '[]' --json",)),
     CommandSpec("record-start", "record_start", "Start X11/Wayland screen recording (video-only by default).", "local_write", {"out": "optional output mp4 path", "region": "optional x,y,w,h", "mic": "optional bool", "camera": "optional bool"}, (), ("ferro-capture record-start --out clip.mp4 --json",)),
     CommandSpec("record-stop", "record_stop", "Stop active screen recording and index it in the vault.", "local_write", {}, (), ("ferro-capture record-stop --json",)),
     CommandSpec("record-status", "record_status", "Report whether a recording session is active.", "read_only", {}, (), ("ferro-capture record-status --json",)),
     CommandSpec("replay-save", "replay_save", "Save rolling replay buffer to an MP4 in the local vault.", "local_write", {"last_seconds": "optional trailing seconds", "out": "optional output mp4 path"}, (), ("ferro-capture replay-save --last-seconds 30 --json",)),
+    CommandSpec("replay-ask-ai", "replay_ask_ai", "Analyze trailing replay log/text with PII scrubbing.", "read_only", {"text": "optional log/OCR text", "prompt": "optional question", "offline": "optional bool"}, (), ("ferro-capture replay-ask-ai --text \"error\" --json",)),
     CommandSpec("scroll-stitch", "scroll_stitch", "Stitch sequential scrolling frames into a single PNG.", "local_write", {"paths": "required csv image paths", "out": "optional output png path", "direction": "optional vertical|horizontal"}, (), ("ferro-capture scroll-stitch --paths a.png,b.png --out stitched.png --json",)),
     CommandSpec("studio-export", "studio_export", "Export an image file with optional drop shadow/format conversion.", "local_write", {"path": "required input image", "out": "optional output path", "format": "optional PNG|JPEG|WEBP", "shadow": "optional bool"}, (), ("ferro-capture studio-export --path in.png --format WEBP --json",)),
     CommandSpec("video-silence-trim", "video_silence_trim", "Trim silent pauses from a video via ffmpeg silenceremove.", "local_write", {"path": "required input video", "out": "optional output mp4 path", "threshold_db": "optional dBFS (default -42)", "min_silence_sec": "optional seconds (default 0.6)"}, (), ("ferro-capture video-silence-trim --path in.mp4 --out out.mp4 --json",)),
     CommandSpec("video-reframe", "video_reframe", "Compute cursor-aware 9:16, 1:1, 4:5, or 16:9 reframe crop rect (and optional export).", "read_only", {"width": "optional source width", "height": "optional source height", "aspect": "optional 9:16|1:1|4:5|16:9", "path": "optional video path"}, (), ("ferro-capture video-reframe --width 1920 --height 1080 --aspect 9:16 --json",)),
+    CommandSpec("sop-generate", "sop_generate", "Generate PII-scrubbed SOP, PR walkthrough, or bug ticket Markdown.", "read_only", {"format": "optional sop|pr|bug", "app": "optional app name", "notes": "optional step notes", "path": "optional video path"}, (), ("ferro-capture sop-generate --format sop --notes \"step 1\" --json",)),
     CommandSpec("vault-sessions", "vault_sessions", "Group local vault captures into app-based Smart Sessions.", "read_only", {}, (), ("ferro-capture vault-sessions --json",)),
     CommandSpec("vault-diff", "vault_diff", "Compute OCR and metadata diff between two vault entries.", "read_only", {"left": "required left entry id", "right": "required right entry id"}, (), ("ferro-capture vault-diff --left vc-1 --right vc-2 --json",)),
+    CommandSpec("vault-semantic-search", "vault_semantic_search", "Search vault index using SQLite FTS5 BM25 ranking.", "read_only", {"query": "required query text", "limit": "optional integer"}, (), ("ferro-capture vault-semantic-search --query oauth --json",)),
+    CommandSpec("vault-dedupe", "vault_dedupe", "Find near-duplicate vault images using 64-bit dHash.", "read_only", {"max_distance": "optional hamming distance (default 6)"}, (), ("ferro-capture vault-dedupe --max-distance 6 --json",)),
+    CommandSpec("vault-retention", "vault_retention", "Plan or execute vault retention cleanup (dry-run default).", "local_write", {"max_age_days": "optional int", "max_total_bytes": "optional int", "dry_run": "optional bool (default true)"}, (), ("ferro-capture vault-retention --max-age-days 90 --json",)),
     CommandSpec("ai-build-pipeline", "ai_build_pipeline", "Build a conflict-free pipeline definition from plain English.", "read_only", {"prompt": "required workflow description"}, (), ("ferro-capture ai-build-pipeline --prompt \"capture window redact secrets\" --json",)),
     CommandSpec("ocr-extract", "ocr_extract", "Run offline Tesseract OCR on an image file.", "read_only", {"path": "required image path"}, (), ("ferro-capture ocr-extract --path shot.png --json",)),
     CommandSpec("qr-decode", "qr_decode", "Decode QR/barcodes offline using zbarimg.", "read_only", {"path": "required image path"}, (), ("ferro-capture qr-decode --path qr.png --json",)),
@@ -90,7 +99,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("storage-retry-dlq", "storage_retry_dlq", "Retry queued offline uploads (gated by allow_upload policy).", "network_upload", {}, ("allow_upload",), ("ferro-capture --allow-upload storage-retry-dlq --json",)),
     CommandSpec("pipeline-list", "pipeline_list", "List persisted automation pipelines from pipelines.json.", "read_only", {}, (), ("ferro-capture pipeline-list --json",)),
     CommandSpec("pipeline-run", "pipeline_run", "Execute a persisted pipeline by ID.", "local_write", {"id": "required pipeline id", "path": "optional existing image path"}, (), ("ferro-capture pipeline-run --id quick-ocr-clipboard --json",)),
-    CommandSpec("hotkeys-list", "hotkeys_list", "List all 25 global hotkey bindings and conflict status.", "read_only", {}, (), ("ferro-capture hotkeys-list --json",)),
+    CommandSpec("hotkeys-list", "hotkeys_list", "List all 26 global hotkey bindings and conflict status.", "read_only", {}, (), ("ferro-capture hotkeys-list --json",)),
     CommandSpec("hotkeys-set", "hotkeys_set", "Update and persist a hotkey binding in hotkeys.json.", "local_write", {"action": "required action id", "shortcut": "required combo"}, (), ("ferro-capture hotkeys-set --action capture_region --shortcut Ctrl+Shift+4 --json",)),
     CommandSpec("hotkeys-preset", "hotkeys_preset", "Switch hotkey preset (ferro|macos|cleanshot|sharex).", "local_write", {"preset": "required preset id"}, (), ("ferro-capture hotkeys-preset --preset cleanshot --json",)),
     CommandSpec("ai-analyze", "ai_analyze", "Analyze text via local Ollama or deterministic offline fallback.", "read_only", {"mode": "bug-report|stacktrace-pack|design-xray", "text": "required text", "model": "optional Ollama model", "offline": "optional bool"}, (), ("ferro-capture ai-analyze --mode stacktrace-pack --text \"...\" --json",)),
@@ -114,16 +123,14 @@ def build_help_llms() -> str:
             "- `ferro-capture <cmd> --help --json` — command schema & side effects",
             "- `ferro-capture mcp` — stdio JSON-RPC 2.0 server",
             "",
-            "## Core Commands (37 parity verbs, 25 hotkeys)",
+            "## Core Commands (45 parity verbs, 26 hotkeys)",
             "- Discovery: `status`, `permissions`, `list-displays`, `list-windows`",
-            "- Capture: `capture-region`, `capture-window`, `capture-display`",
-            "- Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `video-reframe`, `video-silence-trim`",
-            "- Studio: `scroll-stitch --paths`, `studio-export --path --format`",
-            "- Vision/PII: `ocr-extract --path`, `qr-decode --path`, `redact-scan-pii --text`",
-            "- Vault: `vault-search`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`",
+            "- Capture: `capture-region`, `capture-window`, `capture-display`, `capture-wait-for-change`, `capture-assert-visual`, `capture-annotate`",
+            "- Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `replay-ask-ai`, `video-reframe`, `video-silence-trim`, `sop-generate`",
+            "- Studio/OCR: `scroll-stitch`, `studio-export`, `ocr-extract`, `qr-decode`, `redact-scan-pii`",
+            "- Vault: `vault-search`, `vault-semantic-search`, `vault-dedupe`, `vault-retention`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`",
             "- Storage: `storage-list-providers`, `storage-upload --allow-upload`, `storage-queue-status`, `storage-retry-dlq`",
-            "- Automation: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`",
-            "- AI & Settings: `ai-analyze --mode ... --text`, `settings-get`, `settings-set --key --value`",
+            "- Auto/AI/Cfg: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`, `ai-analyze`, `settings-get`, `settings-set`",
             "",
             "## Policy Gates",
             "- Cloud uploads & mic/camera OFF by default (`mcp-policy.json`, `--allow-upload`, `--allow-av`).",
@@ -231,6 +238,8 @@ class LinuxCliDispatcher:
         self.vault = state.LocalVaultStore(state_dir=self.state_dir, vault_dir=self.vault_dir)
         self.policy_store = state.McpPolicyStore(self.state_dir / "mcp-policy.json")
         self.audit = state.AuditLogStore(self.state_dir / "audit.jsonl")
+        self.events = v04.CaptureEventBus(self.state_dir / "events.jsonl")
+        self.fts = v04.VaultIndexFts5(self.state_dir / "vault_fts.sqlite")
         self.pipelines = state.PipelineStore(self.state_dir / "pipelines.json")
         self.hotkeys_path = self.state_dir / "hotkeys.json"
         self.pid_file = self.state_dir / "recording.pid.json"
@@ -377,6 +386,8 @@ class LinuxCliDispatcher:
             out = Path(args["out"]) if args.get("out") else self._new_capture_path("display", settings.default_image_format.lower())
             art = self.engine.capture_display(out)
             entry = self.vault.add_file(art.file_path, kind="image", app_name="Display")
+            self.fts.index_entry(entry)
+            self.events.emit("capture.created", {"id": entry.id, "file_name": entry.file_name, "backend": art.backend.value})
             return _ok(cmd, {"id": entry.id, "file_path": str(art.file_path), "backend": art.backend.value, "byte_count": entry.byte_count})
 
         if cmd == "capture-region":
@@ -384,12 +395,16 @@ class LinuxCliDispatcher:
             out = Path(args["out"]) if args.get("out") else self._new_capture_path("region", settings.default_image_format.lower())
             art = self.engine.capture_region(out, region=region, interactive_slurp=region is None and caps.has_slurp)
             entry = self.vault.add_file(art.file_path, kind="image", app_name="Region")
+            self.fts.index_entry(entry)
+            self.events.emit("capture.created", {"id": entry.id, "file_name": entry.file_name, "backend": art.backend.value})
             return _ok(cmd, {"id": entry.id, "file_path": str(art.file_path), "backend": art.backend.value, "byte_count": entry.byte_count})
 
         if cmd == "capture-window":
             out = Path(args["out"]) if args.get("out") else self._new_capture_path("window", settings.default_image_format.lower())
             art = self.engine.capture_window(out, window_id=args.get("window_id"))
             entry = self.vault.add_file(art.file_path, kind="image", app_name="Window")
+            self.fts.index_entry(entry)
+            self.events.emit("capture.created", {"id": entry.id, "file_name": entry.file_name, "backend": art.backend.value})
             return _ok(cmd, {"id": entry.id, "file_path": str(art.file_path), "backend": art.backend.value, "byte_count": entry.byte_count})
 
         if cmd == "record-start":
@@ -404,6 +419,9 @@ class LinuxCliDispatcher:
             if art is None:
                 return _err(cmd, "NO_ACTIVE_RECORDING", "No active recording session found.", "Start one with `ferro-capture record-start --json`.")
             entry = self.vault.add_file(art.file_path, kind="video", app_name="Recording") if art.file_path.exists() else None
+            if entry is not None:
+                self.fts.index_entry(entry)
+                self.events.emit("recording.finished", {"id": entry.id, "file_name": entry.file_name})
             return _ok(cmd, {"file_path": str(art.file_path), "pid": art.pid, "id": entry.id if entry else None})
 
         if cmd == "record-status":
@@ -492,6 +510,7 @@ class LinuxCliDispatcher:
             )
             receipt = self.upload_router.upload_file(env, payload)
             self.vault.set_remote_link(entry.id, provider_id, receipt.share_link)
+            self.events.emit("upload.completed", {"id": entry.id, "provider": provider_id, "status": receipt.status.value})
             return _ok(cmd, {"status": receipt.status.value, "provider": provider_id, "remote_path": receipt.remote_path, "share_link": receipt.share_link})
 
         if cmd == "storage-queue-status":
@@ -729,6 +748,90 @@ class LinuxCliDispatcher:
                 setattr(curr, resolved, raw_val)
             self.settings_store.save(curr)
             return _ok(cmd, _asdict(self.settings_store.load()))
+
+        if cmd == "capture-wait-for-change":
+            threshold = float(args.get("threshold_percent", "0.5") or "0.5")
+            timeout_sec = float(args.get("timeout_sec", "10") or "10")
+            res = v04.wait_for_display_change(
+                capture_fn=lambda p: self.engine.capture_display(p).file_path,
+                work_dir=self.state_dir / "wait-for-change",
+                threshold_percent=threshold,
+                timeout_sec=timeout_sec,
+            )
+            return _ok(cmd, res)
+
+        if cmd == "capture-assert-visual":
+            base_s = args.get("baseline", "")
+            cand_s = args.get("candidate", "")
+            if not base_s or not cand_s:
+                return _err(cmd, "MISSING_ARG", "Both --baseline and --candidate paths are required.", "Pass two image file paths.")
+            max_diff = float(args.get("max_diff_percent", "1.0") or "1.0")
+            hm = Path(args["heatmap"]) if args.get("heatmap") else None
+            res = v04.compare_images_pixel_diff(Path(base_s), Path(cand_s), max_diff_percent=max_diff, heatmap_path=hm)
+            return _ok(cmd, res)
+
+        if cmd == "capture-annotate":
+            raw_path = args.get("path", "")
+            if not raw_path:
+                return _err(cmd, "MISSING_ARG", "Missing required --path argument.", "Provide an input image path.")
+            src = Path(raw_path)
+            fmt = args.get("format", settings.default_image_format).upper()
+            ext = "jpg" if fmt == "JPEG" else fmt.lower()
+            out = Path(args["out"]) if args.get("out") else src.with_name(f"{src.stem}-annotated.{ext}")
+            anns = json.loads(args.get("annotations", "[]") or "[]")
+            saved = v04.annotate_image_file(src, out, anns, image_format=fmt, drop_shadow=_is_truthy(args.get("shadow")))
+            entry = self.vault.add_file(saved, kind="image", app_name="Annotate")
+            self.fts.index_entry(entry)
+            self.events.emit("capture.created", {"id": entry.id, "file_name": entry.file_name})
+            return _ok(cmd, {"id": entry.id, "output_path": str(saved), "byte_count": entry.byte_count})
+
+        if cmd == "vault-semantic-search":
+            q = args.get("query", "")
+            limit = int(args.get("limit", "25") or "25")
+            for entry in self.vault.list_entries():
+                self.fts.index_entry(entry)
+            hits = self.fts.search(q, limit=limit)
+            return _ok(cmd, {"query": q, "count": len(hits), "hits": hits})
+
+        if cmd == "vault-dedupe":
+            max_dist = int(args.get("max_distance", "6") or "6")
+            for entry in self.vault.list_entries():
+                self.fts.index_entry(entry)
+            clusters = self.fts.find_near_duplicates(max_distance=max_dist)
+            return _ok(cmd, {"max_distance": max_dist, "cluster_count": len(clusters), "clusters": clusters})
+
+        if cmd == "vault-retention":
+            max_age = int(args.get("max_age_days", str(settings.retention_max_age_days)) or str(settings.retention_max_age_days))
+            max_bytes = int(args["max_total_bytes"]) if args.get("max_total_bytes") else None
+            dry_run = args.get("dry_run", "true").lower() not in ("false", "0", "no")
+            policy = v04.RetentionPolicy(
+                max_age_days=max_age,
+                max_total_bytes=max_bytes,
+                protect_pinned_and_tagged=settings.retention_protect_tagged,
+            )
+            plan = v04.plan_vault_retention(self.vault.list_entries(), policy=policy)
+            return _ok(cmd, v04.execute_vault_retention(plan, self.vault, dry_run=dry_run))
+
+        if cmd == "replay-ask-ai":
+            offline = _is_truthy(args["offline"]) if "offline" in args else settings.ai_offline_only
+            res = v04.analyze_replay_ai(
+                text=args.get("text", ""),
+                prompt=args.get("prompt", "What just happened and why did it fail?"),
+                offline_only=offline,
+                model=settings.ollama_model,
+                endpoint=settings.ollama_endpoint,
+            )
+            return _ok(cmd, res)
+
+        if cmd == "sop-generate":
+            video_p = Path(args["path"]) if args.get("path") else None
+            doc = v04.generate_workflow_document(
+                fmt=args.get("format", "sop"),
+                app_name=args.get("app", "FerroCapture"),
+                notes=args.get("notes", ""),
+                video_path=video_p,
+            )
+            return _ok(cmd, doc)
 
         return _err(cmd, "UNKNOWN_COMMAND", f"Unknown command '{cmd}'.", "Run `ferro-capture help --json` to list available commands.")
 

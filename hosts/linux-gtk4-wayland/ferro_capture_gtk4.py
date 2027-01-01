@@ -1232,6 +1232,7 @@ def run_gtk4_app(
             dispatcher.register(ht.HotkeyAction.RECORD_VIDEO, self._action_toggle_record)
             dispatcher.register(ht.HotkeyAction.RECORD_REGION_VIDEO, self._action_toggle_record)
             dispatcher.register(ht.HotkeyAction.OPEN_VAULT, lambda: self.navigate("vault"))
+            dispatcher.register(ht.HotkeyAction.ASK_AI_REPLAY, lambda: self.navigate("ai_studio"))
             dispatcher.register(ht.HotkeyAction.OPEN_SETTINGS, lambda: self.navigate("settings"))
             dispatcher.attach_gtk_shortcuts(self.win)
 
@@ -2769,6 +2770,77 @@ def run_gtk4_app(
                 rrow.append(rsw)
                 priv_card.append(rrow)
             box.append(priv_card)
+
+            # v0.4.0 Automation, Clipboard Preset, Watch Folders & Retention card
+            auto_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            auto_card.add_css_class("ferro-card")
+            ah = Gtk.Label(label="Automation, Watch Folders & Retention")
+            ah.add_css_class("ferro-section-title")
+            ah.set_xalign(0.0)
+            auto_card.append(ah)
+
+            cb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            cbl = Gtk.Label(label="Clipboard format preset")
+            cbl.set_xalign(0.0)
+            cbl.set_hexpand(True)
+            cb_presets = ["raw_image", "markdown_image", "markdown_table", "csv_table", "plain_ocr"]
+            cb_labels = ["Raw Image", "Markdown Image", "Markdown Table", "CSV Table", "Plain OCR"]
+            cb_dd = Gtk.DropDown.new_from_strings(cb_labels)
+            cb_dd.set_selected(cb_presets.index(settings.clipboard_format_preset) if settings.clipboard_format_preset in cb_presets else 0)
+            cb_dd.connect(
+                "notify::selected",
+                lambda dd, _p: (
+                    setattr(settings, "clipboard_format_preset", cb_presets[dd.get_selected()]),
+                    settings_store.save(settings),
+                ),
+            )
+            cb_row.append(cbl)
+            cb_row.append(cb_dd)
+            auto_card.append(cb_row)
+
+            wf_lbl = Gtk.Label(label="Watch folders (one path per entry)")
+            wf_lbl.add_css_class("ferro-muted")
+            wf_lbl.set_xalign(0.0)
+            wf_entry = Gtk.Entry()
+            wf_entry.set_placeholder_text("Add folder path…")
+            wf_entry.set_text(", ".join(settings.watch_folders))
+            wf_entry.connect(
+                "activate",
+                lambda e: (
+                    setattr(settings, "watch_folders", [p.strip() for p in e.get_text().split(",") if p.strip()]),
+                    settings_store.save(settings),
+                    self.set_status("Saved watch folders."),
+                ),
+            )
+            auto_card.append(wf_lbl)
+            auto_card.append(wf_entry)
+
+            ret_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            retl = Gtk.Label(label="Vault retention max age (days)")
+            retl.set_xalign(0.0)
+            retl.set_hexpand(True)
+            ret_spin = Gtk.SpinButton.new_with_range(0, 3650, 1)
+            ret_spin.set_value(float(settings.retention_max_age_days))
+            ret_spin.connect(
+                "value-changed",
+                lambda spn: (
+                    setattr(settings, "retention_max_age_days", int(spn.get_value())),
+                    settings_store.save(settings),
+                ),
+            )
+            ret_row.append(retl)
+            ret_row.append(ret_spin)
+            auto_card.append(ret_row)
+
+            auto_card.append(_toggle_row("Protect pinned & tagged items from retention", "retention_protect_tagged"))
+
+            ev_status = Gtk.Label(
+                label=f"Event bus: {state_dir / 'events.jsonl'} · {len(settings.auto_pipeline_rules)} auto-pipeline trigger(s) · {len(settings.event_hooks)} hook(s)"
+            )
+            ev_status.add_css_class("ferro-muted")
+            ev_status.set_xalign(0.0)
+            auto_card.append(ev_status)
+            box.append(auto_card)
 
             # Default Image Editor card (`xdg-mime`)
             ed_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
