@@ -1,0 +1,46 @@
+namespace capture;
+
+priv fn closed() -> Policy { read_policy("") }
+priv fn refusal(command: str, name: str, value: str, p: Policy) -> str {
+    let v: Vec<Value> = Vec.new()
+    if name.len() > 0u64 { v.push(Value { name: name, value: value }) }
+    check_policy(build_request(command, v), p).code
+}
+
+test "uploads_microphone_and_camera_are_off_by_default" {
+    assert refusal("storage-upload", "", "", closed()) == "POLICY_UPLOAD_DISABLED"
+    assert refusal("storage-retry-dlq", "", "", closed()) == "POLICY_UPLOAD_DISABLED"
+    let spellings: Vec<str> = "true,1,yes,on, ON ".split(",")
+    let i: u64 = 0u64
+    while i < spellings.len() {
+        assert refusal("record-start", "mic", spellings[i], closed()) == "POLICY_AV_DISABLED"
+        assert refusal("record_start", "camera", spellings[i], closed()) == "POLICY_AV_DISABLED"
+        assert refusal("record-start", "webcam", spellings[i], closed()) == "POLICY_AV_DISABLED"
+        i = i + 1u64
+    }
+    assert refusal("record-start", "", "", closed()) == "" && refusal("record-start", "mic", "off", closed()) == ""
+    assert refusal("status", "", "", closed()) == ""
+}
+
+test "the_saved_policy_can_allow_each_one" {
+    let upload: Policy = read_policy("{\"allowUpload\":true}")
+    assert refusal("storage-upload", "", "", upload) == "" && refusal("record-start", "mic", "on", upload) == "POLICY_AV_DISABLED"
+    let av: Policy = read_policy("{\"allow_av\": true, \"auto_redact_pii\": false}")
+    assert refusal("record-start", "mic", "on", av) == "" && !av.redact_pii && closed().redact_pii
+}
+
+test "a_damaged_policy_allows_nothing" {
+    let bad: Vec<str> = "{\"allowAv\":\"true\"}|{\"allowAv\":1}|{\"allowAv\":true|{\"allowAv\":false,\"allowAv\":true}|{\"allowAv\":true,\"allow_av\":false}|{\"x\":{\"allowAv\":true}}|[true]|true|{\"autoRedactPii\":\"no\"}".split("|")
+    let i: u64 = 0u64
+    while i < bad.len() {
+        let p: Policy = read_policy(bad[i])
+        assert !p.allow_av && !p.allow_upload && p.redact_pii
+        i = i + 1u64
+    }
+}
+
+test "a_refused_request_stays_refused" {
+    let open: Policy = Policy { allow_upload: true, allow_av: true, redact_pii: true }
+    assert refusal("record-start", "mic", "enabled", open) == "INVALID_BOOLEAN"
+    assert refusal("nope", "", "", open) == "UNKNOWN_COMMAND"
+}
