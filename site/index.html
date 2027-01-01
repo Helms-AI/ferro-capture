@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FerroCapture: take exactly that</title>
+    <meta name="description" content="FerroCapture takes, hides, compares and hands over pictures of your screen. It runs on macOS, Linux and Windows, with no account and no subscription." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" as="image" href="/images/bench.avif" type="image/avif" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body data-theme="light">
+    <a class="skip" href="#main">Skip to content</a>
+    <div id="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <main id="main">
+      <section class="hero">
+        <header class="bar">
+          <a class="name" href="#main"><svg viewBox="0 0 64 64" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M6 6H28L23 17H17V23L6 28ZM58 6V28L47 23V17H41L36 6ZM58 58H36L41 47H47V41L58 36ZM6 58V36L17 41V47H23L28 58Z"/><path fill="var(--color-accent)" d="M24 24H43L40 40H24Z"/></svg>FerroCapture</a>
+          <nav aria-label="Page"><a href="#hide">Hide</a><a href="#compare">Compare</a><a href="#agents">Agents</a></nav>
+        </header>
+        <div class="opening">
+          <h1>Take exactly that</h1>
+          <div>
+            <p class="lead">Screen capture for macOS, Linux and Windows. No account, no subscription.</p>
+            <p><a class="button" href="https://github.com/Helms-AI/ferro-capture/releases/tag/v0.4.0">Get version 0.4.0</a></p>
+          </div>
+        </div>
+        <div class="bench" id="bench">
+          <img src="/images/bench.avif" alt="Steel tools on a steel bench. One small gear glows red." width="1536" height="1024" draggable="false" />
+          <div id="pick" tabindex="0" role="application" aria-label="Capture frame. Arrow keys move it, and Shift with arrow keys resizes it."></div>
+          <div id="tag"><output id="measure"></output><button id="save" type="button">Save PNG</button></div>
+          <p class="hint" id="hint">Drag across the bench to frame something else</p>
+        </div>
+      </section>
+
+      <section class="close" data-theme="dark" data-scene>
+        <canvas id="loupe" width="25" height="17" role="img" aria-label="A piece of your capture, enlarged until each pixel is a square."></canvas>
+        <div class="words">
+          <h2>Down to the pixel you mean</h2>
+          <p>The magnifier follows the edge of your frame, so the crop starts where you want it.</p>
+          <p class="reading"><i id="swatch"></i><output id="reading"></output></p>
+        </div>
+      </section>
+
+      <section id="hide" class="hide" data-theme="light">
+        <div class="words">
+          <h2>Hide it before you send it</h2>
+          <p>These are FerroCapture's own patterns for private text, running on this page. Type something of yours. It stays here.</p>
+          <p class="found" id="found" aria-live="polite"></p>
+        </div>
+        <div class="note" data-frame>
+          <label for="text">Sample message</label>
+          <div class="sheet"><div id="blocks" aria-hidden="true"></div><textarea id="text" rows="8" spellcheck="false">Hi Sam, staging is down again.
+The host is db-02.corp and it
+answers on 10.0.4.17:5432.
+Log in as ops@example.com with
+sk-test-4f9aQ2xLw81c and check the
+refund of $12,450.00 first.
+Thanks!</textarea></div>
+          <button id="cover" type="button" aria-pressed="false">Cover private text</button>
+        </div>
+      </section>
+
+      <section id="compare" class="compare" data-theme="light">
+        <div class="words">
+          <h2>Something changed. What?</h2>
+          <p>Put two captures side by side, or let the heat map point at the change.</p>
+        </div>
+        <figure class="pair" id="pair" data-frame>
+          <img src="/images/bench.avif" alt="The bench before" width="1536" height="1024" loading="lazy" draggable="false" />
+          <img class="after" src="/images/bench-after.avif" alt="The bench after. One thing is missing." width="1536" height="1024" loading="lazy" draggable="false" />
+          <canvas id="heat" aria-hidden="true"></canvas>
+          <i class="edge" aria-hidden="true"></i>
+        </figure>
+        <div class="controls">
+          <label for="split">Before and after</label>
+          <input id="split" type="range" min="0" max="100" value="50" />
+          <div class="views" role="radiogroup" aria-label="View">
+            <label><input type="radio" name="view" value="split" checked /><span>Split</span></label>
+            <label><input type="radio" name="view" value="heat" /><span>Heat map</span></label>
+          </div>
+          <output id="changed"></output>
+        </div>
+      </section>
+
+      <section id="agents" class="agents" data-theme="dark">
+        <h2>Your coding agent can look too</h2>
+        <div class="columns">
+          <div class="words">
+            <p>The same 45 commands work in the terminal and over MCP, on all three systems. Ask for a picture, read its text, or fail a test when the screen changes.</p>
+            <p>By default, keys, tokens and email addresses are masked before a picture leaves the app.</p>
+          </div>
+          <pre data-frame><b>redact_scan_pii</b>  find private text
+<b>ocr_extract</b>      read the words
+<b>qr_decode</b>        read a code
+<b>pin_create</b>       keep it on top</pre>
+        </div>
+      </section>
+
+      <section class="end" data-theme="light">
+        <h2>Your pictures, your disk</h2>
+        <p>Keep captures in a folder, or send them to storage you already have: Google Drive, Google Photos, iCloud, Nextcloud, WebDAV or any S3-compatible bucket.</p>
+        <p><a class="button" data-frame href="https://github.com/Helms-AI/ferro-capture/releases/tag/v0.4.0">Get version 0.4.0</a></p>
+      </section>
+    </main>
+    <footer data-theme="light"><p>FerroCapture is made by Helms AI.</p><p><a href="https://github.com/Helms-AI/ferro-capture">Source</a></p></footer>
+  </body>
+</html>
