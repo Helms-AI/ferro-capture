@@ -36,7 +36,7 @@ Test
 
 Build and package
   build core|macos           Ferro core, or the signed app and CLI
-  build linux                Linux runtime (one Python file)
+  build linux                Linux programs (needs zig)
   build windows [--out DIR]  Windows programs (needs dotnet and zig)
   package dmg|linux [--out DIR]
                              Installers, in dist/ by default

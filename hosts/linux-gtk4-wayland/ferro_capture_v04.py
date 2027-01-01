@@ -346,6 +346,7 @@ class RetentionPolicy:
     max_age_days: int = 90
     max_total_bytes: Optional[int] = None
     protect_pinned_and_tagged: bool = True
+    uploaded_only: bool = True
 
 
 def plan_vault_retention(
@@ -360,7 +361,8 @@ def plan_vault_retention(
     kept: list[state.VaultEntry] = []
 
     for entry in entries:
-        is_protected = policy.protect_pinned_and_tagged and bool(entry.tags)
+        # Only a share link proves an upload: the provider is also set when an upload fails.
+        is_protected = (policy.protect_pinned_and_tagged and bool(entry.tags)) or (policy.uploaded_only and not entry.remote_link)
         if is_protected:
             protected_ids.append(entry.id)
             kept.append(entry)
@@ -383,7 +385,7 @@ def plan_vault_retention(
         kept_sorted = sorted(kept, key=lambda e: e.created_at_iso, reverse=True)
         running_bytes = 0
         for entry in kept_sorted:
-            if policy.protect_pinned_and_tagged and bool(entry.tags):
+            if entry.id in protected_ids:
                 running_bytes += entry.byte_count
                 continue
             if running_bytes + entry.byte_count > policy.max_total_bytes:
@@ -402,6 +404,7 @@ def plan_vault_retention(
             "max_age_days": policy.max_age_days,
             "max_total_bytes": policy.max_total_bytes,
             "protect_pinned_and_tagged": policy.protect_pinned_and_tagged,
+            "uploaded_only": policy.uploaded_only,
         },
     }
 

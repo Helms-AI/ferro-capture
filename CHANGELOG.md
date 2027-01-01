@@ -10,10 +10,13 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - **Windows uses the shared command rules.** Every typed command and agent request on Windows now goes through the same argument and policy checks as on macOS. Unknown, repeated or unclear arguments return an error instead of being ignored. Older argument names still work.
 - **Windows says what it cannot do.** An argument that Windows used to ignore now returns `UNSUPPORTED_ARGUMENT`. `pipeline-run` no longer reports a run that did not happen. A typed `record-start` returns an error, because the recording ended with the command; agents can still record through the MCP server.
 - **Windows cleanup keeps captures that were not uploaded.** `vault-retention` follows the shared default of 30 days and `uploaded_only=true`. Windows does not record uploads yet, so cleanup needs `uploaded_only=false` to remove anything.
+- **Linux uses the shared command rules.** Every typed command and agent request on Linux now goes through the same argument and policy checks as on macOS and Windows. Arguments that Linux would ignore return `UNSUPPORTED_ARGUMENT`. Older argument names still work. The plugin ships one small checking program for each processor type (`x86_64` and `aarch64`).
+- **Linux cleanup keeps captures that were not uploaded.** `vault-retention` now defaults to `uploaded_only=true`, as on macOS. A capture counts as uploaded when it has a share link. Use `uploaded_only=false` to include every capture.
 
 ### Fixed
 
 - `capture-region` on Windows captures the region you name. It used to capture the whole screen.
+- A Linux policy file with a value in quotes, such as `"allow_upload": "false"`, no longer counts as permission.
 
 ## [0.5.0] - 2027-01-01
 

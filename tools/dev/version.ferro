@@ -76,7 +76,7 @@ pub fn check_version(root: str) -> bool {
     }
     if changelog_section(read(join(root, "CHANGELOG.md")), version).len() == 0u64 { ok = fail_with("CHANGELOG.md has no section for ${version}") }
     if !check_windows_runtime(join(root, windows_runtime()), version) { ok = false }
-    if !check_windows_front(root) { ok = false }
+    if !check_front_file(root, windows_front(), "MZ", "build windows") { ok = false }
     let files: u64 = sites.len() + 3u64
     if ok { say("Version ${version} matches in ${files} files") }
     ok
@@ -119,7 +119,7 @@ pub fn set_version(root: str, version: str) -> bool {
     if !write(log_path, replace_all(log, "## [Unreleased]\n", heading)) { return false }
     if !write(join(root, "VERSION"), "${version}\n") { return false }
     if !build_linux(root) { return false }
-    say("Version ${old} -> ${version}. Next: ferro-capture-dev build windows (needs dotnet and zig), then ferro-capture-dev check version")
+    say("Version ${old} -> ${version}. Next: ferro-capture-dev build linux and build windows (needs dotnet and zig), then ferro-capture-dev check version")
     true
 }
 
