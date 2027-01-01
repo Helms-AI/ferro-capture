@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 public struct VaultDiffResult: Codable, Sendable, Equatable {
@@ -307,5 +308,200 @@ public enum AuditLogReader {
             }
         }
         return parsed
+    }
+}
+
+// MARK: - Visual Pixel-Diff & Heatmap Engine
+
+public enum VisualDiffMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    case sideBySide = "side_by_side"
+    case curtainSplit = "curtain_split"
+    case heatmapOverlay = "heatmap_overlay"
+
+    public var id: String { rawValue }
+}
+
+public struct VisualDiffRegion: Codable, Sendable, Equatable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public let changedPixels: Int
+
+    public init(x: Double, y: Double, width: Double, height: Double, changedPixels: Int) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.changedPixels = changedPixels
+    }
+}
+
+public struct VisualDiffResult: Sendable {
+    public let diffPercent: Double
+    public let changedPixelCount: Int
+    public let totalPixelCount: Int
+    public let changedRegions: [VisualDiffRegion]
+    public let heatmap: CGImage?
+
+    public init(
+        diffPercent: Double,
+        changedPixelCount: Int,
+        totalPixelCount: Int,
+        changedRegions: [VisualDiffRegion],
+        heatmap: CGImage?
+    ) {
+        self.diffPercent = diffPercent
+        self.changedPixelCount = changedPixelCount
+        self.totalPixelCount = totalPixelCount
+        self.changedRegions = changedRegions
+        self.heatmap = heatmap
+    }
+}
+
+public enum VisualDiffEngine {
+    public static func compare(
+        left: CGImage,
+        right: CGImage,
+        pixelThreshold: Int = 12
+    ) -> VisualDiffResult {
+        let w = max(left.width, right.width)
+        let h = max(left.height, right.height)
+        guard w > 0, h > 0,
+              let lBuf = rgbaBuffer(for: left, width: w, height: h),
+              let rBuf = rgbaBuffer(for: right, width: w, height: h) else {
+            return VisualDiffResult(diffPercent: 0, changedPixelCount: 0, totalPixelCount: 0, changedRegions: [], heatmap: nil)
+        }
+
+        let thresh = max(0, pixelThreshold)
+        var heat = [UInt8](repeating: 0, count: w * h * 4)
+        var changed = 0
+        let gridCols = 8
+        let gridRows = 8
+        var cellCounts = [Int](repeating: 0, count: gridCols * gridRows)
+
+        for y in 0..<h {
+            let gy = min(gridRows - 1, (y * gridRows) / max(1, h))
+            for x in 0..<w {
+                let o = (y * w + x) * 4
+                let dr = abs(Int(lBuf[o]) - Int(rBuf[o]))
+                let dg = abs(Int(lBuf[o + 1]) - Int(rBuf[o + 1]))
+                let db = abs(Int(lBuf[o + 2]) - Int(rBuf[o + 2]))
+                let da = abs(Int(lBuf[o + 3]) - Int(rBuf[o + 3]))
+                let maxDelta = max(dr, dg, db, da)
+                if maxDelta > thresh {
+                    changed += 1
+                    let gx = min(gridCols - 1, (x * gridCols) / max(1, w))
+                    cellCounts[gy * gridCols + gx] += 1
+                    let intensity = min(255, 110 + maxDelta / 2)
+                    heat[o] = UInt8(intensity)
+                    heat[o + 1] = UInt8(max(0, 70 - maxDelta / 4))
+                    heat[o + 2] = 32
+                    heat[o + 3] = 220
+                } else {
+                    heat[o] = UInt8(Int(rBuf[o]) / 3)
+                    heat[o + 1] = UInt8(Int(rBuf[o + 1]) / 3)
+                    heat[o + 2] = UInt8(Int(rBuf[o + 2]) / 3)
+                    heat[o + 3] = 255
+                }
+            }
+        }
+
+        let total = w * h
+        let pct = total > 0 ? (Double(changed) / Double(total)) * 100.0 : 0.0
+        var regions: [VisualDiffRegion] = []
+        for gy in 0..<gridRows {
+            for gx in 0..<gridCols {
+                let cnt = cellCounts[gy * gridCols + gx]
+                guard cnt > 0 else { continue }
+                regions.append(VisualDiffRegion(
+                    x: Double(gx) / Double(gridCols),
+                    y: Double(gy) / Double(gridRows),
+                    width: 1.0 / Double(gridCols),
+                    height: 1.0 / Double(gridRows),
+                    changedPixels: cnt
+                ))
+            }
+        }
+
+        let heatmapCG = cgImage(from: &heat, width: w, height: h)
+        return VisualDiffResult(
+            diffPercent: pct,
+            changedPixelCount: changed,
+            totalPixelCount: total,
+            changedRegions: regions,
+            heatmap: heatmapCG
+        )
+    }
+
+    public static func renderComparisonCard(
+        left: CGImage,
+        right: CGImage,
+        mode: VisualDiffMode,
+        splitFraction: Double = 0.5
+    ) -> CGImage? {
+        let w = max(left.width, right.width)
+        let h = max(left.height, right.height)
+        guard w > 0, h > 0,
+              let cs = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+
+        switch mode {
+        case .sideBySide:
+            let gap = 8
+            let outW = w * 2 + gap
+            guard let ctx = CGContext(data: nil, width: outW, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                return nil
+            }
+            ctx.setFillColor(red: 0.05, green: 0.07, blue: 0.11, alpha: 1.0)
+            ctx.fill(CGRect(x: 0, y: 0, width: outW, height: h))
+            ctx.draw(left, in: CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.draw(right, in: CGRect(x: w + gap, y: 0, width: w, height: h))
+            return ctx.makeImage()
+
+        case .curtainSplit:
+            let clamped = min(1.0, max(0.0, splitFraction))
+            let splitX = CGFloat(Double(w) * clamped)
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                return nil
+            }
+            ctx.draw(right, in: CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: 0, y: 0, width: splitX, height: CGFloat(h)))
+            ctx.draw(left, in: CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.restoreGState()
+            ctx.setFillColor(red: 0.86, green: 0.15, blue: 0.15, alpha: 1.0)
+            ctx.fill(CGRect(x: splitX - 1, y: 0, width: 2, height: CGFloat(h)))
+            return ctx.makeImage()
+
+        case .heatmapOverlay:
+            let diff = compare(left: left, right: right)
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                return nil
+            }
+            ctx.draw(right, in: CGRect(x: 0, y: 0, width: w, height: h))
+            if let heatmap = diff.heatmap {
+                ctx.setAlpha(0.75)
+                ctx.draw(heatmap, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            return ctx.makeImage()
+        }
+    }
+
+    private static func rgbaBuffer(for image: CGImage, width: Int, height: Int) -> [UInt8]? {
+        var buf = [UInt8](repeating: 0, count: width * height * 4)
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: &buf, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return buf
+    }
+
+    private static func cgImage(from buf: inout [UInt8], width: Int, height: Int) -> CGImage? {
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: &buf, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+        return ctx.makeImage()
     }
 }

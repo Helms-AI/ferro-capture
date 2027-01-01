@@ -840,9 +840,11 @@ final class FerroCaptureKitTests: XCTestCase {
             sourceBackingScale: 2.0,
             date: fixedDate
         )
-        XCTAssertTrue(["webp", "heic", "jpg"].contains(webpOut.fileExtension))
-        XCTAssertTrue(webpOut.finalURL.lastPathComponent.hasSuffix(".\(webpOut.fileExtension)"))
-        XCTAssertGreaterThan(webpOut.data.count, 100)
+        XCTAssertEqual(webpOut.fileExtension, "webp")
+        XCTAssertFalse(webpOut.isFallback)
+        XCTAssertTrue(webpOut.finalURL.lastPathComponent.hasSuffix(".webp"))
+        XCTAssertTrue(webpOut.data.starts(with: Data("RIFF".utf8)))
+        XCTAssertGreaterThan(webpOut.data.count, 20)
     }
 
     // MARK: - Slice 03: Zero-Config OAuth Foundation
