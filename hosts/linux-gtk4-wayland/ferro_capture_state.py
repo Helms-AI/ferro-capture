@@ -168,6 +168,12 @@ class AppSettings:
     ollama_model: str = "qwen2.5vl"
     ollama_endpoint: str = "http://127.0.0.1:11434"
     video_size_target: str = "GitHub <= 10 MB"
+    clipboard_format_preset: str = "raw_image"
+    watch_folders: list[str] = field(default_factory=list)
+    retention_max_age_days: int = 90
+    retention_protect_tagged: bool = True
+    auto_pipeline_rules: list[dict[str, Any]] = field(default_factory=list)
+    event_hooks: list[dict[str, Any]] = field(default_factory=list)
     live_privacy_rules: list[LivePrivacyRule] = field(default_factory=default_live_privacy_rules)
 
 
@@ -202,6 +208,12 @@ _SETTING_CAMEL_TO_SNAKE: dict[str, str] = {
     "ollamaModel": "ollama_model",
     "ollamaEndpoint": "ollama_endpoint",
     "videoSizeTarget": "video_size_target",
+    "clipboardFormatPreset": "clipboard_format_preset",
+    "watchFolders": "watch_folders",
+    "retentionMaxAgeDays": "retention_max_age_days",
+    "retentionProtectTagged": "retention_protect_tagged",
+    "autoPipelineRules": "auto_pipeline_rules",
+    "eventHooks": "event_hooks",
     "livePrivacyRules": "live_privacy_rules",
 }
 

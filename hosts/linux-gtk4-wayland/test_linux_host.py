@@ -592,12 +592,13 @@ class LinuxStateAndServicesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "hotkeys.json"
             reg = ht.load_hotkeys_registry(path)
-            self.assertEqual(len(reg.bindings), 25)
+            self.assertEqual(len(reg.bindings), 26)
             self.assertEqual(reg.shortcut_for(ht.HotkeyAction.CAPTURE_REGION_IMAGE), "Alt+Super+4")
             self.assertEqual(reg.shortcut_for(ht.HotkeyAction.RECORD_REGION_VIDEO), "Alt+Super+5")
+            self.assertEqual(reg.shortcut_for(ht.HotkeyAction.ASK_AI_REPLAY), "Alt+Super+A")
             for preset in ht.HotkeyPreset:
                 preg = ht.HotkeyAndTrayRegistry(preset)
-                self.assertEqual(len(preg.bindings), 25, f"preset {preset.value} binding count")
+                self.assertEqual(len(preg.bindings), 26, f"preset {preset.value} binding count")
                 self.assertEqual(preg.detect_conflicts(), (), f"preset {preset.value} conflicts")
             menu_ids = {
                 item.id
@@ -606,6 +607,7 @@ class LinuxStateAndServicesTests(unittest.TestCase):
             }
             self.assertIn("capture_region_image", menu_ids)
             self.assertIn("record_region_video", menu_ids)
+            self.assertIn("ask_ai_replay", menu_ids)
             reg.apply_preset(ht.HotkeyPreset.CLEANSHOT)
             reg.update_binding(ht.HotkeyAction.CAPTURE_REGION, "Ctrl+Shift+X")
             ht.save_hotkeys_registry(reg, path)
@@ -723,14 +725,16 @@ class LinuxCliAndMcpTests(unittest.TestCase):
         self.assertEqual(catalog["schema_version"], 1)
         self.assertEqual(catalog["tool"], "ferro-capture")
         self.assertIn("commands", catalog)
-        self.assertEqual(len(catalog["commands"]), 37)
+        self.assertEqual(len(catalog["commands"]), 45)
         cmd_names = {c["command"] for c in catalog["commands"]}
-        expected_37 = {
+        expected_45 = {
             "status", "permissions", "list-displays", "list-windows",
             "capture-region", "capture-window", "capture-display",
-            "record-start", "record-stop", "record-status", "replay-save",
-            "scroll-stitch", "studio-export", "video-silence-trim", "video-reframe",
-            "vault-sessions", "vault-diff", "ai-build-pipeline",
+            "capture-wait-for-change", "capture-assert-visual", "capture-annotate",
+            "record-start", "record-stop", "record-status", "replay-save", "replay-ask-ai",
+            "scroll-stitch", "studio-export", "video-silence-trim", "video-reframe", "sop-generate",
+            "vault-sessions", "vault-diff", "vault-semantic-search", "vault-dedupe", "vault-retention",
+            "ai-build-pipeline",
             "ocr-extract", "qr-decode", "redact-scan-pii",
             "vault-search", "vault-get", "vault-tag", "vault-delete",
             "storage-list-providers", "storage-upload", "storage-queue-status", "storage-retry-dlq",
@@ -738,7 +742,152 @@ class LinuxCliAndMcpTests(unittest.TestCase):
             "hotkeys-list", "hotkeys-set", "hotkeys-preset",
             "ai-analyze", "settings-get", "settings-set",
         }
-        self.assertEqual(cmd_names, expected_37)
+        self.assertEqual(cmd_names, expected_45)
+
+    def test_v04_features_fts5_dhash_diff_retention_events_and_watch(self) -> None:
+        import ferro_capture_state as state
+        import ferro_capture_v04 as v04
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / "state"
+            vault_dir = root / "vault"
+            watch_dir = root / "inbox"
+            vault_dir.mkdir(parents=True)
+            watch_dir.mkdir(parents=True)
+
+            # Event bus PII scrubbing & schema_version
+            bus = v04.CaptureEventBus(state_dir / "events.jsonl")
+            evt = bus.emit("capture.created", {"note": "token=sk-abcdefghijklmnopqrstuvwxyz123456"})
+            self.assertEqual(evt["schema_version"], 1)
+            events = bus.read_recent()
+            self.assertEqual(len(events), 1)
+            self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz123456", json.dumps(events[0]))
+
+            # Watch folder auto-ingest + dedupe
+            vault = state.LocalVaultStore(state_dir=state_dir, vault_dir=vault_dir)
+            sample = watch_dir / "incoming.png"
+            sample.write_bytes(b"\x89PNG\r\n\x1a\nwatchdata")
+            ingested = v04.scan_watch_folder_once(watch_dir, vault, bus)
+            self.assertEqual(len(ingested), 1)
+            ingested_again = v04.scan_watch_folder_once(watch_dir, vault, bus)
+            self.assertEqual(len(ingested_again), 0)
+
+            # SQLite FTS5 semantic search
+            idx = v04.VaultIndexFts5(state_dir / "vault_fts.sqlite")
+            e1 = vault.add_file(sample, kind="image", app_name="Terminal", ocr_text="oauth login error fatal")
+            idx.index_entry(e1, window_title="Settings — OAuth")
+            hits = idx.search("oauth error")
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]["id"], e1.id)
+
+            # Retention planner (dry-run default, protects tagged entries)
+            vault.add_tags(e1.id, ["pinned"])
+            old_file = vault_dir / "old.png"
+            old_file.write_bytes(b"\x89PNG\r\n\x1a\nold")
+            e_old = vault.add_file(old_file, kind="image", app_name="Browser")
+            entries = vault.list_entries()
+            entries_backdated = []
+            for e in entries:
+                if e.id == e_old.id:
+                    e.created_at_iso = "2020-01-01T00:00:00+00:00"
+                entries_backdated.append(e)
+            policy = v04.RetentionPolicy(max_age_days=30, protect_pinned_and_tagged=True)
+            plan = v04.plan_vault_retention(entries_backdated, policy=policy)
+            self.assertIn(e_old.id, plan["delete_ids"])
+            self.assertIn(e1.id, plan["protected_ids"])
+
+            # SOP / PR / Bug document generator scrubs PII
+            doc = v04.generate_workflow_document(
+                fmt="bug",
+                app_name="FerroCapture",
+                notes="Crash with sk-abcdefghijklmnopqrstuvwxyz123456 on login",
+            )
+            self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz123456", doc["markdown"])
+            self.assertIn("## ", doc["markdown"])
+
+            # Replay Ask AI offline scrubs PII
+            rp = v04.analyze_replay_ai(
+                text="ERROR panic: nil token=sk-abcdefghijklmnopqrstuvwxyz123456",
+                prompt="Why did it fail?",
+                offline_only=True,
+            )
+            self.assertTrue(rp["used_offline_fallback"])
+            self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz123456", rp["summary"])
+            self.assertGreaterEqual(len(rp["error_lines"]), 1)
+
+            # Wait-for-change polling helper
+            frames = [b"AAAA", b"AAAA", b"BBBB"]
+            call_idx = {"n": 0}
+
+            def _fake_capture(out: Path) -> Path:
+                i = min(call_idx["n"], len(frames) - 1)
+                call_idx["n"] += 1
+                out.write_bytes(frames[i])
+                return out
+
+            changed = v04.wait_for_display_change(_fake_capture, work_dir=root / "wfc", threshold_percent=0.1, timeout_sec=2.0, interval_sec=0.01)
+            self.assertTrue(changed["changed"])
+
+            # Pillow-backed dHash, pixel-diff, and annotate
+            if state.has_pillow():
+                from PIL import Image, ImageDraw
+
+                im_a = root / "a.png"
+                im_b = root / "b.png"
+                im_c = root / "c.png"
+                im_heat = root / "heat.png"
+                im_ann = root / "ann.png"
+
+                base = Image.new("RGB", (64, 64), (20, 30, 40))
+                d = ImageDraw.Draw(base)
+                d.rectangle([8, 8, 56, 32], fill=(220, 38, 38))
+                base.save(im_a)
+                base.save(im_b)
+
+                diff_im = base.copy()
+                ImageDraw.Draw(diff_im).rectangle([0, 0, 63, 63], fill=(250, 250, 250))
+                diff_im.save(im_c)
+
+                h_a = v04.compute_dhash(im_a)
+                h_b = v04.compute_dhash(im_b)
+                self.assertEqual(v04.hamming_distance(h_a, h_b), 0)
+
+                ea = vault.add_file(im_a, kind="image")
+                eb = vault.add_file(im_b, kind="image")
+                idx.index_entry(ea, image_path=im_a)
+                idx.index_entry(eb, image_path=im_b)
+                clusters = idx.find_near_duplicates(max_distance=4)
+                self.assertGreaterEqual(len(clusters), 1)
+
+                diff_same = v04.compare_images_pixel_diff(im_a, im_b, max_diff_percent=0.5)
+                self.assertTrue(diff_same["passed"])
+                self.assertEqual(diff_same["diff_percent"], 0.0)
+
+                diff_big = v04.compare_images_pixel_diff(im_a, im_c, max_diff_percent=1.0, heatmap_path=im_heat)
+                self.assertFalse(diff_big["passed"])
+                self.assertTrue(im_heat.exists())
+
+                ann_out = v04.annotate_image_file(
+                    im_a,
+                    im_ann,
+                    annotations=[{"kind": "rect", "x1": 0.1, "y1": 0.1, "x2": 0.8, "y2": 0.8, "color": "#dc2626"}],
+                    drop_shadow=True,
+                )
+                self.assertTrue(ann_out.exists())
+
+            # New AppSettings fields roundtrip
+            s_store = state.AppSettingsStore(state_dir / "settings.json")
+            s = s_store.load()
+            s.clipboard_format_preset = "markdown_image"
+            s.watch_folders = [str(watch_dir)]
+            s.retention_max_age_days = 45
+            s.retention_protect_tagged = True
+            s_store.save(s)
+            s2 = s_store.load()
+            self.assertEqual(s2.clipboard_format_preset, "markdown_image")
+            self.assertEqual(s2.watch_folders, [str(watch_dir)])
+            self.assertEqual(s2.retention_max_age_days, 45)
 
     def test_pr_b_new_cli_verbs_and_settings_persistence(self) -> None:
         import ferro_capture_state as state
@@ -859,17 +1008,17 @@ class LinuxCliAndMcpTests(unittest.TestCase):
 
             list_resp = json.loads(server.handle_line(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})) or "{}")
             tools = list_resp["result"]["tools"]
-            self.assertEqual(len(tools), 37)
+            self.assertEqual(len(tools), 45)
             tool_names = {t["name"] for t in tools}
-            self.assertIn("capture_status", tool_names)
-            self.assertIn("capture_display", tool_names)
-            self.assertIn("storage_upload", tool_names)
-            self.assertIn("settings_get", tool_names)
-            self.assertIn("settings_set", tool_names)
-            self.assertIn("scroll_stitch", tool_names)
-            self.assertIn("video_reframe", tool_names)
-            self.assertIn("video_silence_trim", tool_names)
-            self.assertIn("replay_save", tool_names)
+            for required_tool in (
+                "capture_status", "capture_display", "storage_upload",
+                "settings_get", "settings_set", "scroll_stitch",
+                "video_reframe", "video_silence_trim", "replay_save",
+                "capture_wait_for_change", "capture_assert_visual", "capture_annotate",
+                "vault_semantic_search", "vault_dedupe", "vault_retention",
+                "replay_ask_ai", "sop_generate",
+            ):
+                self.assertIn(required_tool, tool_names)
 
             call_ok = json.loads(
                 server.handle_line(
