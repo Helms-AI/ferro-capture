@@ -646,3 +646,32 @@ public struct ReplaySaveIpcResponse: Codable, Sendable, Equatable {
         self.error = error
     }
 }
+
+// MARK: - Studio Active Image Upload Resolver
+
+public enum StudioUploadTarget: Equatable, Sendable {
+    case existingVaultEntry(VaultEntry)
+    case externalFile(URL)
+    case none
+}
+
+public enum StudioUploadResolver {
+    public static func resolve(
+        activeStudioImagePath: String?,
+        vaultEntries: [VaultEntry]
+    ) -> StudioUploadTarget {
+        guard let rawPath = activeStudioImagePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawPath.isEmpty,
+              FileManager.default.fileExists(atPath: rawPath) else {
+            return .none
+        }
+        let activeURL = URL(fileURLWithPath: rawPath).standardizedFileURL
+        if let matched = vaultEntries.first(where: { entry in
+            guard let ep = entry.filePath else { return false }
+            return URL(fileURLWithPath: ep).standardizedFileURL == activeURL
+        }) {
+            return .existingVaultEntry(matched)
+        }
+        return .externalFile(activeURL)
+    }
+}

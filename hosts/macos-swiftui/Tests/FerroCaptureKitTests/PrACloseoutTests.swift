@@ -145,4 +145,68 @@ final class PrACloseoutTests: XCTestCase {
         XCTAssertEqual(respDecoded, resp)
         XCTAssertEqual(respDecoded.schemaVersion, 1)
     }
+
+    func testStudioUploadResolverPrefersActiveImageOverLatestVaultEntry() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-studio-upload-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let latestURL = tmpDir.appendingPathComponent("latest.png")
+        let olderURL = tmpDir.appendingPathComponent("older.png")
+        let externalURL = tmpDir.appendingPathComponent("external.png")
+        try Data([0x89, 0x50]).write(to: latestURL)
+        try Data([0x89, 0x50]).write(to: olderURL)
+        try Data([0x89, 0x50]).write(to: externalURL)
+
+        let latestEntry = VaultEntry(
+            id: "v-latest",
+            fileName: "latest.png",
+            filePath: latestURL.path,
+            mediaType: .image,
+            width: 100,
+            height: 100,
+            byteCount: 2,
+            appName: "Test",
+            ocrText: "",
+            providerId: .local,
+            createdAtISO: "2027-01-01T00:00:02Z"
+        )
+        let olderEntry = VaultEntry(
+            id: "v-older",
+            fileName: "older.png",
+            filePath: olderURL.path,
+            mediaType: .image,
+            width: 100,
+            height: 100,
+            byteCount: 2,
+            appName: "Test",
+            ocrText: "",
+            providerId: .local,
+            createdAtISO: "2027-01-01T00:00:01Z"
+        )
+        let entries = [latestEntry, olderEntry]
+
+        // Existing non-first vault entry matches itself, not latest
+        XCTAssertEqual(
+            StudioUploadResolver.resolve(activeStudioImagePath: olderURL.path, vaultEntries: entries),
+            .existingVaultEntry(olderEntry)
+        )
+
+        // External file resolves as .externalFile, never vaultEntries.first
+        XCTAssertEqual(
+            StudioUploadResolver.resolve(activeStudioImagePath: externalURL.path, vaultEntries: entries),
+            .externalFile(externalURL.standardizedFileURL)
+        )
+
+        // Missing or nil path returns .none, never silently falling back to latest
+        XCTAssertEqual(
+            StudioUploadResolver.resolve(activeStudioImagePath: nil, vaultEntries: entries),
+            .none
+        )
+        XCTAssertEqual(
+            StudioUploadResolver.resolve(activeStudioImagePath: tmpDir.appendingPathComponent("missing.png").path, vaultEntries: entries),
+            .none
+        )
+    }
 }

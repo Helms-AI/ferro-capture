@@ -3613,10 +3613,44 @@ final class FerroCaptureAppModel {
     }
 
     func uploadStudioToProvider(_ provider: StorageProviderId) {
-        if let latest = vaultEntries.first {
-            uploadVaultEntry(latest, to: provider)
-        } else {
-            statusNotice = "Export a capture first to upload to \(provider.rawValue)"
+        switch StudioUploadResolver.resolve(activeStudioImagePath: activeStudioImagePath, vaultEntries: vaultEntries) {
+        case .existingVaultEntry(let entry):
+            uploadVaultEntry(entry, to: provider)
+        case .externalFile(let fileURL):
+            let byteCount = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0
+            let dims = CaptureEngine.imageDimensions(at: fileURL)
+            if let vault,
+               let entry = try? vault.recordEntry(
+                   fileName: fileURL.lastPathComponent,
+                   filePath: fileURL.path,
+                   mediaType: fileURL.pathExtension.lowercased() == "gif" ? .gif : .image,
+                   width: dims?.width ?? 0,
+                   height: dims?.height ?? 0,
+                   byteCount: byteCount,
+                   appName: "FerroCapture Studio",
+                   ocrText: "",
+                   providerId: .local
+               ) {
+                vaultEntries = vault.allEntries()
+                uploadVaultEntry(entry, to: provider)
+            } else {
+                let ephemeral = VaultEntry(
+                    id: "ext-\(UUID().uuidString)",
+                    fileName: fileURL.lastPathComponent,
+                    filePath: fileURL.path,
+                    mediaType: fileURL.pathExtension.lowercased() == "gif" ? .gif : .image,
+                    width: dims?.width ?? 0,
+                    height: dims?.height ?? 0,
+                    byteCount: byteCount,
+                    appName: "FerroCapture Studio",
+                    ocrText: "",
+                    providerId: .local,
+                    createdAtISO: ISO8601DateFormatter().string(from: Date())
+                )
+                uploadVaultEntry(ephemeral, to: provider)
+            }
+        case .none:
+            statusNotice = "Load or capture an image first to upload to \(provider.rawValue)"
         }
     }
 
