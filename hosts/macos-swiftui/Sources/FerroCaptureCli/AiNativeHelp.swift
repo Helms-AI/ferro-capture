@@ -159,7 +159,27 @@ public enum AiNativeHelp {
             ],
             examples: ["ferro-capture video-silence-trim --path in.mp4 --out out.mp4 --json"]
         ),
-        HelpCommandSpec(command: "video-reframe", mcpTool: "video_reframe", summary: "Compute cursor-aware 9:16 or 1:1 reframe crop rect.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["width": "source width", "height": "source height", "aspect": "9:16|1:1"], examples: ["ferro-capture video-reframe --width 3840 --height 2160 --aspect 9:16 --json"]),
+        HelpCommandSpec(
+            command: "video-reframe",
+            mcpTool: "video_reframe",
+            summary: "Compute cursor-aware crop rect or export reframed MP4 (9:16|1:1|4:5|16:9).",
+            sideEffects: "local_write",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: [
+                "path": "optional input video path to export reframed MP4",
+                "out": "optional output .mp4 path",
+                "width": "source width (geometry mode)",
+                "height": "source height (geometry mode)",
+                "aspect": "9:16|1:1|4:5|16:9 (default 9:16)",
+                "focus_x": "optional focus X 0..1 (default 0.5)",
+                "focus_y": "optional focus Y 0..1 (default 0.5)",
+            ],
+            examples: [
+                "ferro-capture video-reframe --width 1920 --height 1080 --aspect 9:16 --json",
+                "ferro-capture video-reframe --path in.mp4 --out out.mp4 --aspect 9:16 --json",
+            ]
+        ),
         HelpCommandSpec(command: "vault-sessions", mcpTool: "vault_sessions", summary: "Group local vault captures into app-based Smart Sessions.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture vault-sessions --json"]),
         HelpCommandSpec(command: "vault-diff", mcpTool: "vault_diff", summary: "Compute OCR and metadata diff between two vault entries.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["left": "left entry id", "right": "right entry id"], examples: ["ferro-capture vault-diff --left <id1> --right <id2> --json"]),
         HelpCommandSpec(command: "ai-build-pipeline", mcpTool: "ai_build_pipeline", summary: "Build a conflict-free ShareX-style pipeline from plain English.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["prompt": "plain-English workflow description"], examples: ["ferro-capture ai-build-pipeline --prompt \"capture window redact secrets upload OneDrive\" --json"]),
@@ -179,6 +199,26 @@ public enum AiNativeHelp {
         HelpCommandSpec(command: "hotkeys-list", mcpTool: "hotkeys_list", summary: "List all 23 global hotkey bindings from persisted hotkeys.json and conflict status.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture hotkeys-list --json"]),
         HelpCommandSpec(command: "hotkeys-set", mcpTool: "hotkeys_set", summary: "Update and persist a global shortcut binding in hotkeys.json.", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["action": "required action id", "shortcut": "required combo"], examples: ["ferro-capture hotkeys-set --action capture_region --shortcut ⇧⌘4 --json"]),
         HelpCommandSpec(command: "hotkeys-preset", mcpTool: "hotkeys_preset", summary: "Switch and persist keymap preset (ferro|macos|cleanshot|sharex) in hotkeys.json.", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["preset": "required preset id"], examples: ["ferro-capture hotkeys-preset --preset cleanshot --json"]),
+        HelpCommandSpec(
+            command: "settings-get",
+            mcpTool: "settings_get",
+            summary: "Read persisted app settings from settings.json (all fields or a single --key).",
+            sideEffects: "read_only",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: ["key": "optional setting key (camelCase or snake_case)"],
+            examples: ["ferro-capture settings-get --json", "ferro-capture settings-get --key defaultImageFormat --json"]
+        ),
+        HelpCommandSpec(
+            command: "settings-set",
+            mcpTool: "settings_set",
+            summary: "Validate and atomically persist a typed setting in settings.json.",
+            sideEffects: "local_write",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: ["key": "required setting key", "value": "required typed value"],
+            examples: ["ferro-capture settings-set --key defaultImageFormat --value PNG --json"]
+        ),
         HelpCommandSpec(command: "ai-analyze", mcpTool: "ai_analyze", summary: "Analyze text or image via local Ollama with deterministic offline fallback.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["mode": "bug-report|stacktrace-pack|design-xray", "text": "required text", "app": "optional app name", "model": "optional Ollama model (default qwen2.5vl)", "path": "optional image path for vision", "offline": "optional bool"], examples: ["ferro-capture ai-analyze --mode stacktrace-pack --text \"fatal error\" --model qwen2.5vl --json"]),
     ]
 
@@ -245,6 +285,7 @@ public enum AiNativeHelp {
     - Vault: `vault-search`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`
     - Storage (9 default-enabled): `storage-list-providers`, `storage-upload` (`--allow-upload`), `storage-queue-status`, `storage-retry-dlq`
     - Automation: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`
+    - Settings: `settings-get`, `settings-set`
     - AI: `ai-analyze --mode bug-report|stacktrace-pack|design-xray --text [--model]`
 
     ## Process Policy Gates

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deterministic monotonic completeness ratchet for FerroCapture.
-# Runs 35 static/repo checks; prints each failing check with --verbose,
+# Runs 39 static/repo checks; prints each failing check with --verbose,
 # and ALWAYS prints the final integer count of remaining gaps on the last line.
 set -euo pipefail
 
@@ -348,6 +348,35 @@ if has_re 'NSSpeechRecognitionUsageDescription' "$BUNDLE_MACOS" \
   pass_check "mac-permissions-fail-closed-gate"
 else
   fail_check "mac-permissions-fail-closed-gate" "Missing NSSpeechRecognitionUsageDescription, ensurePermissions gate, MacPermissionsSheetView, DraggableAppBundleChip, or CLI PERMISSION_SCREEN_RECORDING_REQUIRED"
+fi
+
+# 36. cli-no-screencapture-subprocess
+if has_re 'runScreenCapture' "$CLI_DIR/CommandDispatcher.swift"; then
+  fail_check "cli-no-screencapture-subprocess" "CommandDispatcher.swift still invokes CaptureEngine.runScreenCapture"
+else
+  pass_check "cli-no-screencapture-subprocess"
+fi
+
+# 37. live-privacy-wired-in-capture-engine
+if has_re 'LivePrivacyEngine\.shouldMaskWindow' "$KIT_DIR/CaptureEngine.swift"; then
+  pass_check "live-privacy-wired-in-capture-engine"
+else
+  fail_check "live-privacy-wired-in-capture-engine" "CaptureEngine.swift does not call LivePrivacyEngine.shouldMaskWindow"
+fi
+
+# 38. plugin-wrapper-linux-x86_64
+if has_re 'ferro-capture-linux-x86_64' plugin/runtime/ferro-capture; then
+  pass_check "plugin-wrapper-linux-x86_64"
+else
+  fail_check "plugin-wrapper-linux-x86_64" "plugin/runtime/ferro-capture missing Linux x86_64 runtime dispatch"
+fi
+
+# 39. cli-settings-verbs-registered
+if has_re 'settings-get' "$CLI_DIR/AiNativeHelp.swift" \
+  && has_re 'settings-set' "$CLI_DIR/AiNativeHelp.swift"; then
+  pass_check "cli-settings-verbs-registered"
+else
+  fail_check "cli-settings-verbs-registered" "AiNativeHelp.swift missing settings-get or settings-set"
 fi
 
 if [[ "$VERBOSE" -eq 1 ]]; then
