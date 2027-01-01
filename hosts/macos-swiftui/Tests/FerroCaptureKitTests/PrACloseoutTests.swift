@@ -81,7 +81,7 @@ final class PrACloseoutTests: XCTestCase {
             ImageStudioRenderer.smallFormatDisplayLabel,
             expectedNative ? "WebP" : "HEIC (Small)"
         )
-        XCTAssertEqual(ImageStudioRenderer.ExportFormat.from(displayLabel: "HEIC (Small)"), .webp)
+        XCTAssertEqual(ImageStudioRenderer.ExportFormat.from(displayLabel: "HEIC (Small)"), .heic)
         XCTAssertEqual(ImageStudioRenderer.ExportFormat.from(displayLabel: "WebP"), .webp)
 
         let src = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 64, height: 64, hex: "#1e293b"))
@@ -90,7 +90,7 @@ final class PrACloseoutTests: XCTestCase {
             format: ImageStudioRenderer.ExportFormat.from(displayLabel: "HEIC (Small)")
         ))
         XCTAssertGreaterThan(encoded.data.count, 100)
-        XCTAssertTrue(["webp", "heic", "jpg"].contains(encoded.fileExtension))
+        XCTAssertTrue(["heic", "jpg"].contains(encoded.fileExtension))
     }
 
     func testCaptureEngineSampleDominantHexReturnsAccurateHexAndNilOnMissing() throws {

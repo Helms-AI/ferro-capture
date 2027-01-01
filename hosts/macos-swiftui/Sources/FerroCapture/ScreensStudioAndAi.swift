@@ -687,6 +687,13 @@ struct ImageStudioScreen: View {
                         .fill(Color.clear)
                         .overlay(Rectangle().strokeBorder(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
                         .frame(width: w, height: h)
+                case .magnifyLoupe:
+                    let d = min(w, h)
+                    let strokeColor = ann.strokeColorHex.map { Color(ferroHex: $0) } ?? accent
+                    Circle()
+                        .fill(Color.black.opacity(0.14))
+                        .overlay(Circle().strokeBorder(strokeColor, lineWidth: CGFloat(ann.strokeWidth ?? 2.2)))
+                        .frame(width: d, height: d)
                 case .demoSanitize:
                     HStack(spacing: 4) {
                         Text(ann.text.isEmpty ? "alex@example.dev" : ann.text)
