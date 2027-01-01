@@ -708,9 +708,10 @@ final class FerroCaptureCliTests: XCTestCase {
 
     func testReplaySaveIpcContractRoundTrip() throws {
         let center = DistributedNotificationCenter.default()
+        let testNotificationName = Notification.Name("ai.helms.ferrocapture.saveReplay.test.\(UUID().uuidString)")
         let queue = OperationQueue()
         let observer = center.addObserver(
-            forName: ReplaySaveIpcContract.notificationName,
+            forName: testNotificationName,
             object: nil,
             queue: queue
         ) { notification in
@@ -737,7 +738,8 @@ final class FerroCaptureCliTests: XCTestCase {
         let resp = CommandDispatcher.sendReplaySaveIpc(
             outputPath: "/tmp/test-replay-ipc.mp4",
             lastSeconds: 10.0,
-            timeoutSec: 2.0
+            timeoutSec: 2.0,
+            notificationName: testNotificationName
         )
         XCTAssertNotNil(resp)
         XCTAssertEqual(resp?.ok, true)

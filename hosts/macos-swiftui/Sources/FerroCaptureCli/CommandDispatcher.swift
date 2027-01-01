@@ -1131,7 +1131,8 @@ public final class CommandDispatcher: @unchecked Sendable {
     static func sendReplaySaveIpc(
         outputPath: String?,
         lastSeconds: Double?,
-        timeoutSec: TimeInterval = 5.0
+        timeoutSec: TimeInterval = 5.0,
+        notificationName: Notification.Name = ReplaySaveIpcContract.notificationName
     ) -> ReplaySaveIpcResponse? {
         let reqId = UUID().uuidString
         let tmpDir = FileManager.default.temporaryDirectory
@@ -1152,7 +1153,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             return nil
         }
         DistributedNotificationCenter.default().postNotificationName(
-            ReplaySaveIpcContract.notificationName,
+            notificationName,
             object: reqURL.path,
             userInfo: nil,
             deliverImmediately: true
