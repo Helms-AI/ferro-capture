@@ -4,7 +4,9 @@ import CoreGraphics
 import FerroCaptureAcp
 import FerroCaptureKit
 import Foundation
+import ImageIO
 import os
+import UniformTypeIdentifiers
 
 // MARK: - Internal Async Bridge (CLI/MCP Non-MainActor Dispatch -> Swift Concurrency)
 
@@ -349,6 +351,30 @@ public final class CommandDispatcher: @unchecked Sendable {
                 ))
             }
 
+        case "capture-wait-for-change":
+            return handleCaptureWaitForChange(cmd: cmd, args: args)
+
+        case "capture-assert-visual":
+            return handleCaptureAssertVisual(cmd: cmd, args: args)
+
+        case "capture-annotate":
+            return handleCaptureAnnotate(cmd: cmd, args: args)
+
+        case "vault-semantic-search":
+            return handleVaultSemanticSearch(cmd: cmd, args: args)
+
+        case "vault-dedupe":
+            return handleVaultDedupe(cmd: cmd, args: args)
+
+        case "vault-retention":
+            return handleVaultRetention(cmd: cmd, args: args)
+
+        case "replay-ask-ai":
+            return handleReplayAskAi(cmd: cmd, args: args)
+
+        case "sop-generate":
+            return handleSopGenerate(cmd: cmd, args: args)
+
         case "record-start":
             return handleRecordStart(cmd: cmd, args: args, harness: harness)
 
@@ -654,6 +680,703 @@ public final class CommandDispatcher: @unchecked Sendable {
         }
     }
 
+    // MARK: - v0.4.0 Agentic Capture, Vault & AI Verbs
+
+    private static func parseExportFormat(_ raw: String) -> ImageStudioRenderer.ExportFormat {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "png-optimized", "png_optimized", "pngopt": return .pngOptimized
+        case "jpg", "jpeg": return .jpeg
+        case "pdf": return .pdf
+        case "webp": return .webp
+        case "heic", "heif": return .heic
+        default: return .png
+        }
+    }
+
+    private static func writePNGImage(_ image: CGImage, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw NSError(domain: "FerroCaptureCli.ImageIO", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create PNG destination."])
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw NSError(domain: "FerroCaptureCli.ImageIO", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize PNG image."])
+        }
+    }
+
+    private func captureLiveComparisonImage(region: String?, displayId: UInt32?) throws -> CGImage {
+        let settings = settingsStore.load()
+        let includeCursor = settings.includeCursorInStillCapture
+        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
+        return try AsyncBridge.run {
+            if let rawRegion = region, !rawRegion.isEmpty {
+                let rect = try Self.parseRegionRect(rawRegion)
+                return try await CaptureEngine.captureRegionImage(
+                    rect: rect,
+                    includeCursor: includeCursor,
+                    excludedWindowNumbers: excludedIDs
+                )
+            }
+            return try await CaptureEngine.captureDisplaySnapshot(
+                displayID: displayId,
+                includeCursor: includeCursor,
+                excludedWindowNumbers: excludedIDs
+            )
+        }
+    }
+
+    private func handleCaptureWaitForChange(cmd: String, args: [String: String]) -> CliEnvelope {
+        struct WaitDTO: Codable {
+            let changed: Bool
+            let stabilized: Bool
+            let diffPercent: Double
+            let changedPixels: Int
+            let totalPixels: Int
+            let polls: Int
+            let elapsedMs: Int
+            let thresholdPercent: Double
+            let heatmapPath: String?
+        }
+
+        let threshold = max(0.0, arg(args, "threshold", "threshold-percent", "threshold_percent").flatMap(Double.init) ?? 0.5)
+        let pixelThreshold = max(0, min(255, arg(args, "pixel-threshold", "pixel_threshold").flatMap(Int.init) ?? 12))
+        let heatmapOut = arg(args, "heatmap-out", "heatmap_out", "heatmap")
+
+        // Deterministic file-based comparison mode (no live ScreenCaptureKit needed)
+        if let leftPath = args["left"], !leftPath.isEmpty,
+           let rightPath = args["right"], !rightPath.isEmpty {
+            guard let leftImg = ImageStudioRenderer.loadCGImage(fromPath: leftPath),
+                  let rightImg = ImageStudioRenderer.loadCGImage(fromPath: rightPath) else {
+                return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                    code: "FILE_MISSING",
+                    message: "Could not load --left or --right image.",
+                    hint: "Provide readable PNG/JPEG/HEIF/WebP image paths."
+                ))
+            }
+            let diff = VisualDiffEngine.compare(left: leftImg, right: rightImg, pixelThreshold: pixelThreshold)
+            var savedHeatmap: String?
+            if let hmPath = heatmapOut, !hmPath.isEmpty, let hm = diff.heatmap {
+                try? Self.writePNGImage(hm, to: URL(fileURLWithPath: hmPath))
+                savedHeatmap = hmPath
+            }
+            let changed = diff.diffPercent >= threshold && diff.changedPixelCount > 0
+            return CliEnvelope.success(command: cmd, encodable: WaitDTO(
+                changed: changed,
+                stabilized: !changed,
+                diffPercent: diff.diffPercent,
+                changedPixels: diff.changedPixelCount,
+                totalPixels: diff.totalPixelCount,
+                polls: 1,
+                elapsedMs: 0,
+                thresholdPercent: threshold,
+                heatmapPath: savedHeatmap
+            ))
+        }
+
+        if let blocked = checkPermissions(for: .stillCapture, cmd: cmd) {
+            return blocked
+        }
+
+        let timeoutMs: Int = {
+            if let rawMs = arg(args, "timeout-ms", "timeout_ms").flatMap(Int.init) {
+                return max(50, min(60_000, rawMs))
+            }
+            if let rawSec = arg(args, "timeout-sec", "timeout_sec").flatMap(Double.init) {
+                return max(50, min(60_000, Int(rawSec * 1000.0)))
+            }
+            return 10_000
+        }()
+        let stableMs = max(0, min(30_000, arg(args, "stable-ms", "stable_ms").flatMap(Int.init) ?? 0))
+        let intervalMs = max(50, min(2_000, arg(args, "interval-ms", "interval_ms").flatMap(Int.init) ?? 250))
+        let displayId = args["display"].flatMap(UInt32.init)
+        let region = args["region"]
+
+        let start = Date()
+        let baseline: CGImage
+        do {
+            baseline = try captureLiveComparisonImage(region: region, displayId: displayId)
+        } catch {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "CAPTURE_FAILED",
+                message: safeMessage(error.localizedDescription),
+                hint: "Verify Screen Recording permission via `ferro-capture permissions --json`."
+            ))
+        }
+
+        var polls = 0
+        var sawChange = false
+        var stabilized = false
+        var stableSince: Date?
+        var previous = baseline
+        var lastDiff = VisualDiffResult(diffPercent: 0, changedPixelCount: 0, totalPixelCount: baseline.width * baseline.height, changedRegions: [], heatmap: nil)
+
+        while Date().timeIntervalSince(start) * 1000.0 < Double(timeoutMs) {
+            Thread.sleep(forTimeInterval: Double(intervalMs) / 1000.0)
+            guard let frame = try? captureLiveComparisonImage(region: region, displayId: displayId) else {
+                continue
+            }
+            polls += 1
+            let diffFromBase = VisualDiffEngine.compare(left: baseline, right: frame, pixelThreshold: pixelThreshold)
+            lastDiff = diffFromBase
+
+            if !sawChange && diffFromBase.diffPercent >= threshold && diffFromBase.changedPixelCount > 0 {
+                sawChange = true
+                if stableMs == 0 {
+                    break
+                }
+                stableSince = Date()
+            } else if sawChange && stableMs > 0 {
+                let delta = VisualDiffEngine.compare(left: previous, right: frame, pixelThreshold: pixelThreshold)
+                if delta.diffPercent < threshold {
+                    if let since = stableSince, Date().timeIntervalSince(since) * 1000.0 >= Double(stableMs) {
+                        stabilized = true
+                        break
+                    } else if stableSince == nil {
+                        stableSince = Date()
+                    }
+                } else {
+                    stableSince = nil
+                }
+            }
+            previous = frame
+        }
+
+        var savedHeatmap: String?
+        if let hmPath = heatmapOut, !hmPath.isEmpty, let hm = lastDiff.heatmap {
+            try? Self.writePNGImage(hm, to: URL(fileURLWithPath: hmPath))
+            savedHeatmap = hmPath
+        }
+        return CliEnvelope.success(command: cmd, encodable: WaitDTO(
+            changed: sawChange,
+            stabilized: stabilized,
+            diffPercent: lastDiff.diffPercent,
+            changedPixels: lastDiff.changedPixelCount,
+            totalPixels: lastDiff.totalPixelCount,
+            polls: polls,
+            elapsedMs: Int(Date().timeIntervalSince(start) * 1000.0),
+            thresholdPercent: threshold,
+            heatmapPath: savedHeatmap
+        ))
+    }
+
+    private func handleCaptureAssertVisual(cmd: String, args: [String: String]) -> CliEnvelope {
+        guard let baselinePath = args["baseline"], !baselinePath.isEmpty else {
+            return missingArg(cmd: cmd, arg: "baseline")
+        }
+        guard let baselineImg = ImageStudioRenderer.loadCGImage(fromPath: baselinePath) else {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "FILE_MISSING",
+                message: "Could not load baseline image at '\(baselinePath)'.",
+                hint: "Provide a readable image path for --baseline."
+            ))
+        }
+
+        let candidateImg: CGImage
+        if let candPath = arg(args, "path", "candidate"), !candPath.isEmpty {
+            guard let loaded = ImageStudioRenderer.loadCGImage(fromPath: candPath) else {
+                return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                    code: "FILE_MISSING",
+                    message: "Could not load candidate image at '\(candPath)'.",
+                    hint: "Provide a readable image path for --path."
+                ))
+            }
+            candidateImg = loaded
+        } else {
+            if let blocked = checkPermissions(for: .stillCapture, cmd: cmd) {
+                return blocked
+            }
+            do {
+                candidateImg = try captureLiveComparisonImage(region: args["region"], displayId: args["display"].flatMap(UInt32.init))
+            } catch {
+                return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                    code: "CAPTURE_FAILED",
+                    message: safeMessage(error.localizedDescription),
+                    hint: "Provide --path <candidate> or grant Screen Recording permission."
+                ))
+            }
+        }
+
+        let maxDiff = max(0.0, arg(args, "max-diff-percent", "max_diff_percent", "threshold").flatMap(Double.init) ?? 0.0)
+        let pixelThreshold = max(0, min(255, arg(args, "pixel-threshold", "pixel_threshold").flatMap(Int.init) ?? 12))
+        let diff = VisualDiffEngine.compare(left: baselineImg, right: candidateImg, pixelThreshold: pixelThreshold)
+        let passed = diff.diffPercent <= maxDiff
+
+        var heatmapPath: String?
+        let explicitHeatmap = arg(args, "heatmap-out", "heatmap_out", "heatmap")
+        if let hm = diff.heatmap {
+            if let explicit = explicitHeatmap, !explicit.isEmpty {
+                try? Self.writePNGImage(hm, to: URL(fileURLWithPath: explicit))
+                heatmapPath = explicit
+            } else if !passed {
+                let outURL = vault.rootDirectory
+                    .appendingPathComponent("heatmaps", isDirectory: true)
+                    .appendingPathComponent("assert-\(UUID().uuidString).png")
+                try? Self.writePNGImage(hm, to: outURL)
+                heatmapPath = outURL.path
+            }
+        }
+
+        let baseOcr = SmartRedactionEngine.recognizeOcrBoxes(in: baselineImg).map(\.text).joined(separator: "\n")
+        let candOcr = SmartRedactionEngine.recognizeOcrBoxes(in: candidateImg).map(\.text).joined(separator: "\n")
+        let cleanBase = policyGuard.policy.autoRedactPii ? PiiScanner.scan(text: baseOcr).redactedText : baseOcr
+        let cleanCand = policyGuard.policy.autoRedactPii ? PiiScanner.scan(text: candOcr).redactedText : candOcr
+        let baseLines = Set(cleanBase.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        let candLines = Set(cleanCand.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+
+        struct AssertVisualDTO: Codable {
+            let passed: Bool
+            let diffPercent: Double
+            let maxDiffPercent: Double
+            let changedPixels: Int
+            let totalPixels: Int
+            let heatmapPath: String?
+            let ocrAdded: [String]
+            let ocrRemoved: [String]
+            let changedRegions: [VisualDiffRegion]
+        }
+        return CliEnvelope.success(command: cmd, encodable: AssertVisualDTO(
+            passed: passed,
+            diffPercent: diff.diffPercent,
+            maxDiffPercent: maxDiff,
+            changedPixels: diff.changedPixelCount,
+            totalPixels: diff.totalPixelCount,
+            heatmapPath: heatmapPath,
+            ocrAdded: Array(candLines.subtracting(baseLines)).sorted(),
+            ocrRemoved: Array(baseLines.subtracting(candLines)).sorted(),
+            changedRegions: diff.changedRegions
+        ))
+    }
+
+    private struct AnnotationInputDTO: Decodable {
+        let id: String?
+        let kind: String
+        let x: Double
+        let y: Double
+        let width: Double?
+        let height: Double?
+        let text: String?
+        let hexColor: String?
+        let strokeColorHex: String?
+        let strokeWidth: Double?
+        let fontSize: Double?
+        let magnifyZoom: Double?
+
+        func toVectorAnnotation() -> VectorAnnotation? {
+            let normalizedKind = kind.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedKind: AnnotationKind?
+            switch normalizedKind {
+            case "arrow": resolvedKind = .arrow
+            case "step_badge", "stepBadge": resolvedKind = .stepBadge
+            case "rectangle", "rect": resolvedKind = .rectangle
+            case "text": resolvedKind = .text
+            case "blur_redact", "blurRedact", "redact": resolvedKind = .blurRedact
+            case "spotlight": resolvedKind = .spotlight
+            case "crop": resolvedKind = .crop
+            case "demo_sanitize", "demoSanitize": resolvedKind = .demoSanitize
+            case "magnify_loupe", "magnifyLoupe", "loupe": resolvedKind = .magnifyLoupe
+            default: resolvedKind = AnnotationKind(rawValue: normalizedKind)
+            }
+            guard let finalKind = resolvedKind else { return nil }
+            return VectorAnnotation(
+                id: id ?? UUID().uuidString,
+                kind: finalKind,
+                x: x,
+                y: y,
+                width: width ?? 0.15,
+                height: height ?? 0.15,
+                text: text ?? "",
+                hexColor: hexColor ?? "#dc2626",
+                strokeColorHex: strokeColorHex,
+                strokeWidth: strokeWidth,
+                fontSize: fontSize,
+                magnifyZoom: magnifyZoom
+            )
+        }
+    }
+
+    private func handleCaptureAnnotate(cmd: String, args: [String: String]) -> CliEnvelope {
+        guard let inPath = args["path"], !inPath.isEmpty else {
+            return missingArg(cmd: cmd, arg: "path")
+        }
+        guard let source = ImageStudioRenderer.loadCGImage(fromPath: inPath) else {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "FILE_MISSING",
+                message: "Could not load image at '\(inPath)'.",
+                hint: "Provide a readable PNG/JPEG/HEIF/WebP image path."
+            ))
+        }
+
+        var annotations: [VectorAnnotation] = []
+        if let rawAnns = args["annotations"], !rawAnns.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let data = rawAnns.data(using: .utf8),
+                  let dtos = try? JSONDecoder().decode([AnnotationInputDTO].self, from: data) else {
+                return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                    code: "INVALID_ARGUMENT",
+                    message: "Invalid JSON array for '--annotations'.",
+                    hint: "Pass a JSON array of objects with kind, x, y, width, height, and optional text/magnifyZoom."
+                ))
+            }
+            annotations = dtos.compactMap { $0.toVectorAnnotation() }
+            if annotations.count != dtos.count {
+                return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                    code: "INVALID_ANNOTATION_KIND",
+                    message: "One or more annotation objects had an unsupported 'kind'.",
+                    hint: "Supported kinds: arrow, step_badge, rectangle, text, blur_redact, spotlight, crop, demo_sanitize, magnify_loupe."
+                ))
+            }
+        }
+
+        let formatRaw = args["format"] ?? "png"
+        let format = Self.parseExportFormat(formatRaw)
+        let scale = max(0.5, min(3.0, args["scale"].flatMap(Double.init) ?? 1.0))
+
+        guard let rendered = ImageStudioRenderer.render(
+            source: source,
+            annotations: annotations,
+            config: BeautifierConfig(),
+            cropNormalized: nil,
+            scale: scale
+        ),
+              let encoded = ImageStudioRenderer.encodeWithMetadata(rendered, format: format) else {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "EXPORT_FAILED",
+                message: "Failed to render or encode annotated image in format '\(formatRaw)'.",
+                hint: "Try --format png, png-optimized, webp, heic, jpeg, or pdf."
+            ))
+        }
+
+        let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
+            LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "annotated", ext: encoded.fileExtension)
+        )
+        do {
+            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try encoded.data.write(to: outURL, options: .atomic)
+            let entry = try? vault.recordEntry(
+                fileName: outURL.lastPathComponent,
+                filePath: outURL.path,
+                mediaType: .image,
+                width: rendered.width,
+                height: rendered.height,
+                byteCount: encoded.data.count,
+                appName: "FerroCapture",
+                ocrText: "Annotated export (\(annotations.count) annotation(s))",
+                providerId: .local,
+                tags: ["annotated", encoded.fileExtension],
+                imageForHash: rendered
+            )
+            struct AnnotateDTO: Codable {
+                let filePath: String
+                let format: String
+                let fileExtension: String
+                let isFallback: Bool
+                let width: Int
+                let height: Int
+                let byteCount: Int
+                let annotationCount: Int
+                let vaultEntryId: String?
+            }
+            return CliEnvelope.success(command: cmd, encodable: AnnotateDTO(
+                filePath: outURL.path,
+                format: format.rawValue,
+                fileExtension: encoded.fileExtension,
+                isFallback: encoded.isFallback,
+                width: rendered.width,
+                height: rendered.height,
+                byteCount: encoded.data.count,
+                annotationCount: annotations.count,
+                vaultEntryId: entry?.id
+            ))
+        } catch {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "WRITE_FAILED",
+                message: safeMessage(error.localizedDescription),
+                hint: "Check output directory permissions."
+            ))
+        }
+    }
+
+    private func handleVaultSemanticSearch(cmd: String, args: [String: String]) -> CliEnvelope {
+        guard let query = args["query"], !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return missingArg(cmd: cmd, arg: "query")
+        }
+        let limit = max(1, min(200, args["limit"].flatMap(Int.init) ?? 20))
+        let entries = vault.allEntries()
+        let semanticIndex = SemanticVaultIndex(stateDirectory: vault.rootDirectory)
+        var dirty = false
+        for entry in entries where semanticIndex.record(for: entry.id) == nil {
+            let img: CGImage? = (entry.mediaType == .image ? entry.filePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) } : nil)
+            try? semanticIndex.index(entry: entry, image: img)
+            dirty = true
+        }
+        if dirty {
+            try? semanticIndex.save()
+        }
+
+        let queryImg = args["image"].flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
+        var semanticHits = semanticIndex.search(query: query, entries: entries, limit: limit, queryImage: queryImg)
+
+        // Merge any exact FTS5 matches not already returned by SemanticVaultIndex
+        let ftsMatches = vault.search(query: query, mediaType: nil, providerId: nil)
+        let seen = Set(semanticHits.map(\.entry.id))
+        for ftsEntry in ftsMatches where !seen.contains(ftsEntry.id) && semanticHits.count < limit {
+            semanticHits.append(SemanticSearchHit(
+                entry: ftsEntry,
+                score: 0.25,
+                textScore: 0.25,
+                visualScore: 0,
+                embeddingScore: 0,
+                recencyScore: 0,
+                matchedTerms: [query],
+                reasons: [.textBm25]
+            ))
+        }
+
+        struct HitDTO: Codable {
+            let entry: VaultEntry
+            let score: Double
+            let textScore: Double
+            let visualScore: Double
+            let embeddingScore: Double
+            let recencyScore: Double
+            let matchedTerms: [String]
+            let reasons: [String]
+        }
+        struct SemanticSearchDTO: Codable {
+            let query: String
+            let totalHits: Int
+            let hits: [HitDTO]
+        }
+        let dtoHits = semanticHits.map {
+            HitDTO(
+                entry: $0.entry,
+                score: $0.score,
+                textScore: $0.textScore,
+                visualScore: $0.visualScore,
+                embeddingScore: $0.embeddingScore,
+                recencyScore: $0.recencyScore,
+                matchedTerms: $0.matchedTerms,
+                reasons: $0.reasons.map(\.rawValue)
+            )
+        }
+        return CliEnvelope.success(command: cmd, encodable: SemanticSearchDTO(
+            query: query,
+            totalHits: dtoHits.count,
+            hits: dtoHits
+        ))
+    }
+
+    private func handleVaultDedupe(cmd: String, args: [String: String]) -> CliEnvelope {
+        let maxDistance = max(0, min(64, arg(args, "max-distance", "max_distance").flatMap(Int.init) ?? 6))
+        let apply = parseBool(args["apply"], default: false)
+        let clusters = vault.findNearDuplicates(maxDistance: maxDistance)
+
+        var duplicateIds: [String] = []
+        for cluster in clusters {
+            for memberId in cluster.memberIds where memberId != cluster.representativeId {
+                duplicateIds.append(memberId)
+            }
+        }
+
+        var deletedIds: [String] = []
+        var reclaimedBytes: Int64 = 0
+        if apply {
+            for id in duplicateIds {
+                let bytes = Int64(max(0, vault.entry(withId: id)?.byteCount ?? 0))
+                if (try? vault.removeEntry(withId: id, deleteFile: true, permanent: false)) == true {
+                    deletedIds.append(id)
+                    reclaimedBytes += bytes
+                }
+            }
+        }
+
+        struct DedupeDTO: Codable {
+            let dryRun: Bool
+            let maxDistance: Int
+            let clusterCount: Int
+            let duplicateCount: Int
+            let clusters: [DuplicateCluster]
+            let deletedEntryIds: [String]
+            let reclaimedBytes: Int64
+        }
+        return CliEnvelope.success(command: cmd, encodable: DedupeDTO(
+            dryRun: !apply,
+            maxDistance: maxDistance,
+            clusterCount: clusters.count,
+            duplicateCount: duplicateIds.count,
+            clusters: clusters,
+            deletedEntryIds: deletedIds,
+            reclaimedBytes: reclaimedBytes
+        ))
+    }
+
+    private func handleVaultRetention(cmd: String, args: [String: String]) -> CliEnvelope {
+        let apply = parseBool(args["apply"], default: false)
+        let maxAgeDays = arg(args, "max-age-days", "max_age_days").flatMap(Int.init) ?? 30
+        let maxTotalBytes = arg(args, "max-total-bytes", "max_total_bytes").flatMap(Int64.init)
+        let uploadedOnly = parseBool(arg(args, "uploaded-only", "uploaded_only"), default: true)
+        let protectPinned = parseBool(arg(args, "protect-pinned-and-tagged", "protect_pinned_and_tagged"), default: true)
+        let useTrash = parseBool(arg(args, "use-trash", "use_trash"), default: true)
+
+        let policy = RetentionPolicy(
+            enabled: true,
+            maxAgeDays: maxAgeDays,
+            maxTotalBytes: maxTotalBytes,
+            uploadedOnly: uploadedOnly,
+            protectPinnedAndTagged: protectPinned,
+            useTrash: useTrash
+        )
+        let plan = RetentionPlanner.plan(entries: vault.allEntries(), policy: policy)
+        do {
+            let exec = try RetentionPlanner.execute(plan: plan, dryRun: !apply, vault: vault)
+            struct RetentionDTO: Codable {
+                let dryRun: Bool
+                let protectedCount: Int
+                let reclaimableBytes: Int64
+                let reclaimedBytes: Int64
+                let useTrash: Bool
+                let candidates: [RetentionCandidate]
+                let deletedEntryIds: [String]
+            }
+            return CliEnvelope.success(command: cmd, encodable: RetentionDTO(
+                dryRun: exec.dryRun,
+                protectedCount: plan.protectedCount,
+                reclaimableBytes: plan.reclaimableBytes,
+                reclaimedBytes: exec.reclaimedBytes,
+                useTrash: plan.useTrash,
+                candidates: plan.candidates,
+                deletedEntryIds: exec.deletedEntryIds
+            ))
+        } catch {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "RETENTION_FAILED",
+                message: safeMessage(error.localizedDescription),
+                hint: "Check vault directory permissions."
+            ))
+        }
+    }
+
+    private func handleReplayAskAi(cmd: String, args: [String: String]) -> CliEnvelope {
+        let lastSeconds = max(1.0, min(300.0, arg(args, "last-seconds", "last_seconds").flatMap(Double.init) ?? 30.0))
+        let prompt = args["prompt"] ?? "What just happened and why did it fail?"
+        let offlineOnly = parseBool(args["offline"], default: settingsStore.load().aiOfflineOnly)
+
+        let videoURL: URL
+        if let rawPath = args["path"], !rawPath.isEmpty {
+            videoURL = URL(fileURLWithPath: rawPath)
+        } else if let latestVideoPath = vault.allEntries().first(where: { $0.mediaType == .video && $0.filePath != nil })?.filePath {
+            videoURL = URL(fileURLWithPath: latestVideoPath)
+        } else {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "FILE_MISSING",
+                message: "No replay video found. Pass --path <video.mp4> or record a clip first.",
+                hint: "Run `ferro-capture replay-save --json` or pass `--path`."
+            ))
+        }
+
+        do {
+            let result = try AsyncBridge.run {
+                await ReplayCopilotService.analyzeReplay(
+                    videoURL: videoURL,
+                    lastSeconds: lastSeconds,
+                    prompt: prompt,
+                    provider: nil,
+                    offlineOnly: offlineOnly
+                )
+            }
+            struct ReplayAskDTO: Codable {
+                let videoPath: String
+                let summary: String
+                let errorLines: [String]
+                let keyframesAnalyzed: Int
+                let usedOfflineFallback: Bool
+                let modelLabel: String
+                let transportUsed: String
+                let redactedPiiCount: Int
+                let proposals: [FerroCaptureProposal]
+                let keyframes: [ReplayKeyframeSummary]
+            }
+            return CliEnvelope.success(command: cmd, encodable: ReplayAskDTO(
+                videoPath: videoURL.path,
+                summary: result.summary,
+                errorLines: result.errorLines,
+                keyframesAnalyzed: result.keyframesAnalyzed,
+                usedOfflineFallback: result.usedOfflineFallback,
+                modelLabel: result.modelLabel,
+                transportUsed: result.transportUsed.rawValue,
+                redactedPiiCount: result.redactedPiiCount,
+                proposals: result.proposals,
+                keyframes: result.keyframes
+            ))
+        } catch {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "REPLAY_AI_FAILED",
+                message: safeMessage(error.localizedDescription),
+                hint: "Verify the video path is readable and retry with --offline true."
+            ))
+        }
+    }
+
+    private func handleSopGenerate(cmd: String, args: [String: String]) -> CliEnvelope {
+        let formatRaw = (args["format"] ?? "sop").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let format: WorkflowDocumentFormat
+        switch formatRaw {
+        case "pr", "pr-walkthrough", "pr_walkthrough": format = .prWalkthrough
+        case "bug", "bug-ticket", "bug_ticket": format = .bugTicket
+        default: format = .sopGuide
+        }
+        let appName = args["app"] ?? "FerroCapture"
+        let videoURL = args["path"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        let assetsDir = arg(args, "assets-dir", "assets_dir").flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        let notes = arg(args, "notes", "text") ?? ""
+        let captions: [CaptionCue] = notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? []
+            : [CaptionCue(index: 1, startSec: 0, endSec: 5, text: notes)]
+
+        do {
+            let doc = try AsyncBridge.run {
+                await WorkflowDocumentGenerator.generate(
+                    videoURL: videoURL,
+                    telemetry: [],
+                    captions: captions,
+                    format: format,
+                    outputAssetsDir: assetsDir,
+                    appName: appName
+                )
+            }
+            var outputPath: String?
+            if let out = args["out"], !out.isEmpty {
+                let outURL = URL(fileURLWithPath: out)
+                try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try doc.markdown.write(to: outURL, atomically: true, encoding: .utf8)
+                outputPath = outURL.path
+            }
+            struct SopDTO: Codable {
+                let format: String
+                let title: String
+                let outputPath: String?
+                let stepCount: Int
+                let keyframePaths: [String]
+                let redactedPiiCount: Int
+                let markdown: String
+            }
+            return CliEnvelope.success(command: cmd, encodable: SopDTO(
+                format: doc.format.rawValue,
+                title: doc.format.displayTitle,
+                outputPath: outputPath,
+                stepCount: doc.steps.count,
+                keyframePaths: doc.keyframePaths,
+                redactedPiiCount: doc.redactedPiiCount,
+                markdown: doc.markdown
+            ))
+        } catch {
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "SOP_GENERATE_FAILED",
+                message: safeMessage(error.localizedDescription),
+                hint: "Check --path and --out permissions."
+            ))
+        }
+    }
+
     private func handleStudioExport(cmd: String, args: [String: String]) -> CliEnvelope {
         guard let inPath = args["path"], !inPath.isEmpty else {
             return missingArg(cmd: cmd, arg: "path")
@@ -667,14 +1390,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             ))
         }
         let formatRaw = (args["format"] ?? "png").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let format: ImageStudioRenderer.ExportFormat = {
-            switch formatRaw {
-            case "jpg", "jpeg": return .jpeg
-            case "pdf": return .pdf
-            case "webp": return .webp
-            default: return .png
-            }
-        }()
+        let format = Self.parseExportFormat(formatRaw)
         let scale = max(0.5, min(3.0, args["scale"].flatMap(Double.init) ?? 1.0))
         let autoRedact = parseBool(arg(args, "auto-redact", "auto_redact"), default: false)
 
