@@ -6,10 +6,13 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 ## [Unreleased]
 
 ### Fixed
+- **Linux package crash:** the package left out `ferro_capture_v04.py`, so the packaged CLI failed to start. Packaging now includes every host module and starts the packaged CLI before it writes the archive.
 - **Windows CI gap:** CI now compiles and tests the portable Windows host code, builds and runs the Windows CLI, and fails when the shipped Windows runtime has the wrong version. The syntax check now covers `Views/`, `Cli/` and `Tests/`. CI still does not compile the WinUI 3 app.
 
 ### Added
-- `scripts/build-windows-runtime.sh` rebuilds the shipped Windows runtime with fixed options.
+- **Developer CLI:** `ferro-capture-dev` (`tools/dev`, written in Ferro) replaces all eight shell scripts. It builds, tests, checks, packages and prepares releases. It also changes the version everywhere with one command.
+- `ferro-capture-dev check version` fails when any file, the changelog or the Windows runtime is out of step with `VERSION`.
+- `ferro-capture-dev check mic-policy` confirms on a live server that agents cannot turn on a blocked microphone.
 
 ## [0.4.1] - 2027-01-01
 

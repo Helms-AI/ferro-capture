@@ -6,7 +6,7 @@ if [ ! -f "$CLI_PY" ] && [ -f "$SCRIPT_DIR/../share/ferro-capture/ferro_capture_
   CLI_PY="$SCRIPT_DIR/../share/ferro-capture/ferro_capture_cli.py"
 fi
 if [ ! -f "$CLI_PY" ]; then
-  echo '{"ok":false,"schema_version":1,"error":{"code":"RUNTIME_MISSING","message":"ferro_capture_cli.py not found.","hint":"Reinstall with scripts/package-linux.sh --install","docs_command":"ferro-capture help --llms"}}' >&2
+  echo '{"ok":false,"schema_version":1,"error":{"code":"RUNTIME_MISSING","message":"ferro_capture_cli.py not found.","hint":"Reinstall with ferro-capture-dev install linux","docs_command":"ferro-capture help --llms"}}' >&2
   exit 1
 fi
 exec python3 "$CLI_PY" "$@"

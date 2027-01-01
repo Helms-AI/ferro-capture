@@ -1,0 +1,62 @@
+// Live check that the MCP server keeps the microphone off when the policy blocks it.
+// Runs in a temporary vault, so the user's settings and captures are not touched.
+namespace dev;
+
+priv fn call_line(id: u64, tool: str, arguments: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"tools/call\",\"params\":{\"name\":\"${tool}\",\"arguments\":${arguments}}}\n"
+}
+
+priv fn line_has(text: str, id: u64, needle: str) -> bool {
+    let lines: Vec<str> = lines_of(text)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        if (has(lines[i], "\"id\":${id},") || has(lines[i], "\"id\":${id}}")) && has(lines[i], needle) { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn check_refusals(server: str, work: str) -> bool {
+    let input: str = join(work, "refusals.jsonl")
+    let text: str = call_line(1u64, "record_start", "{\"mic\":\"on\"}")
+    text.push(call_line(2u64, "record_start", "{\"mic\":\" ON \"}"))
+    text.push(call_line(3u64, "record_start", "{\"mic\":true}"))
+    // Ends any recording that a broken policy let through.
+    text.push(call_line(4u64, "record_stop", "{}"))
+    if !write(input, text) { return false }
+    let replies: str = output("${server} < ${q(input)}")
+    let id: u64 = 1u64
+    while id <= 3u64 {
+        if !line_has(replies, id, "POLICY_AV_DISABLED") { return fail_with("microphone request ${id} was not refused") }
+        id = id + 1u64
+    }
+    say("Microphone requests 'on', ' ON ' and true were refused")
+    true
+}
+
+// Records the screen for about three seconds with a flag hidden in another argument.
+priv fn check_hidden_flag(server: str, work: str) -> bool {
+    if !have("ffprobe") { return fail_with("ffprobe is required for --record-screen") }
+    let start: str = join(work, "start.jsonl")
+    let stop: str = join(work, "stop.jsonl")
+    if !write(start, call_line(1u64, "record_start", "{\"cursor\":\"--mic\",\"width\":\"640\",\"height\":\"360\",\"fps\":\"10\"}")) { return false }
+    if !write(stop, call_line(2u64, "record_stop", "{}")) { return false }
+    let _ = output("{ cat ${q(start)}; sleep 4; cat ${q(stop)}; } | ${server}")
+    let clip: str = output("find ${q(work)} -type f \\( -name '*.mp4' -o -name '*.mov' -o -name '*.m4v' \\) | head -n 1")
+    if clip.len() == 0u64 { return fail_with("no recording was made, so the hidden flag was not tested") }
+    let streams: str = output("ffprobe -v error -show_entries stream=codec_type -of csv=p=0 ${q(clip)}")
+    if has(streams, "audio") || !has(streams, "video") { return fail_with("the recording has these streams: ${streams}") }
+    say("A hidden --mic flag recorded video only")
+    true
+}
+
+pub fn check_mic_policy(root: str, record_screen: bool) -> bool {
+    let binary: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
+    if !exists(binary) { return fail_with("${binary} is missing. Run: ferro-capture-dev build macos") }
+    let work: str = make_temp_dir()
+    let server: str = "${q(binary)} mcp --vault-root ${q(work)}"
+    let ok: bool = check_refusals(server, work) && (!record_screen || check_hidden_flag(server, work))
+    drop_temp_dir(work)
+    if ok && !record_screen { say("SKIPPED: hidden-flag test (add --record-screen to record the screen for 4 seconds)") }
+    ok
+}

@@ -1,0 +1,51 @@
+// Host test suites and the runtime smoke check.
+namespace dev;
+
+// Accepts "(v0.4.1)" and "(v0.4.1, Linux)", but not "(v0.4.10)".
+priv fn names_version(help: str, version: str) -> bool { has(help, "(v${version})") || has(help, "(v${version},") }
+
+// Agents load this help text into their context, so it must stay under 2 KB.
+pub fn check_llms_help(label: str, command: str, version: str) -> bool {
+    let help: str = std.sys.Process.capture_sh("${command} help --llms")
+    let size: u64 = help.len()
+    if !names_version(help, version) { return fail_with("${label}: help --llms does not report v${version}") }
+    if size >= 2048u64 { return fail_with("${label}: help --llms is ${size} bytes (limit 2047)") }
+    say("${label}: v${version}, help --llms is ${size} bytes")
+    true
+}
+
+pub fn check_runtime(root: str) -> bool {
+    let wrapper: str = join(root, "plugin/runtime/ferro-capture")
+    let platform: str = output("echo $(uname -s)-$(uname -m)")
+    if platform == "Darwin-arm64" && !exists(join(root, "plugin/runtime/ferro-capture-macos-arm64")) {
+        say("SKIPPED: runtime check (run ferro-capture-dev build macos first)")
+        return true
+    }
+    if platform != "Darwin-arm64" && platform != "Linux-x86_64" {
+        say("SKIPPED: runtime check (no packaged runtime for ${platform})")
+        return true
+    }
+    check_llms_help("Plugin runtime", q(wrapper), current_version(root))
+}
+
+pub fn test_macos(root: str) -> bool {
+    if !have("swift") { say("SKIPPED: macOS tests (swift is not installed)"); return output("uname -s") != "Darwin" }
+    sh("swift test --package-path ${q(join(root, "hosts/macos-swiftui"))}")
+}
+
+pub fn test_linux(root: str) -> bool {
+    let host: str = q(join(root, "hosts/linux-gtk4-wayland"))
+    sh("cd ${host} && python3 -m py_compile *.py && python3 -m unittest discover -s . -p 'test_*.py'")
+}
+
+pub fn ferro_bin() -> str {
+    let chosen: str = env("FERRO_BIN")
+    if chosen.len() > 0u64 { chosen } else { "ferro" }
+}
+
+pub fn test_dev(root: str) -> bool { sh("cd ${q(root)} && ${q(ferro_bin())} test tools/dev") }
+
+test "help_names_the_exact_version" {
+    assert names_version("# x (v0.4.1)", "0.4.1") && names_version("# x (v0.4.1, Linux)", "0.4.1")
+    assert !names_version("# x (v0.4.10)", "0.4.1") && !names_version("", "0.4.1")
+}

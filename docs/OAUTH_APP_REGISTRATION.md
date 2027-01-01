@@ -6,10 +6,10 @@ End users who download a release build built with these secrets click **Sign In*
 
 ## How Injection Works
 
-1. **Build-time injection (`scripts/bundle-macos.sh`)**
+1. **Build-time injection (`ferro-capture-dev build macos`)**
    - Reads `FERRO_OAUTH_*` environment variables (in CI from GitHub Actions Secrets).
    - For any unset variable, falls back to `.env.oauth.local` (gitignored) at the repo root.
-   - Injects non-empty provider credentials into `FerroCapture.app/Contents/Info.plist` under the `FerroOAuthApps` dictionary using `/usr/libexec/PlistBuddy`.
+   - Injects non-empty provider credentials into `FerroCapture.app/Contents/Info.plist` under the `FerroOAuthApps` dictionary.
    - Values are **never echoed** to stdout or build logs.
 2. **Runtime resolution (`OAuthAppConfig` in `StorageProviders.swift`)**
    1. **User BYO Override** — Settings → Storage Providers (Client ID stored separately; optional Client Secret stored exclusively in macOS Keychain).
@@ -125,7 +125,7 @@ Add these repository/organization secrets for release builds (omit `*_CLIENT_SEC
 2. Fill in the Client ID (and optional Client Secret) for any provider you are testing.
 3. Build and bundle the macOS app:
    ```sh
-   ./scripts/bundle-macos.sh
+   .build/ferro-capture-dev build macos
    ```
 4. Confirm keys were injected without printing values:
    ```sh
@@ -135,7 +135,7 @@ Add these repository/organization secrets for release builds (omit `*_CLIENT_SEC
 
 ## Verification Checklist
 
-- No fake placeholder client IDs exist in `StorageProviders.swift` (`bash scripts/ratchet-completeness.sh --verbose`).
+- No fake placeholder client IDs exist in `StorageProviders.swift` (`ferro-capture-dev check gaps`).
 - Unconfigured providers return an actionable error instead of launching a browser.
 - `client_secret` is sent in OAuth token exchange/refresh POST form bodies **only** when non-empty.
 - Account identity is fetched after token exchange (`drive/v3/about`, `oauth2/v2/userinfo`, `graph.microsoft.com/v1.0/me`, `users/get_current_account`, `api.box.com/2.0/users/me`) and falls back cleanly to `"Connected"` when offline.

@@ -21,7 +21,7 @@ jobs:
       install-ferro: true
       run-ferro-tests: false
       vendor-on-main: true
-      prebuild: 'git clone --depth 1 --branch v0.4.0 https://github.com/Helms-AI/ferro-ui.git /tmp/ferro-ui && sed "s|<FERRO_UI_ROOT>|/tmp/ferro-ui|g" plugger.lock.example > plugger.lock && bash scripts/ratchet-ci.sh'
+      prebuild: 'mkdir -p .build && "$FERRO_BIN" build tools/dev -o .build/ferro-capture-dev && .build/ferro-capture-dev check gaps --fetch'
     secrets: inherit
   backmerge:
     needs: [ferro]
