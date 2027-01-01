@@ -131,7 +131,7 @@ enum FerroCaptureCliMain {
             }
             if cmd == "mcp" {
                 let server = McpServer(dispatcher: dispatcher)
-                server.runLoop()
+                server.runLoop(checkedInput: flags["checked-input"] != nil)
                 return
             }
 

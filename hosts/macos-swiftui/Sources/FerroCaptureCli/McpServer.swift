@@ -8,16 +8,30 @@ public final class McpServer: @unchecked Sendable {
         self.dispatcher = dispatcher
     }
 
-    public func runLoop() {
+    /// `checkedInput` is true when the shared relay (`cli/mcp.ferro`) stands between the agent and this server.
+    public func runLoop(checkedInput: Bool = false) {
         setvbuf(stdout, nil, _IOLBF, 0)
         while let line = readLine(strippingNewline: true) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
-            if let response = handleLine(trimmed) {
+            if let response = checkedInput ? handleCheckedLine(trimmed) : handleLine(trimmed) {
                 print(response)
                 fflush(stdout)
             }
         }
+    }
+
+    /// Handles one line from the relay: `=reply` to print, `!command<TAB>target<TAB>reply` for a policy
+    /// refusal to audit and print, or a checked request to run.
+    public func handleCheckedLine(_ line: String) -> String? {
+        if line.hasPrefix("=") { return String(line.dropFirst()) }
+        guard line.hasPrefix("!") else { return handleLine(line) }
+        let fields = line.dropFirst().split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+        guard fields.count == 3 else {
+            return makeError(id: NSNull(), code: -32603, message: "Internal error: malformed relay line")
+        }
+        dispatcher.auditRefusal(command: String(fields[0]), target: String(fields[1]), harness: "MCP")
+        return String(fields[2])
     }
 
     public func handleLine(_ line: String) -> String? {

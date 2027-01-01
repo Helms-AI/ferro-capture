@@ -1150,4 +1150,36 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertEqual(replayData["usedOfflineFallback"] as? Bool, true)
         XCTAssertNotNil(replayData["summary"] as? String)
     }
+
+    func testCheckedInputRunsCallsPrintsRepliesAndAuditsRefusals() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-checked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dispatcher = try CommandDispatcher(vaultRoot: dir, policy: McpPolicyConfig())
+        let server = McpServer(dispatcher: dispatcher)
+
+        XCTAssertEqual(server.handleCheckedLine(#"={"id":1,"result":{}}"#), #"{"id":1,"result":{}}"#)
+
+        let call = #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hotkeys_list","arguments":{}}}"#
+        XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine(call)).contains(#""isError":false"#))
+
+        XCTAssertEqual(server.handleCheckedLine("!storage-upload\tbox\t{\"id\":3}"), #"{"id":3}"#)
+        let refused = try XCTUnwrap(dispatcher.policyGuard.readRecentAuditEntries(limit: 1).first)
+        XCTAssertEqual(refused.tool, "storage-upload")
+        XCTAssertEqual(refused.target, "box")
+        XCTAssertEqual(refused.harness, "MCP")
+        XCTAssertEqual(refused.status, "Blocked (policy)")
+        XCTAssertTrue(refused.isWarning)
+    }
+
+    /// The platform checks policy again, so a faulty relay cannot turn on the microphone.
+    func testCheckedInputStillEnforcesPolicyAndRejectsMalformedLines() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-checked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = McpServer(dispatcher: try CommandDispatcher(vaultRoot: dir, policy: McpPolicyConfig()))
+        let mic = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"record_start","arguments":{"mic":"true"}}}"#
+        XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine(mic)).contains("POLICY_AV_DISABLED"))
+        XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine("!no-fields")).contains("-32603"))
+        XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine("garbage")).contains("-32700"))
+    }
+
 }
