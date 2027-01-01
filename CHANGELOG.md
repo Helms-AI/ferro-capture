@@ -3,6 +3,14 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
+## [Unreleased]
+
+### Fixed
+- **Windows CI gap:** CI now compiles and tests the portable Windows host code, builds and runs the Windows CLI, and fails when the shipped Windows runtime has the wrong version. The syntax check now covers `Views/`, `Cli/` and `Tests/`. CI still does not compile the WinUI 3 app.
+
+### Added
+- `scripts/build-windows-runtime.sh` rebuilds the shipped Windows runtime with fixed options.
+
 ## [0.4.1] - 2027-01-01
 
 ### Fixed

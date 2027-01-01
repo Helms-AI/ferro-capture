@@ -49,31 +49,30 @@ python3 -m unittest discover -s "$ROOT/hosts/linux-gtk4-wayland" -p 'test_*.py'
 
 echo "==> [4/4] Validating Windows WinUI 3 host..."
 WIN_DIR="$ROOT/hosts/windows-winui3"
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*|Windows_NT)
-    if command -v dotnet >/dev/null 2>&1; then
-      dotnet build "$WIN_DIR/FerroCapture.csproj" --nologo
-    else
-      echo "    dotnet not installed; running XML and C# delimiter/string validation only."
-    fi
-    ;;
-  *)
-    echo "    Skipping dotnet build on $(uname -s) (WinUI 3 requires Windows); running XML and C# validation."
-    ;;
+sh "$ROOT/scripts/verify-windows-host.sh"
+case "$OS_NAME" in
+  MINGW*|MSYS*|CYGWIN*|Windows_NT) dotnet build "$WIN_DIR/FerroCapture.csproj" --nologo ;;
+  *) echo "    Not compiled: the WinUI 3 app (needs Windows). Checking its XML and C# syntax only." ;;
 esac
 
 python3 - "$WIN_DIR" <<'PY'
-import glob
 import os
 import sys
 import xml.etree.ElementTree as ET
 
 win_dir = sys.argv[1]
 
-xml_files = sorted(
-    glob.glob(os.path.join(win_dir, "*.csproj"))
-    + glob.glob(os.path.join(win_dir, "*.xaml"))
-)
+
+
+def sources(*extensions: str) -> list[str]:
+    found = []
+    for folder, subfolders, names in os.walk(win_dir):
+        subfolders[:] = [name for name in subfolders if name not in ("bin", "obj")]
+        found += [os.path.join(folder, name) for name in names if name.endswith(extensions)]
+    return sorted(found)
+
+
+xml_files = sources(".csproj", ".xaml", ".appxmanifest")
 if not xml_files:
     sys.exit(f"ERROR: No .csproj or .xaml files found in {win_dir}")
 
@@ -83,7 +82,7 @@ for path in xml_files:
     except ET.ParseError as exc:
         sys.exit(f"ERROR: Malformed XML in {path}: {exc}")
 
-cs_files = sorted(glob.glob(os.path.join(win_dir, "*.cs")))
+cs_files = sources(".cs")
 if not cs_files:
     sys.exit(f"ERROR: No .cs files found in {win_dir}")
 
