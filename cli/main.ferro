@@ -1,6 +1,7 @@
 // The shared ferro-capture front end. It is not shipped yet.
 //
 //   help --json                                      the command definition
+//   plan HOME ARGS                                   check a typed command (see command_line.ferro)
 //   relay --state-dir DIR [--allow-upload] [--allow-av]   check MCP requests on stdin (see mcp.ferro)
 namespace capture;
 
@@ -22,10 +23,14 @@ priv fn option(name: str) -> str {
     ""
 }
 
+priv fn saved_policy(state_dir: str) -> Policy {
+    let file: str = "${state_dir}/mcp-policy.json"
+    read_policy(if std.sys.Fs.exists(file) { std.sys.Fs.read_str(file) } else { "" })
+}
+
 // Read for every request, so turning a permission off takes effect at once.
 priv fn current_policy(state_dir: str) -> Policy {
-    let file: str = "${state_dir}/mcp-policy.json"
-    let saved: Policy = read_policy(if std.sys.Fs.exists(file) { std.sys.Fs.read_str(file) } else { "" })
+    let saved: Policy = saved_policy(state_dir)
     Policy { allow_upload: saved.allow_upload || has_flag("--allow-upload"), allow_av: saved.allow_av || has_flag("--allow-av"), redact_pii: saved.redact_pii }
 }
 
@@ -46,10 +51,23 @@ priv fn run_relay() -> u8 {
     0u8
 }
 
+// Ferro cannot read environment variables, so the launcher passes the home folder first.
+priv fn run_plan() -> u8 {
+    if std.sys.Env.raw_argc().to_u64() < 3u64 || !starts_with(std.sys.Env.raw_arg(2u64), "/") { std.sys.Stdio.write_err("plan needs the home folder first\n"); return 2u8 }
+    let args: Vec<str> = Vec.new()
+    let i: u64 = 3u64
+    while i < std.sys.Env.raw_argc().to_u64() { args.push(std.sys.Env.raw_arg(i)); i = i + 1u64 }
+    let home: str = std.sys.Env.raw_arg(2u64)
+    let named: str = named_state_dir(args, home)
+    std.sys.Stdio.write_out("${plan(args, home, saved_policy(if named.len() > 0u64 { named } else { "${home}/Pictures/FerroCapture" }))}\n")
+    0u8
+}
+
 pub fn main() -> u8 {
     let verb: str = if std.sys.Env.raw_argc().to_u64() > 1u64 { std.sys.Env.raw_arg(1u64) } else { "help" }
     if verb == "relay" { return run_relay() }
-    if verb != "help" { std.sys.Stdio.write_err("Unknown command: ${verb}. Use help or relay.\n"); return 2u8 }
+    if verb == "plan" { return run_plan() }
+    if verb != "help" { std.sys.Stdio.write_err("Unknown command: ${verb}. Use help, plan or relay.\n"); return 2u8 }
     std.sys.Stdio.write_out("${help_json()}\n")
     0u8
 }

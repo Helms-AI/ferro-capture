@@ -1182,4 +1182,36 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine("garbage")).contains("-32700"))
     }
 
+
+    func testCheckedCommandRunsPrintsAndAuditsRefusals() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-plan-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func run(_ json: String) -> CheckedCommand.Outcome { CheckedCommand.run(Data(json.utf8)) }
+
+        let listed = run(#"{"state_dir":"\#(dir.path)","command":"hotkeys-list","arguments":{}}"#)
+        XCTAssertEqual(listed.exitCode, 0)
+        XCTAssertTrue(listed.reply.contains(#""command":"hotkeys-list""#))
+
+        XCTAssertEqual(run(#"{"command":"help","arguments":{}}"#).reply, AiNativeHelp.rootHelpJSON())
+        XCTAssertEqual(run(#"{"reply":"a\nb","exit_code":0}"#), CheckedCommand.Outcome(reply: "a\nb", exitCode: 0))
+
+        let refused = run(#"{"reply":"no","exit_code":1,"state_dir":"\#(dir.path)","refused_command":"storage-upload","refused_target":"box"}"#)
+        XCTAssertEqual(refused, CheckedCommand.Outcome(reply: "no", exitCode: 1))
+        let entry = try XCTUnwrap(try CommandDispatcher(vaultRoot: dir, policy: McpPolicyConfig()).policyGuard.readRecentAuditEntries(limit: 1).first)
+        XCTAssertEqual([entry.tool, entry.target, entry.harness, entry.status], ["storage-upload", "box", "CLI", "Blocked (policy)"])
+    }
+
+    func testCheckedCommandEnforcesPolicyAndFailsClosed() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-plan-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mic = CheckedCommand.run(Data(#"{"state_dir":"\#(dir.path)","command":"record-start","arguments":{"mic":"true"}}"#.utf8))
+        XCTAssertEqual(mic.exitCode, 1)
+        XCTAssertTrue(mic.reply.contains("POLICY_AV_DISABLED"))
+        for broken in ["", "{}", "garbage", #"{"command":"status","arguments":{"a":1}}"#] {
+            let outcome = CheckedCommand.run(Data(broken.utf8))
+            XCTAssertEqual(outcome.exitCode, 1, broken)
+            XCTAssertTrue(outcome.reply.contains("INVALID_CHECKED_COMMAND"), broken)
+        }
+    }
+
 }

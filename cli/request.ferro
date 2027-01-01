@@ -127,7 +127,7 @@ priv fn milliseconds(raw: str) -> str {
 
 pub fn no_problem() -> Problem { Problem { code: "", message: "", hint: "", fix_command: "" } }
 
-priv fn refused(command: str, code: str, message: str, hint: str) -> Request {
+pub fn refused(command: str, code: str, message: str, hint: str) -> Request {
     Request { command: command, effect: "", values: Vec.new(), problem: Problem { code: code, message: message, hint: hint, fix_command: if code == "UNKNOWN_COMMAND" { "ferro-capture help --json" } else { "ferro-capture ${command} --help --json" } } }
 }
 
@@ -162,11 +162,39 @@ priv fn argument_names(c: CommandSpec) -> str {
     out
 }
 
+priv fn find_command(raw: str) -> u64 {
+    let all: Vec<CommandSpec> = all_commands()
+    let dashed: str = swapped(raw, 95u8, 45u8)
+    let i: u64 = 0u64
+    while i < all.len() && all[i].name != dashed && swapped(all[i].mcp_tool, 95u8, 45u8) != dashed { i = i + 1u64 }
+    i
+}
+
+// Returns "" when there is no such command.
+pub fn command_help(raw: str) -> str {
+    let all: Vec<CommandSpec> = all_commands()
+    let i: u64 = find_command(raw)
+    if i < all.len() { command_json(all[i]) } else { "" }
+}
+
+// True when the argument is a yes or no, so it may be given without a value.
+pub fn is_switch(raw_command: str, raw_name: str) -> bool {
+    let all: Vec<CommandSpec> = all_commands()
+    let found: u64 = find_command(raw_command)
+    if found == all.len() { return false }
+    let name: str = swapped(raw_name, 45u8, 95u8)
+    let renames: Vec<OldName> = old_names()
+    let i: u64 = 0u64
+    while i < renames.len() {
+        if renames[i].command == all[found].name && renames[i].old == name { return is_boolean(all[found], renames[i].name) }
+        i = i + 1u64
+    }
+    is_boolean(all[found], name)
+}
+
 pub fn build_request(raw_command: str, raw: Vec<Value>) -> Request {
     let all: Vec<CommandSpec> = all_commands()
-    let dashed: str = swapped(raw_command, 95u8, 45u8)
-    let found: u64 = 0u64
-    while found < all.len() && all[found].name != dashed && swapped(all[found].mcp_tool, 95u8, 45u8) != dashed { found = found + 1u64 }
+    let found: u64 = find_command(raw_command)
     if found == all.len() { return refused(raw_command, "UNKNOWN_COMMAND", "Unknown command: ${raw_command}", "Run `ferro-capture help --json` to list every command.") }
     let c: CommandSpec = all[found]
     let renames: Vec<OldName> = old_names()
