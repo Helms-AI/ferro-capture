@@ -14,30 +14,27 @@ import UniformTypeIdentifiers
 public final class MetalVideoCompositor: @unchecked Sendable {
     public static let shared = MetalVideoCompositor()
 
-    private struct State {
-        var initialized = false
-        var device: (any MTLDevice)?
-        var context: CIContext?
-    }
-
-    private let lock = OSAllocatedUnfairLock<State>(initialState: State())
+    private let lock = NSLock()
+    private var initialized = false
+    private var device: (any MTLDevice)?
+    private var context: CIContext?
 
     private init() {}
 
     private func ensureInitialized() -> (device: (any MTLDevice)?, context: CIContext) {
-        lock.withLock { state in
-            if !state.initialized {
-                let dev = MTLCreateSystemDefaultDevice()
-                state.device = dev
-                if let dev {
-                    state.context = CIContext(mtlDevice: dev, options: [.cacheIntermediates: false])
-                } else {
-                    state.context = CIContext(options: [.cacheIntermediates: false])
-                }
-                state.initialized = true
+        lock.lock()
+        defer { lock.unlock() }
+        if !initialized {
+            let dev = MTLCreateSystemDefaultDevice()
+            device = dev
+            if let dev {
+                context = CIContext(mtlDevice: dev, options: [.cacheIntermediates: false])
+            } else {
+                context = CIContext(options: [.cacheIntermediates: false])
             }
-            return (state.device, state.context ?? CIContext(options: [.cacheIntermediates: false]))
+            initialized = true
         }
+        return (device, context ?? CIContext(options: [.cacheIntermediates: false]))
     }
 
     public var isMetalActive: Bool {
@@ -57,9 +54,10 @@ public final class MetalVideoCompositor: @unchecked Sendable {
     }
 
     public func clearCaches() {
-        lock.withLock { state in
-            state.context?.clearCaches()
-        }
+        lock.lock()
+        let ctx = context
+        lock.unlock()
+        ctx?.clearCaches()
     }
 }
 
