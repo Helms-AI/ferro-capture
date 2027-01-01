@@ -293,7 +293,8 @@ final class FerroCaptureAppModel {
     var videoSystemWaveformPeaks: [Float] = []
     var videoMicWaveformPeaks: [Float] = []
     var clipTimeline = ClipTimeline(sourceDurationSec: 0, segments: [])
-    var livePrivacyRules: [LivePrivacyRule] = LivePrivacyEngine.defaultRules
+    var livePrivacyRules: [LivePrivacyRule] = LivePrivacyEngine.defaultRules { didSet { persistSettingsIfReady() } }
+    private var replayIpcObserver: NSObjectProtocol?
     var pendingPipelineProposal: PipelineDefinition?
     let cursorTelemetry = CursorTelemetryLog()
     let recorder = ScreenRecorderCoordinator()
@@ -394,6 +395,9 @@ final class FerroCaptureAppModel {
         self.keepInTray = saved.keepInTray
         self.showTrayShortcuts = saved.showTrayShortcuts
         self.defaultImageFormat = saved.defaultImageFormat
+        if !ImageStudioRenderer.supportsNativeWebPEncoding && self.defaultImageFormat.lowercased() == "webp" {
+            self.defaultImageFormat = ImageStudioRenderer.smallFormatDisplayLabel
+        }
         self.defaultRetinaScale = saved.defaultRetinaScale
         self.includeWindowShadow = saved.includeWindowShadow
         self.includeCursorInStillCapture = saved.includeCursorInStillCapture
@@ -429,6 +433,7 @@ final class FerroCaptureAppModel {
         self.videoWebcamLayout = saved.videoWebcamLayout
         self.videoExportFormat = saved.videoExportFormat
         self.videoSizeTarget = saved.videoSizeTarget
+        self.livePrivacyRules = saved.livePrivacyRules
         self.beautifier.dropShadow = min(1.0, max(0.0, self.studioDropShadow / 100.0))
         self.beautifier.aspectRatio = StudioAspectRatio.from(displayLabel: self.studioAspectRatio)
         self.isSettingsReady = true
@@ -439,6 +444,7 @@ final class FerroCaptureAppModel {
         reregisterGlobalHotkeys()
         reloadAuditLog()
         bootCoreBridge()
+        installReplaySaveIpcListener()
 
         CaptureMemoryPool.shared.installMemoryPressureMonitor {
             // Non-active decoded previews are safe to evict under memory pressure.
@@ -471,7 +477,8 @@ final class FerroCaptureAppModel {
         if webcamMode == "Off" || webcamMode.isEmpty {
             overlays.dismissWebcamBubble()
         } else {
-            overlays.showWebcamBubble(shape: webcamMode, theme: theme)
+            let corner = WebcamCorner.from(layoutLabel: videoWebcamLayout)
+            overlays.showWebcamBubble(shape: webcamMode, corner: corner, theme: theme)
         }
     }
 
@@ -480,10 +487,128 @@ final class FerroCaptureAppModel {
         let lower = videoWebcamLayout.lowercased()
         if lower.contains("hidden") {
             webcamMode = "Off"
-        } else if lower.contains("rounded"), webcamMode != "Rounded" {
-            webcamMode = "Rounded"
-        } else if lower.contains("circle"), webcamMode != "Circle" {
-            webcamMode = "Circle"
+            return
+        }
+        let targetShape: String? = lower.contains("rounded") ? "Rounded" : (lower.contains("circle") ? "Circle" : nil)
+        let corner = WebcamCorner.from(layoutLabel: videoWebcamLayout)
+        if let targetShape, webcamMode != targetShape {
+            webcamMode = targetShape
+        } else {
+            overlays.repositionWebcamBubble(corner: corner)
+        }
+    }
+
+    func toggleLivePrivacyRule(id: String) {
+        guard let idx = livePrivacyRules.firstIndex(where: { $0.id == id }) else { return }
+        livePrivacyRules[idx].enabled.toggle()
+        statusNotice = livePrivacyRules[idx].enabled
+            ? "Privacy rule enabled: \(livePrivacyRules[idx].label)"
+            : "Privacy rule disabled: \(livePrivacyRules[idx].label)"
+    }
+
+    private func combinedExcludedWindowIDs() -> [CGWindowID] {
+        var ids = overlays.activeOverlayWindowNumbers()
+        ids.append(contentsOf: CaptureEngine.excludedWindowIDs(for: livePrivacyRules))
+        return Array(Set(ids))
+    }
+
+    private func installReplaySaveIpcListener() {
+        if let existing = replayIpcObserver {
+            DistributedNotificationCenter.default().removeObserver(existing)
+        }
+        replayIpcObserver = DistributedNotificationCenter.default().addObserver(
+            forName: ReplaySaveIpcContract.notificationName,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let requestPath = note.object as? String, !requestPath.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                await self?.handleReplaySaveIpcRequest(atPath: requestPath)
+            }
+        }
+    }
+
+    private func handleReplaySaveIpcRequest(atPath requestPath: String) async {
+        let reqURL = URL(fileURLWithPath: requestPath)
+        guard let data = try? Data(contentsOf: reqURL),
+              let req = try? JSONDecoder().decode(ReplaySaveIpcRequest.self, from: data) else {
+            return
+        }
+        let respURL = URL(fileURLWithPath: req.responsePath)
+        func writeResponse(_ resp: ReplaySaveIpcResponse) {
+            let parent = respURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            if let encoded = try? JSONEncoder().encode(resp) {
+                try? encoded.write(to: respURL, options: .atomic)
+            }
+        }
+
+        let frames = recorder.replayBuffer.snapshotFrames()
+        guard !frames.isEmpty else {
+            writeResponse(ReplaySaveIpcResponse(
+                requestId: req.requestId,
+                ok: false,
+                error: "Rolling replay buffer has 0 frames buffered yet."
+            ))
+            return
+        }
+
+        guard let vault else {
+            writeResponse(ReplaySaveIpcResponse(
+                requestId: req.requestId,
+                ok: false,
+                error: "Local Vault is unavailable."
+            ))
+            return
+        }
+
+        let windowSec = req.lastSeconds ?? Double(max(30, replaySeconds))
+        let codec = VideoCodec.from(raw: videoCodec)
+        let outURL: URL
+        if let customOut = req.outputPath, !customOut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            outURL = URL(fileURLWithPath: customOut)
+        } else {
+            let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "replay", ext: codec.fileExtension)
+            outURL = vault.rootDirectory.appendingPathComponent(name)
+        }
+
+        do {
+            let result = try await recorder.saveRetroactiveReplay(lastSeconds: windowSec, to: outURL, codec: codec)
+            let entry = try? vault.recordEntry(
+                fileName: result.fileURL.lastPathComponent,
+                filePath: result.fileURL.path,
+                mediaType: .video,
+                width: result.width,
+                height: result.height,
+                byteCount: Int(result.byteCount),
+                appName: "FerroCapture Replay",
+                ocrText: "Retroactive \(Int(windowSec.rounded()))s replay"
+            )
+            self.vaultEntries = vault.allEntries()
+            if self.autoCopyVideoToClipboard {
+                CaptureClipboard.writeVideoFile(url: result.fileURL)
+            }
+            if let entry {
+                self.presentQuickShelf(for: entry)
+            }
+            self.statusNotice = "Saved replay \(result.fileURL.lastPathComponent) (\(CaptureEngine.formatByteCount(Int(result.byteCount))))"
+            self.onTrayStateChanged?()
+            writeResponse(ReplaySaveIpcResponse(
+                requestId: req.requestId,
+                ok: true,
+                filePath: result.fileURL.path,
+                byteCount: result.byteCount,
+                durationSec: result.durationSec,
+                width: result.width,
+                height: result.height,
+                error: nil
+            ))
+        } catch {
+            writeResponse(ReplaySaveIpcResponse(
+                requestId: req.requestId,
+                ok: false,
+                error: error.localizedDescription
+            ))
         }
     }
 
@@ -953,7 +1078,8 @@ final class FerroCaptureAppModel {
             videoCursorSmoothing: videoCursorSmoothing,
             videoWebcamLayout: videoWebcamLayout,
             videoExportFormat: videoExportFormat,
-            videoSizeTarget: videoSizeTarget
+            videoSizeTarget: videoSizeTarget,
+            livePrivacyRules: livePrivacyRules
         )
     }
 
@@ -1066,7 +1192,7 @@ final class FerroCaptureAppModel {
         let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let excludedIDs = overlays.activeOverlayWindowNumbers()
+        let excludedIDs = combinedExcludedWindowIDs()
         _ = includeShadow // Window shadow preference applies to Smart Window captures.
         Task { @MainActor [weak self] in
             struct IndexedResult: Sendable {
@@ -1234,7 +1360,7 @@ final class FerroCaptureAppModel {
         let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let excludedIDs = overlays.activeOverlayWindowNumbers()
+        let excludedIDs = combinedExcludedWindowIDs()
         Task { @MainActor [weak self] in
             struct WindowIndexedResult: Sendable {
                 let entry: VaultEntry
@@ -1327,7 +1453,7 @@ final class FerroCaptureAppModel {
         let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let excludedIDs = overlays.activeOverlayWindowNumbers()
+        let excludedIDs = combinedExcludedWindowIDs()
         Task { @MainActor [weak self] in
             struct RegionIndexedResult: Sendable {
                 let entry: VaultEntry
@@ -1556,9 +1682,10 @@ final class FerroCaptureAppModel {
 
     private func captureNextScrollFrame() {
         guard let rect = scrollTargetRect, let session = scrollSession else { return }
+        let excludedWindowNumbers = combinedExcludedWindowIDs()
         Task { [weak self] in
             do {
-                let frame = try await CaptureEngine.captureRegionImage(rect: rect)
+                let frame = try await CaptureEngine.captureRegionImage(rect: rect, excludedWindowNumbers: excludedWindowNumbers)
                 let added = session.appendFrame(frame)
                 await MainActor.run {
                     guard let self else { return }
@@ -1980,7 +2107,7 @@ final class FerroCaptureAppModel {
         isRecording = true
         isRecordingPaused = false
         recordingElapsedSec = 0
-        let excludedWindowNumbers = overlays.showRecordingOverlays(
+        var excludedWindowNumbers = overlays.showRecordingOverlays(
             target: resolvedTarget,
             theme: theme,
             onTogglePause: { [weak self] in
@@ -1990,6 +2117,8 @@ final class FerroCaptureAppModel {
                 self?.toggleRecordingState()
             }
         )
+        excludedWindowNumbers.append(contentsOf: CaptureEngine.excludedWindowIDs(for: livePrivacyRules))
+        excludedWindowNumbers = Array(Set(excludedWindowNumbers))
         onRecordingTick?()
         if videoClickRipples {
             recorder.setCursorEventHandler { [weak self] event in
@@ -2924,7 +3053,7 @@ final class FerroCaptureAppModel {
                         self.statusNotice = "Pipeline '\(pipe.name)' failed: Local Vault unavailable"
                         return
                     }
-                    let excludedIDs = self.overlays.activeOverlayWindowNumbers()
+                    let excludedIDs = self.combinedExcludedWindowIDs()
                     if lower.contains("window") || lower.contains("display") {
                         let mode = lower.contains("window") ? "window" : "display"
                         do {
@@ -4253,6 +4382,10 @@ final class FerroCaptureAppModel {
             await rec.stopReplayMonitoring()
         }
         CaptureMemoryPool.shared.cleanupCurrentSession()
+        if let obs = replayIpcObserver {
+            DistributedNotificationCenter.default().removeObserver(obs)
+            replayIpcObserver = nil
+        }
         sendCoreCommand(#"{"op":"quit"}"#)
         coreProcess?.terminate()
     }

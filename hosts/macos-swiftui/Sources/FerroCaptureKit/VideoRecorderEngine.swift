@@ -748,6 +748,10 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
     public var showCursor: Bool
     public var queueDepth: Int
     public var excludedWindowNumbers: [CGWindowID]
+    public var excludedWindowIDs: [CGWindowID] {
+        get { excludedWindowNumbers }
+        set { excludedWindowNumbers = newValue }
+    }
 
     public init(
         width: Int = 1920,
@@ -762,7 +766,8 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
         bitrateBps: Int? = nil,
         showCursor: Bool = true,
         queueDepth: Int = 5,
-        excludedWindowNumbers: [CGWindowID] = []
+        excludedWindowNumbers: [CGWindowID] = [],
+        excludedWindowIDs: [CGWindowID]? = nil
     ) {
         self.width = width
         self.height = height
@@ -776,7 +781,7 @@ public struct RecorderConfig: Codable, Sendable, Equatable {
         self.bitrateBps = bitrateBps
         self.showCursor = showCursor
         self.queueDepth = queueDepth
-        self.excludedWindowNumbers = excludedWindowNumbers
+        self.excludedWindowNumbers = excludedWindowIDs ?? excludedWindowNumbers
     }
 
     public init(from decoder: Decoder) throws {
