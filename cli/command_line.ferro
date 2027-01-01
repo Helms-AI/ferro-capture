@@ -67,6 +67,20 @@ priv fn true_or_false(b: bool) -> str { if b { "true" } else { "false" } }
 // The folder named on the command line, or "".
 pub fn named_state_dir(args: Vec<str>, home: str) -> str { read_command_line(args, home).state_dir }
 
+// How the launcher starts: "mcp FOLDER" (FOLDER may be empty), "skills", "command", or "" when the folder is unclear.
+pub fn route(args: Vec<str>, home: str) -> str {
+    let c: CommandLine = read_command_line(args, home)
+    let word: str = if c.words.len() > 0u64 { c.words[0] } else { "" }
+    if word == "skills" && !c.help { return "skills" }
+    if word != "mcp" || c.help { return "command" }
+    let i: u64 = 0u64
+    while i < c.bare.len() {
+        if c.bare[i] == "vault-root" { return "" }
+        i = i + 1u64
+    }
+    if c.state_dirs > 1u64 || (c.state_dirs == 1u64 && c.state_dir.len() == 0u64) { "" } else { "mcp ${c.state_dir}" }
+}
+
 // saved is the policy file in the state folder. Flags can add permissions for this one command.
 pub fn plan(args: Vec<str>, home: str, saved: Policy) -> str {
     let c: CommandLine = read_command_line(args, home)
