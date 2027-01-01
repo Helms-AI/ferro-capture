@@ -10,7 +10,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Verified
 - **Test suites:** `199/199` macOS Swift tests (`154` Kit + `24` CLI + `21` ACP), `30/30` Linux host tests, `13/13` Windows `.NET 8` xUnit tests, and `46/46` completeness ratchet checks (`0` gaps).
-- **Not verified:** the fix was not tested with a live recording.
+- **Live macOS check:** with the microphone policy off, the signed build refused direct microphone requests, and a recording started with a smuggled flag had no audio track.
 
 ## [0.4.0] - 2026-12-31
 
