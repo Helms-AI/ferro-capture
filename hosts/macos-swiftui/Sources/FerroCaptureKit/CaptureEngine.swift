@@ -656,7 +656,9 @@ public enum CaptureEngine {
 
 public final class LocalVaultStore: @unchecked Sendable {
     public let rootDirectory: URL
+    public let ftsIndexURL: URL
     private let indexURL: URL
+    private let ftsIndex: VaultIndexFts5?
     private let lock = OSAllocatedUnfairLock()
     private var entries: [VaultEntry] = []
 
@@ -671,8 +673,37 @@ public final class LocalVaultStore: @unchecked Sendable {
             .appendingPathComponent("Pictures/FerroCapture", isDirectory: true)
         self.rootDirectory = base
         self.indexURL = base.appendingPathComponent("vault-index.json")
+        self.ftsIndexURL = base.appendingPathComponent("vault-index.sqlite")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        self.ftsIndex = try? VaultIndexFts5(databaseURL: self.ftsIndexURL)
         loadLocked()
+        if let ftsIndex, !entries.isEmpty, ftsIndex.indexedDocumentCount() < entries.count {
+            try? ftsIndex.rebuild(from: entries)
+        }
+    }
+
+    /// Zero-copy direct `CGImage` handoff into the bounded memory pool.
+    public static func handoffDirectImage(
+        _ image: CGImage,
+        key: String,
+        pool: CaptureMemoryPool = .shared
+    ) {
+        pool.storeDirectImage(image, key: key)
+    }
+
+    public static func fetchDirectImage(
+        key: String,
+        pool: CaptureMemoryPool = .shared
+    ) -> CGImage? {
+        pool.fetchDirectImage(key: key)
+    }
+
+    public func findNearDuplicates(maxDistance: Int = 6) -> [DuplicateCluster] {
+        ftsIndex?.findNearDuplicates(maxDistance: maxDistance) ?? []
+    }
+
+    public func hashRecord(forEntryId id: String) -> IndexedVaultHashRecord? {
+        ftsIndex?.hashRecord(forId: id)
     }
 
     /// Zero-formatter integer UTC filename templating.
@@ -727,9 +758,11 @@ public final class LocalVaultStore: @unchecked Sendable {
         ocrText: String,
         providerId: StorageProviderId = .local,
         uploadStatus: String? = nil,
-        tags: [String] = []
+        tags: [String] = [],
+        windowTitle: String = "",
+        imageForHash: CGImage? = nil
     ) throws -> VaultEntry {
-        try lock.withLock {
+        let entry = try lock.withLock { () -> VaultEntry in
             let entry = VaultEntry(
                 id: UUID().uuidString,
                 fileName: fileName,
@@ -749,41 +782,110 @@ public final class LocalVaultStore: @unchecked Sendable {
             try persistLocked()
             return entry
         }
+        if let ftsIndex {
+            try? ftsIndex.upsertDocument(
+                id: entry.id,
+                fileName: entry.fileName,
+                appName: entry.appName,
+                ocrText: entry.ocrText,
+                tags: entry.tags,
+                windowTitle: windowTitle
+            )
+            if let imageForHash {
+                let dhash = PerceptualHash.dHash(of: imageForHash)
+                try? ftsIndex.upsertHash(
+                    id: entry.id,
+                    dhash: dhash,
+                    width: imageForHash.width,
+                    height: imageForHash.height
+                )
+            } else if entry.mediaType == .image,
+                      let path = entry.filePath,
+                      let dhash = PerceptualHash.dHash(atURL: URL(fileURLWithPath: path)) {
+                try? ftsIndex.upsertHash(
+                    id: entry.id,
+                    dhash: dhash,
+                    width: entry.width,
+                    height: entry.height
+                )
+            }
+        }
+        return entry
     }
 
     public func search(query: String, mediaType: MediaType?, providerId: StorageProviderId?) -> [VaultEntry] {
-        lock.withLock {
-            let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return entries.filter { e in
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ftsIds: [String]
+        if !trimmed.isEmpty, let ftsIndex {
+            ftsIds = ftsIndex.searchIds(query: trimmed)
+        } else {
+            ftsIds = []
+        }
+
+        return lock.withLock {
+            let q = trimmed.lowercased()
+            func matchesMeta(_ e: VaultEntry) -> Bool {
                 if let mt = mediaType, e.mediaType != mt { return false }
                 if let pid = providerId, e.providerId != pid { return false }
-                guard !q.isEmpty else { return true }
-                return e.fileName.lowercased().contains(q)
+                return true
+            }
+            guard !q.isEmpty else {
+                return entries.filter(matchesMeta)
+            }
+
+            var seen = Set<String>()
+            var ordered: [VaultEntry] = []
+            if !ftsIds.isEmpty {
+                let byId = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+                for id in ftsIds {
+                    if let entry = byId[id], matchesMeta(entry), seen.insert(id).inserted {
+                        ordered.append(entry)
+                    }
+                }
+            }
+            // Fallback substring matching ensures mid-word / punctuation queries still match.
+            for e in entries where !seen.contains(e.id) && matchesMeta(e) {
+                let hit = e.fileName.lowercased().contains(q)
                     || e.appName.lowercased().contains(q)
                     || e.ocrText.lowercased().contains(q)
                     || e.tags.contains { $0.lowercased().contains(q) }
+                if hit {
+                    seen.insert(e.id)
+                    ordered.append(e)
+                }
             }
+            return ordered
         }
     }
 
     public func addTags(_ newTags: [String], toEntryId id: String) throws {
-        try lock.withLock {
-            guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
+        let updated: VaultEntry? = try lock.withLock {
+            guard let idx = entries.firstIndex(where: { $0.id == id }) else { return nil }
             var set = Set(entries[idx].tags)
             for t in newTags where !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 set.insert(t.lowercased())
             }
             entries[idx].tags = Array(set).sorted()
             try persistLocked()
+            return entries[idx]
+        }
+        if let updated, let ftsIndex {
+            try? ftsIndex.upsertDocument(
+                id: updated.id,
+                fileName: updated.fileName,
+                appName: updated.appName,
+                ocrText: updated.ocrText,
+                tags: updated.tags
+            )
         }
     }
 
     @discardableResult
     public func removeEntry(withId id: String, deleteFile: Bool = true, permanent: Bool = false) throws -> Bool {
-        try lock.withLock {
+        let removed = try lock.withLock { () -> Bool in
             guard let idx = entries.firstIndex(where: { $0.id == id }) else { return false }
-            let removed = entries.remove(at: idx)
-            if deleteFile, let p = removed.filePath, FileManager.default.fileExists(atPath: p) {
+            let entry = entries.remove(at: idx)
+            if deleteFile, let p = entry.filePath, FileManager.default.fileExists(atPath: p) {
                 let url = URL(fileURLWithPath: p)
                 if permanent {
                     try? FileManager.default.removeItem(at: url)
@@ -798,6 +900,10 @@ public final class LocalVaultStore: @unchecked Sendable {
             try persistLocked()
             return true
         }
+        if removed {
+            try? ftsIndex?.removeDocument(id: id)
+        }
+        return removed
     }
 
     private func loadLocked() {

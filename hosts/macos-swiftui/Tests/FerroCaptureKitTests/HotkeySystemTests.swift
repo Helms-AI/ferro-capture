@@ -168,7 +168,7 @@ final class HotkeySystemTests: XCTestCase {
             PipelineDefinition(id: "quick-ocr-clipboard", name: "Quick OCR", enabled: true, steps: ["Capture Region"], shortcut: "⇧⌘O"),
         ]
 
-        // 24 built-in + 2 registered pipelines (where share-safe-capture mirrors .runPipelineSafeShare) = 25
+        // 25 built-in + 2 registered pipelines (where share-safe-capture mirrors .runPipelineSafeShare) = 26
         let pipeStatesFull: [String: HotkeyRegistrationState] = [
             "share-safe-capture": .registered,
             "ai-pipe": .registered,
@@ -181,10 +181,10 @@ final class HotkeySystemTests: XCTestCase {
                 pipelines: pipelines,
                 safeShareShortcut: safeShareShortcut
             ),
-            25
+            26
         )
 
-        // When pipelineStates is empty, never subtract 1 for share-safe-capture (must be 24, not 23!)
+        // When pipelineStates is empty, never subtract 1 for share-safe-capture (must be 25, not 24!)
         XCTAssertEqual(
             HotkeyRegistry.countActiveGlobalBindings(
                 actionStates: actionStates,
@@ -192,10 +192,10 @@ final class HotkeySystemTests: XCTestCase {
                 pipelines: pipelines,
                 safeShareShortcut: safeShareShortcut
             ),
-            24
+            25
         )
 
-        // 24 built-in + 1 duplicate pipeline (and no separate ai-pipe) = 24
+        // 25 built-in + 1 duplicate pipeline (and no separate ai-pipe) = 25
         let pipeStatesDupOnly: [String: HotkeyRegistrationState] = [
             "share-safe-capture": .registered,
             "quick-ocr-clipboard": .duplicateConflict,
@@ -207,7 +207,7 @@ final class HotkeySystemTests: XCTestCase {
                 pipelines: pipelines,
                 safeShareShortcut: safeShareShortcut
             ),
-            24
+            25
         )
     }
 
@@ -261,7 +261,7 @@ final class HotkeySystemTests: XCTestCase {
 
         for preset in HotkeyPreset.allCases {
             let registry = HotkeyRegistry(preset: preset)
-            XCTAssertEqual(registry.bindings.count, 25, "Preset \(preset) missing dedicated region bindings")
+            XCTAssertEqual(registry.bindings.count, 26, "Preset \(preset) missing dedicated region bindings")
             XCTAssertEqual(registry.shortcut(for: .captureRegionImage), "⌥⌘4")
             XCTAssertEqual(registry.shortcut(for: .recordRegionVideo), "⌥⌘5")
             XCTAssertTrue(registry.detectConflicts().isEmpty, "Preset \(preset) has conflicts: \(registry.detectConflicts())")
