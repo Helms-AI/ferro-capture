@@ -26,7 +26,7 @@
   "ratchet": {
     "name": "incomplete-functionality-checks",
     "kind": "command",
-    "command": "bash scripts/ratchet-completeness.sh",
+    "command": ".build/ferro-capture-dev check gaps --metric",
     "baseline": 30,
     "currentCeiling": 0,
     "target": 0
@@ -37,7 +37,7 @@
     "worktreeRoot": "/Users/ryan/.worktrees/ferro-capture",
     "worktreeProvider": "git",
     "verifyCommands": [
-      "bash scripts/ratchet-completeness.sh",
+      ".build/ferro-capture-dev check gaps",
       "swift test --package-path hosts/macos-swiftui",
       "python3 -m unittest discover -s hosts/linux-gtk4-wayland -p 'test_*.py'"
     ],

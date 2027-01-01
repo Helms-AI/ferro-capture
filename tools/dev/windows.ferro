@@ -1,0 +1,95 @@
+// Windows host: portable tests, the shipped CLI runtime, and the WinUI 3 app on Windows.
+namespace dev;
+
+pub fn windows_runtime() -> str { "plugin/runtime/ferro-capture-windows-x86_64.exe" }
+
+priv fn utf16(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < s.len() { out.push_byte(s.byte(i)); out.push_byte(0u8); i = i + 1u64 }
+    out
+}
+
+// The .NET file version, which Windows stores as UTF-16 text. Empty when absent.
+pub fn file_version(exe: str) -> str {
+    let key: str = utf16("FileVersion")
+    let i: u64 = index_from(exe, key, 0u64) + key.len()
+    while i < exe.len() && exe.byte(i) == 0u8 { i = i + 1u64 }
+    let out: str = ""
+    while is_digit(at(exe, i)) || at(exe, i) == 46u8 { out.push_byte(exe.byte(i)); i = i + 2u64 }
+    out
+}
+
+pub fn check_windows_runtime(path: str, version: str) -> bool {
+    let exe: str = read(path)
+    let size: u64 = exe.len()
+    if !matches_at(exe, 0u64, "MZ") { return fail_with("${path} is not a Windows executable") }
+    if size > 1048576u64 { return fail_with("${path} is ${size} bytes (limit 1048576); was the .NET runtime bundled?") }
+    let actual: str = file_version(exe)
+    if actual != "${version}.0" { return fail_with("${path} reports version '${actual}', expected ${version}.0. Run: ferro-capture-dev build windows") }
+    say("Windows runtime: version ${actual}, ${size} bytes")
+    true
+}
+
+priv fn dotnet_env() -> str { "export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; " }
+
+// Publishes the CLI as one win-x64 file that uses the installed .NET runtime. Works on any OS.
+pub fn build_windows(root: str, out_dir: str) -> bool {
+    if !have("dotnet") { return fail_with("dotnet is required to build the Windows runtime") }
+    let work: str = make_temp_dir()
+    let project: str = join(root, "hosts/windows-winui3/Cli/FerroCapture.Windows.Cli.csproj")
+    // SelfContained must be a property: `--self-contained false` still bundled .NET with SDK 10.0.100-rc.1.
+    let ok: bool = sh("${dotnet_env()}dotnet publish ${q(project)} --nologo -c Release -r win-x64 -p:SelfContained=false -p:PublishSingleFile=true -p:DebugType=none --artifacts-path ${q(join(work, "artifacts"))} -o ${q(join(work, "out"))}")
+    if ok {
+        let name: str = "ferro-capture-windows-x86_64.exe"
+        let target: str = join(out_dir, name)
+        ok = sh("mkdir -p ${q(out_dir)} && cp ${q(join(join(work, "out"), name))} ${q(target)} && chmod 755 ${q(target)}")
+        if ok { say("Built ${target}") }
+    }
+    drop_temp_dir(work)
+    ok
+}
+
+priv fn run_windows_cli(root: str, work: str, version: str) -> bool {
+    let project: str = join(root, "hosts/windows-winui3/Cli/FerroCapture.Windows.Cli.csproj")
+    if !sh("${dotnet_env()}dotnet build ${q(project)} --nologo -c Release --artifacts-path ${q(join(work, "cli"))}") { return false }
+    let dll: str = output("find ${q(join(work, "cli/bin"))} -name ferro-capture-windows-x86_64.dll | head -n 1")
+    if dll.len() == 0u64 { return fail_with("the Windows CLI build produced no ferro-capture-windows-x86_64.dll") }
+    check_llms_help("Windows CLI", "dotnet ${q(dll)}", version)
+}
+
+// CI must have dotnet. Elsewhere a missing dotnet skips the compile steps.
+pub fn test_windows(root: str) -> bool {
+    let version: str = current_version(root)
+    if !check_windows_runtime(join(root, windows_runtime()), version) { return false }
+    if !have("dotnet") {
+        if env("CI") == "true" { return fail_with("dotnet is required in CI to compile and test the Windows host") }
+        say("SKIPPED: Windows compile and tests (dotnet is not installed)")
+        return true
+    }
+    let work: str = make_temp_dir()
+    let tests: str = join(root, "hosts/windows-winui3/Tests/FerroCapture.Windows.Tests.csproj")
+    let ok: bool = sh("${dotnet_env()}dotnet test ${q(tests)} --artifacts-path ${q(join(work, "tests"))}")
+        && build_windows(root, join(work, "runtime"))
+        && check_windows_runtime(join(work, "runtime/ferro-capture-windows-x86_64.exe"), version)
+        && run_windows_cli(root, work, version)
+    drop_temp_dir(work)
+    if !ok { return false }
+    let kernel: str = output("uname -s")
+    if has(kernel, "MINGW") || has(kernel, "MSYS") || has(kernel, "CYGWIN") {
+        return sh("${dotnet_env()}dotnet build ${q(join(root, "hosts/windows-winui3/FerroCapture.csproj"))} --nologo")
+    }
+    say("NOT COMPILED: the WinUI 3 app needs Windows. Only its syntax is checked.")
+    true
+}
+
+test "file_version_reads_utf16" {
+    let exe: str = "MZ....."
+    exe.push(utf16("FileVersion"))
+    exe.push_byte(0u8)
+    exe.push_byte(0u8)
+    exe.push(utf16("0.4.1.0"))
+    exe.push_byte(0u8)
+    exe.push_byte(0u8)
+    assert file_version(exe) == "0.4.1.0" && file_version("MZ") == "" && file_version("") == ""
+}

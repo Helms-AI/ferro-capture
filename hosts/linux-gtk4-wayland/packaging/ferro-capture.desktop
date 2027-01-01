@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=FerroCapture
+GenericName=Screen Capture & Image Editor
+Comment=Capture, annotate, edit images/videos, and run local OCR
+Exec=ferro-capture --gui %F
+Icon=ferro-capture
+Terminal=false
+Categories=Graphics;Utility;Photography;AudioVideo;
+MimeType=image/png;image/jpeg;image/webp;image/gif;image/tiff;image/bmp;image/heic;video/mp4;video/quicktime;video/webm;video/x-matroska;
+StartupWMClass=ai.helms.ferro-capture
+StartupNotify=true

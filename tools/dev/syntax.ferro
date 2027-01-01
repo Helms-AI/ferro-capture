@@ -1,0 +1,261 @@
+// Syntax checks for Windows sources that only compile on Windows: balanced C# and well-formed XML.
+namespace dev;
+
+priv struct Open { bracket: u8, pos: u64 }
+// An interpolated string that is waiting for the "}" that resumes it.
+priv struct Hole { verbatim: bool, depth: u64 }
+priv struct Scan { src: str, i: u64, error: str, error_pos: u64, open: Vec<Open>, holes: Vec<Hole> }
+
+priv fn stop(mut c: Scan, pos: u64, message: str) {
+    c.error = message
+    c.error_pos = pos
+}
+
+priv fn two(c: Scan, a: u8, b: u8) -> bool { at(c.src, c.i) == a && at(c.src, c.i + 1u64) == b }
+
+// Consumes string text from c.i to its closing quote, or to a "{" that opens a hole.
+priv fn string_body(mut c: Scan, verbatim: bool, interpolated: bool) {
+    let start: u64 = c.i
+    let n: u64 = c.src.len()
+    while c.i < n {
+        let b: u8 = c.src.byte(c.i)
+        if b == 34u8 {
+            if verbatim && at(c.src, c.i + 1u64) == 34u8 { c.i = c.i + 2u64 }
+            else { c.i = c.i + 1u64; return () }
+        } else if b == 92u8 && !verbatim { c.i = c.i + 2u64 }
+        else if b == 123u8 && interpolated {
+            if at(c.src, c.i + 1u64) == 123u8 { c.i = c.i + 2u64 }
+            else {
+                c.holes.push(Hole { verbatim: verbatim, depth: c.open.len() })
+                c.open.push(Open { bracket: 123u8, pos: c.i })
+                c.i = c.i + 1u64
+                return ()
+            }
+        } else if b == 10u8 && !verbatim {
+            stop(mut c, start, "unterminated string")
+            return ()
+        } else { c.i = c.i + 1u64 }
+    }
+    stop(mut c, start, "unclosed string")
+}
+
+priv fn raw_string(mut c: Scan) {
+    let start: u64 = c.i
+    let quotes: str = ""
+    while at(c.src, c.i) == 34u8 { quotes.push("\""); c.i = c.i + 1u64 }
+    let end: u64 = index_from(c.src, quotes, c.i)
+    if end >= c.src.len() { stop(mut c, start, "unclosed raw string") }
+    else { c.i = end + quotes.len() }
+}
+
+priv fn char_literal(mut c: Scan) {
+    let start: u64 = c.i
+    if at(c.src, start + 1u64) == 39u8 { stop(mut c, start, "empty character literal"); return () }
+    let end: u64 = index_from(c.src, "'", if at(c.src, start + 1u64) == 92u8 { start + 3u64 } else { start + 2u64 })
+    if end >= c.src.len() || index_from(c.src, "\n", start) < end { stop(mut c, start, "unclosed character literal") }
+    else { c.i = end + 1u64 }
+}
+
+priv fn closer_of(b: u8) -> u8 { if b == 40u8 { 41u8 } else { b + 2u8 } }
+
+priv fn close_bracket(mut c: Scan, b: u8) {
+    let depth: u64 = c.open.len()
+    if depth == 0u64 || closer_of(c.open[depth - 1u64].bracket) != b {
+        stop(mut c, c.i, "unmatched closing bracket")
+        return ()
+    }
+    let _ = c.open.pop()
+    c.i = c.i + 1u64
+    let holes: u64 = c.holes.len()
+    if b == 125u8 && holes > 0u64 && c.holes[holes - 1u64].depth == depth - 1u64 {
+        let verbatim: bool = c.holes[holes - 1u64].verbatim
+        let _ = c.holes.pop()
+        string_body(mut c, verbatim, true)
+    }
+}
+
+// Describes the first problem as "line N: message". Empty when the source is balanced.
+pub fn csharp_problem(src: str) -> str {
+    let open: Vec<Open> = Vec.with_capacity<Open>(64u64)
+    let holes: Vec<Hole> = Vec.with_capacity<Hole>(8u64)
+    let c: Scan = Scan { src: src, i: 0u64, error: "", error_pos: 0u64, open: open, holes: holes }
+    while c.i < src.len() && c.error.len() == 0u64 {
+        let b: u8 = src.byte(c.i)
+        if two(c, 47u8, 47u8) { c.i = index_from(src, "\n", c.i) }
+        else if two(c, 47u8, 42u8) {
+            let end: u64 = index_from(src, "*/", c.i + 2u64)
+            if end >= src.len() { stop(mut c, c.i, "unclosed block comment") } else { c.i = end + 2u64 }
+        }
+        else if matches_at(src, c.i, "\"\"\"") { raw_string(mut c) }
+        else if matches_at(src, c.i, "$@\"") || matches_at(src, c.i, "@$\"") { c.i = c.i + 3u64; string_body(mut c, true, true) }
+        else if matches_at(src, c.i, "@\"") { c.i = c.i + 2u64; string_body(mut c, true, false) }
+        else if matches_at(src, c.i, "$\"") { c.i = c.i + 2u64; string_body(mut c, false, true) }
+        else if b == 34u8 { c.i = c.i + 1u64; string_body(mut c, false, false) }
+        else if b == 39u8 { char_literal(mut c) }
+        else if b == 40u8 || b == 91u8 || b == 123u8 { c.open.push(Open { bracket: b, pos: c.i }); c.i = c.i + 1u64 }
+        else if b == 41u8 || b == 93u8 || b == 125u8 { close_bracket(mut c, b) }
+        else { c.i = c.i + 1u64 }
+    }
+    if c.error.len() == 0u64 && c.open.len() > 0u64 { stop(mut c, c.open[c.open.len() - 1u64].pos, "unclosed bracket") }
+    if c.error.len() == 0u64 { return "" }
+    let line: u64 = line_number(src, c.error_pos)
+    "line ${line}: ${c.error}"
+}
+
+priv fn name_end(s: str, from: u64) -> u64 {
+    let i: u64 = from
+    while i < s.len() && !is_space(s.byte(i)) && s.byte(i) != 62u8 && s.byte(i) != 47u8 && s.byte(i) != 61u8 { i = i + 1u64 }
+    i
+}
+
+// Letters, digits and "_:-.", not starting with a digit, "-" or ".". Bytes above 127 are part of a letter.
+priv fn is_xml_name(name: str) -> bool {
+    let i: u64 = 0u64
+    while i < name.len() {
+        let b: u8 = name.byte(i)
+        let letter: bool = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b == 58u8 || b > 127u8
+        let inner: bool = is_digit(b) || b == 45u8 || b == 46u8
+        if !letter && !(inner && i > 0u64) { return false }
+        i = i + 1u64
+    }
+    name.len() > 0u64
+}
+
+priv fn bad_reference(s: str, lo: u64, hi: u64) -> bool {
+    let i: u64 = index_in(s, "&", lo, hi)
+    while i < hi {
+        let end: u64 = index_in(s, ";", i, hi)
+        let name: str = slice(s, i + 1u64, end)
+        if end >= hi || !(is_xml_name(name) || (at(name, 0u64) == 35u8 && name.len() > 1u64 && is_xml_name("x${slice(name, 1u64, name.len())}"))) { return true }
+        i = index_in(s, "&", end, hi)
+    }
+    false
+}
+
+// Position just past the tag's ">", or 0 when its attributes are malformed.
+priv fn attributes_end(s: str, from: u64) -> u64 {
+    let seen: str = " "
+    let i: u64 = from
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == 62u8 { return i + 1u64 }
+        if b == 47u8 { return if at(s, i + 1u64) == 62u8 { i + 2u64 } else { 0u64 } }
+        if is_space(b) { i = i + 1u64 }
+        else {
+            if !is_space(at(s, i - 1u64)) { return 0u64 }
+            let eq: u64 = name_end(s, i)
+            let quote: u8 = at(s, eq + 1u64)
+            let name: str = slice(s, i, eq)
+            if !is_xml_name(name) || has(seen, " ${name} ") { return 0u64 }
+            seen.push("${name} ")
+            if at(s, eq) != 61u8 || (quote != 34u8 && quote != 39u8) { return 0u64 }
+            let end: u64 = index_from(s, if quote == 34u8 { "\"" } else { "'" }, eq + 2u64)
+            if end >= s.len() || index_in(s, "<", eq, end) < end || bad_reference(s, eq, end) { return 0u64 }
+            i = end + 1u64
+        }
+    }
+    0u64
+}
+
+priv fn xml_error(s: str, pos: u64, message: str) -> str {
+    let line: u64 = line_number(s, pos)
+    "line ${line}: ${message}"
+}
+
+// Describes the first well-formedness problem as "line N: message". Empty when there is none.
+pub fn xml_problem(text: str) -> str {
+    let s: str = if at(text, 0u64) == 239u8 { slice(text, 3u64, text.len()) } else { text }
+    let open: Vec<str> = Vec.with_capacity<str>(32u64)
+    let roots: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len() {
+        let tag: u64 = index_from(s, "<", i)
+        if open.len() == 0u64 && !is_blank(slice(s, i, tag)) { return xml_error(s, i, "text outside the root element") }
+        if bad_reference(s, i, tag) { return xml_error(s, i, "invalid character reference") }
+        if tag >= s.len() { i = tag }
+        else if matches_at(s, tag, "<!--") || matches_at(s, tag, "<![CDATA[") || matches_at(s, tag, "<?") || matches_at(s, tag, "<!") {
+            let close: str = if matches_at(s, tag, "<!--") { "-->" } else if matches_at(s, tag, "<![CDATA[") { "]]>" } else if matches_at(s, tag, "<?") { "?>" } else { ">" }
+            let end: u64 = index_from(s, close, tag + 2u64)
+            if end >= s.len() { return xml_error(s, tag, "unclosed comment or declaration") }
+            if close == "-->" && index_in(s, "--", tag + 4u64, end) < end { return xml_error(s, tag, "-- inside a comment") }
+            if matches_at(s, tag, "<?xml ") && attributes_end("${slice(s, tag + 5u64, end)}>", 0u64) == 0u64 { return xml_error(s, tag, "malformed XML declaration") }
+            i = end + close.len()
+        } else if at(s, tag + 1u64) == 47u8 {
+            let end: u64 = index_from(s, ">", tag)
+            let name: str = trim_ws(slice(s, tag + 2u64, end))
+            if end >= s.len() || open.len() == 0u64 || open[open.len() - 1u64] != name { return xml_error(s, tag, "mismatched closing tag </${name}>") }
+            let _ = open.pop()
+            i = end + 1u64
+        } else {
+            let after: u64 = name_end(s, tag + 1u64)
+            let end: u64 = attributes_end(s, after)
+            if !is_xml_name(slice(s, tag + 1u64, after)) || end == 0u64 { return xml_error(s, tag, "malformed tag") }
+            if open.len() == 0u64 { roots = roots + 1u64 }
+            if roots > 1u64 { return xml_error(s, tag, "more than one root element") }
+            if at(s, end - 2u64) != 47u8 { open.push(slice(s, tag + 1u64, after)) }
+            i = end
+        }
+    }
+    if open.len() > 0u64 { return xml_error(s, s.len(), "unclosed element") }
+    if roots == 0u64 { return "line 1: no root element" }
+    ""
+}
+
+pub fn check_syntax(root: str) -> bool {
+    let xml_types: Vec<str> = Vec.with_capacity<str>(3u64)
+    xml_types.push(".csproj")
+    xml_types.push(".xaml")
+    xml_types.push(".appxmanifest")
+    let cs_types: Vec<str> = Vec.with_capacity<str>(1u64)
+    cs_types.push(".cs")
+    let xml: Vec<str> = Vec.with_capacity<str>(32u64)
+    let cs: Vec<str> = Vec.with_capacity<str>(32u64)
+    walk(root, "hosts/windows-winui3", xml_types, mut xml)
+    walk(root, "hosts/windows-winui3", cs_types, mut cs)
+    if xml.len() == 0u64 || cs.len() == 0u64 { return fail_with("no Windows sources found") }
+    let ok: bool = true
+    let i: u64 = 0u64
+    while i < xml.len() {
+        let problem: str = xml_problem(read(join(root, xml[i])))
+        if problem.len() > 0u64 { ok = fail_with("${xml[i]}: ${problem}") }
+        i = i + 1u64
+    }
+    i = 0u64
+    while i < cs.len() {
+        let problem: str = csharp_problem(read(join(root, cs[i])))
+        if problem.len() > 0u64 { ok = fail_with("${cs[i]}: ${problem}") }
+        i = i + 1u64
+    }
+    if ok { say("Windows syntax: ${xml.len()} XML and ${cs.len()} C# files are well formed") }
+    ok
+}
+
+test "csharp_accepts_balanced_sources" {
+    assert csharp_problem("class A { int[] x = { 1 }; } // }") == ""
+    assert csharp_problem("var s = \"}\\\"{\"; var c = '}'; var q = '\\''; var u = '\\u0041';") == ""
+    assert csharp_problem("var s = $\"a {b(\"x\")} {{lit}} {c}\"; F();") == ""
+    assert csharp_problem("var s = $@\"a \"\"q\"\" {b} \\\"; var r = \"\"\"} \" {\"\"\";") == ""
+    assert csharp_problem("/* { */ var s = @\"c:\\\"; var t = @$\"{x}\n\";") == ""
+}
+
+test "csharp_reports_the_line_of_a_problem" {
+    assert csharp_problem("class A {\n") == "line 1: unclosed bracket"
+    assert csharp_problem("a\n}") == "line 2: unmatched closing bracket"
+    assert csharp_problem("F(]") == "line 1: unmatched closing bracket"
+    assert csharp_problem("\nvar s = \"abc\n\";") == "line 2: unterminated string"
+    assert csharp_problem("var s = $\"{a") == "line 1: unclosed bracket"
+    assert csharp_problem("F('');") == "line 1: empty character literal"
+    assert csharp_problem("/* x") == "line 1: unclosed block comment" && csharp_problem("\"\"\"x") == "line 1: unclosed raw string"
+}
+
+test "xml_well_formedness" {
+    assert xml_problem("<?xml version=\"1.0\"?>\n<!-- <x> -->\n<a b='1' c:d=\"x/>\"><e/>t &amp; u<f></f></a>\n") == ""
+    assert xml_problem("<a></b>") == "line 1: mismatched closing tag </b>" && xml_problem("<a>") == "line 1: unclosed element"
+    assert xml_problem("<a/>\n<b/>") == "line 2: more than one root element" && xml_problem("") == "line 1: no root element"
+    assert xml_problem("<a b=1/>") == "line 1: malformed tag" && xml_problem("<a b=\"1\"c=\"2\"/>") == "line 1: malformed tag"
+    assert xml_problem("<a (b=\"1\"/>") == "line 1: malformed tag" && xml_problem("<a b\"=\"1\"/>") == "line 1: malformed tag"
+    assert xml_problem("<a b=\"1\" b=\"2\"/>") == "line 1: malformed tag" && xml_problem("<1a/>") == "line 1: malformed tag" && xml_problem("<a){/>") == "line 1: malformed tag"
+    assert xml_problem("<?xml version\"1.0\"?><a/>") == "line 1: malformed XML declaration" && xml_problem("<!-- a -- b --><a/>") == "line 1: -- inside a comment"
+    assert xml_problem("<a>&l(t;</a>") == "line 1: invalid character reference" && xml_problem("<a>&#x41;&#65;&amp;</a>") == ""
+    assert xml_problem("<a>x & y</a>") == "line 1: invalid character reference" && xml_problem("<a/>x") == "line 1: text outside the root element"
+}
