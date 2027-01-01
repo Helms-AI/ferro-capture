@@ -12,10 +12,10 @@ permissions:
 
 jobs:
   ferro:
-    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@3c415f1341638440a03b6c67559825be99c88934
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.6.0
     with:
       ferro-version: "0.5.2"
-      workflows-ref: 3c415f1341638440a03b6c67559825be99c88934
+      workflows-ref: v1.6.0
       swift-cache-paths: hosts/macos-swiftui/.build
       plugin-path: plugin
       marketplace: Helms-AI/ferro-marketplace
@@ -30,5 +30,5 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-backmerge-develop.yml@v1.4.0
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-backmerge-develop.yml@v1.6.0
     secrets: inherit
