@@ -4,7 +4,7 @@ namespace dev;
 
 // One comparable line per property. wording adds summaries, argument help and examples.
 pub fn command_facts(help: str, wording: bool) -> Vec<str> {
-    let entries: Vec<JsonEntry> = flatten_json(help)
+    let entries: Vec<json.Entry> = json.parse(help).entries
     let names: Vec<str> = Vec.new()
     let i: u64 = 0u64
     while i < entries.len() {
