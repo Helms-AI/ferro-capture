@@ -38,13 +38,13 @@ public sealed class WindowsHostTests : IDisposable
             "ask_ai_region", "grab_text_ocr", "decode_qr", "pin_clipboard",
             "ruler_color_picker", "hide_desktop_icons",
             "open_main_app", "open_vault", "quick_upload_last", "run_pipeline_safe_share",
-            "open_settings",
+            "open_settings", "ask_ai_replay",
         };
 
         foreach (var preset in Enum.GetValues<HotkeyPreset>())
         {
             var host = new HotkeyAndTrayHost(preset);
-            Assert.Equal(25, host.Bindings.Count);
+            Assert.Equal(26, host.Bindings.Count);
             Assert.Empty(host.DetectConflicts());
             foreach (var actionId in expectedActions)
             {
@@ -55,6 +55,7 @@ public sealed class WindowsHostTests : IDisposable
         var defaultHost = new HotkeyAndTrayHost(HotkeyPreset.Ferro);
         Assert.Equal("Alt+Win+4", defaultHost.ShortcutFor(HotkeyAction.CaptureRegionImage));
         Assert.Equal("Alt+Win+5", defaultHost.ShortcutFor(HotkeyAction.RecordRegionVideo));
+        Assert.Equal("Alt+Win+A", defaultHost.ShortcutFor(HotkeyAction.AskAiReplay));
     }
 
     [Fact]
@@ -121,10 +122,13 @@ public sealed class WindowsHostTests : IDisposable
             "pipeline-list", "pipeline-run",
             "hotkeys-list", "hotkeys-set", "hotkeys-preset", "ai-analyze",
             "settings-get", "settings-set",
+            "capture-wait-for-change", "capture-assert-visual", "capture-annotate",
+            "vault-semantic-search", "vault-dedupe", "vault-retention",
+            "replay-ask-ai", "sop-generate",
         };
 
-        Assert.Equal(37, expectedCommands.Length);
-        Assert.Equal(37, WindowsAiNativeHelp.CommandSpecs.Count);
+        Assert.Equal(45, expectedCommands.Length);
+        Assert.Equal(45, WindowsAiNativeHelp.CommandSpecs.Count);
         foreach (var cmd in expectedCommands)
         {
             Assert.Contains(WindowsAiNativeHelp.CommandSpecs, s => s.Command == cmd);
@@ -138,7 +142,7 @@ public sealed class WindowsHostTests : IDisposable
         var listResp = await server.HandleLineAsync("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/list\"}");
         Assert.NotNull(listResp);
         using var listDoc = JsonDocument.Parse(listResp!);
-        Assert.Equal(37, listDoc.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+        Assert.Equal(45, listDoc.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
 
         var setRes = await dispatcher.DispatchAsync("settings-set", new Dictionary<string, string>
         {
@@ -197,6 +201,85 @@ public sealed class WindowsHostTests : IDisposable
         });
         Assert.True(aiAnalyze.Ok);
         Assert.DoesNotContain("sk-live-1234567890abcdef", aiAnalyze.ToJsonString());
+    }
+
+    [Fact]
+    public void V040Engines_DHashPixelDiffRetentionTableAndEventBusWork()
+    {
+        // WGC/MF probe works cleanly on non-Windows hosts
+        var probe = WgcMediaFoundationProbe.Probe();
+        Assert.NotEmpty(probe.SelectedBackend);
+
+        // BMP + dHash + near-duplicate clustering
+        var pixelsA = new byte[16 * 16 * 4];
+        var pixelsB = new byte[16 * 16 * 4];
+        for (var i = 0; i < 16 * 16; i++)
+        {
+            var lum = (byte)((i % 16) * 16);
+            pixelsA[i * 4] = lum;
+            pixelsA[(i * 4) + 1] = lum;
+            pixelsA[(i * 4) + 2] = lum;
+            pixelsA[(i * 4) + 3] = 255;
+            pixelsB[i * 4] = lum;
+            pixelsB[(i * 4) + 1] = lum;
+            pixelsB[(i * 4) + 2] = lum;
+            pixelsB[(i * 4) + 3] = 255;
+        }
+        var bmpA = BmpPixelCodec.Encode32BppBmp(16, 16, pixelsA);
+        var bmpB = BmpPixelCodec.DrawAnnotationRect(bmpA, 2, 2, 4, 4, 255, 0, 0);
+        var grayA = BmpPixelCodec.DecodeToGray(bmpA);
+        var grayB = BmpPixelCodec.DecodeToGray(bmpB);
+        var hashA = PerceptualHash.ComputeDHash(grayA);
+        var hashB = PerceptualHash.ComputeDHash(grayB);
+        Assert.Equal(0, PerceptualHash.HammingDistance(hashA, hashA));
+        Assert.NotEmpty(PerceptualHash.FindNearDuplicates([("a", hashA), ("b", hashB)], maxDistance: 16));
+
+        // Pixel diff assertion
+        var same = VisualDiffEngine.Compare(grayA, grayA);
+        Assert.True(same.Passed);
+        Assert.Equal(0.0, same.DiffPercent);
+        var changed = VisualDiffEngine.Compare(grayA, grayB, pixelThreshold: 5, maxDiffPercent: 0.1);
+        Assert.False(changed.Passed);
+
+        // Retention planner protects tagged entries
+        var now = DateTimeOffset.UtcNow;
+        var entries = new[]
+        {
+            new VaultEntry { Id = "old-untagged", FileName = "a.bmp", FilePath = "a.bmp", Kind = "image", CreatedAtIso = now.AddDays(-120).ToString("O"), ByteCount = 100 },
+            new VaultEntry { Id = "old-tagged", FileName = "b.bmp", FilePath = "b.bmp", Kind = "image", CreatedAtIso = now.AddDays(-120).ToString("O"), ByteCount = 200, Tags = ["keep"] },
+        };
+        var plan = RetentionPlanner.Plan(entries, new HashSet<string>(), now, new RetentionPolicy(90, ProtectPinnedAndTagged: true));
+        Assert.Single(plan.Remove);
+        Assert.Equal("old-untagged", plan.Remove[0].Id);
+        Assert.Equal(100, plan.ReclaimBytes);
+
+        // Table detection & CSV/Markdown formatting
+        var rows = SmartClipboardFormatter.DetectTable(
+        [
+            new("Name", 0.0, 0.0, 0.1, 0.02),
+            new("Value", 0.2, 0.0, 0.1, 0.02),
+            new("Plan", 0.0, 0.1, 0.1, 0.02),
+            new("Pro, Plus", 0.2, 0.1, 0.1, 0.02),
+        ]);
+        Assert.Contains("| Name | Value |", SmartClipboardFormatter.ToMarkdownTable(rows));
+        Assert.Contains("\"Pro, Plus\"", SmartClipboardFormatter.ToCsv(rows));
+
+        // Auto-pipeline routing & PII-scrubbed event bus + SOP generation
+        var matched = AutoPipelineRouter.Match(
+            new CaptureContext("Code", "app.env", "region"),
+            [new("r1", "Redact Env", "Code", ".env", "safe-share")]);
+        Assert.Single(matched);
+
+        var bus = new CaptureEventBus(_tempDir);
+        bus.Publish("capture.created", "user@example.com");
+        var evs = bus.ReadRecent(5);
+        Assert.Single(evs);
+        Assert.Equal(1, evs[0].SchemaVersion);
+        Assert.DoesNotContain("user@example.com", evs[0].Target);
+
+        var sop = WorkflowDocumentGenerator.Generate("sop-guide", "FerroCapture", "token=sk-live-1234567890abcdef done");
+        Assert.True(sop.ScrubbedPii);
+        Assert.DoesNotContain("sk-live-1234567890abcdef", sop.Markdown);
     }
 
     [Fact]

@@ -15,6 +15,9 @@
     <Compile Include="..\HotkeyAndTrayHost.cs" Link="Src\HotkeyAndTrayHost.cs" />
     <Compile Include="..\StorageProviderClient.cs" Link="Src\StorageProviderClient.cs" />
     <Compile Include="..\WindowsCaptureEngine.cs" Link="Src\WindowsCaptureEngine.cs" />
+    <Compile Include="..\NativeWgcMediaFoundation.cs" Link="Src\NativeWgcMediaFoundation.cs" />
+    <Compile Include="..\NativeQrDecoder.cs" Link="Src\NativeQrDecoder.cs" />
+    <Compile Include="..\WindowsVaultAndAutomation.cs" Link="Src\WindowsVaultAndAutomation.cs" />
     <Compile Include="..\WindowsSettingsStore.cs" Link="Src\WindowsSettingsStore.cs" />
     <Compile Include="..\WindowsCliMcpHost.cs" Link="Src\WindowsCliMcpHost.cs" />
   </ItemGroup>
