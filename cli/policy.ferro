@@ -30,10 +30,10 @@ pub fn read_policy(text: str) -> Policy {
 pub fn check_policy(r: Request, p: Policy) -> Problem {
     if r.problem.code.len() > 0u64 { return r.problem }
     if r.effect == "network_upload" && !p.allow_upload {
-        return Problem { code: "POLICY_UPLOAD_DISABLED", message: "Cloud uploads are disabled for CLI/MCP by host policy.", hint: "Enable 'Allow MCP cloud uploads' in Settings, or pass --allow-upload for interactive CLI runs." }
+        return Problem { code: "POLICY_UPLOAD_DISABLED", message: "Cloud uploads are disabled for CLI/MCP by host policy.", hint: "Enable 'Allow MCP cloud uploads' in Settings -> Advanced & CLI/MCP, or pass --allow-upload for interactive CLI runs.", fix_command: "ferro-capture storage-upload --help --json" }
     }
     if r.command == "record-start" && (value_of(r, "mic") == "true" || value_of(r, "camera") == "true") && !p.allow_av {
-        return Problem { code: "POLICY_AV_DISABLED", message: "Microphone and camera capture are disabled for CLI/MCP by host policy.", hint: "Enable 'Allow MCP mic & camera' in Settings, or pass --allow-av for interactive CLI runs." }
+        return Problem { code: "POLICY_AV_DISABLED", message: "Microphone and camera capture are disabled for CLI/MCP by host policy.", hint: "Enable 'Allow MCP mic & camera' in Settings -> Advanced & CLI/MCP, or pass --allow-av for interactive CLI runs.", fix_command: "ferro-capture record-start --help --json" }
     }
     no_problem()
 }

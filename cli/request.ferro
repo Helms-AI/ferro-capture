@@ -4,7 +4,7 @@ namespace capture;
 pub struct Value { pub name: str, pub value: str }
 
 // An empty code means there is no problem.
-pub struct Problem { pub code: str, pub message: str, pub hint: str }
+pub struct Problem { pub code: str, pub message: str, pub hint: str, pub fix_command: str }
 
 // Only these values may reach a platform. The raw input must never be passed on.
 pub struct Request { pub command: str, pub effect: str, pub values: Vec<Value>, pub problem: Problem }
@@ -125,10 +125,10 @@ priv fn milliseconds(raw: str) -> str {
     "${whole * 1000u64 + fraction}"
 }
 
-pub fn no_problem() -> Problem { Problem { code: "", message: "", hint: "" } }
+pub fn no_problem() -> Problem { Problem { code: "", message: "", hint: "", fix_command: "" } }
 
 priv fn refused(command: str, code: str, message: str, hint: str) -> Request {
-    Request { command: command, effect: "", values: Vec.new(), problem: Problem { code: code, message: message, hint: hint } }
+    Request { command: command, effect: "", values: Vec.new(), problem: Problem { code: code, message: message, hint: hint, fix_command: if code == "UNKNOWN_COMMAND" { "ferro-capture help --json" } else { "ferro-capture ${command} --help --json" } } }
 }
 
 pub fn value_of(r: Request, name: str) -> str {

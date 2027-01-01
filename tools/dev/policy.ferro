@@ -50,6 +50,29 @@ priv fn check_hidden_flag(server: str, work: str) -> bool {
     true
 }
 
+// Runs the shared relay in front of the macOS program, the way a shared release will.
+pub fn check_relay(root: str) -> bool {
+    let binary: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
+    if output("uname -s") != "Darwin" || !exists(binary) { say("SKIPPED: relay check (run ferro-capture-dev build macos on a Mac first)"); return true }
+    let relay: str = join(root, ".build/ferro-capture-shared")
+    if !sh("mkdir -p ${q(join(root, ".build"))} && ${q(ferro_bin())} build ${q(join(root, "cli"))} -o ${q(relay)}") { return false }
+    let work: str = make_temp_dir()
+    let input: str = join(work, "relay.jsonl")
+    let text: str = call_line(1u64, "vault_retention", "{\"dry_run\":true}")
+    text.push(call_line(2u64, "vault_retention", "{\"dry_run\":\"maybe\"}"))
+    text.push(call_line(3u64, "storage_upload", "{\"id\":\"x\",\"provider\":\"box\"}"))
+    let server: str = "{ ${q(relay)} relay --state-dir ${q(work)} | ${q(binary)} mcp --checked-input --vault-root ${q(work)}; }"
+    let ok: bool = write(input, text) && check_refusals(server, work)
+    let replies: str = output("${server} < ${q(input)}")
+    let ran: bool = line_has(replies, 1u64, "\"isError\":false") && line_has(replies, 2u64, "INVALID_BOOLEAN") && line_has(replies, 3u64, "POLICY_UPLOAD_DISABLED")
+    let audited: bool = has(read(join(work, "audit.jsonl")), "Blocked (policy)")
+    drop_temp_dir(work)
+    if ok && !ran { return fail_with("the relay and the macOS program gave unexpected replies") }
+    if ok && !audited { return fail_with("a policy refusal is missing from the audit log") }
+    if ok { say("Shared relay: requests run, refusals are returned and audited") }
+    ok
+}
+
 pub fn check_mic_policy(root: str, record_screen: bool) -> bool {
     let binary: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
     if !exists(binary) { return fail_with("${binary} is missing. Run: ferro-capture-dev build macos") }

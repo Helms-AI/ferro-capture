@@ -14,6 +14,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - **Shared command definition:** `cli/` (Ferro) defines all 45 commands once, with their arguments, effects, permissions and policies. It is the base for one CLI on every platform and is not shipped yet.
 - `ferro-capture-dev check commands` compares each platform's commands with that definition. macOS must match word for word. Linux has 65 known differences and Windows has 74, and those lists may only get shorter.
 - **Shared argument and policy rules** (`cli/`, not shipped yet): the CLI and MCP read arguments the same way on every platform. Older Linux and Windows names, such as `dry_run`, still work. Unknown, repeated and unclear arguments are refused. Uploads, the microphone and the camera stay off unless the policy file clearly allows them.
+- **Shared MCP relay** (`cli/`, not shipped yet): checks every agent request before the platform program sees it. The macOS program accepts checked requests with `mcp --checked-input`, checks policy again, and records refusals in the audit log. `ferro-capture-dev check relay` runs both together.
 
 ## [0.4.2] - 2027-01-01
 
