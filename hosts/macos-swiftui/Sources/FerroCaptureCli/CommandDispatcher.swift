@@ -1086,14 +1086,90 @@ public final class CommandDispatcher: @unchecked Sendable {
             }
             indexRecordingInVault(result)
             return CliEnvelope.success(command: cmd, encodable: result)
-        } catch {
+        } catch let localError {
+            let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.helms.ferrocapture")
+            if !runningApps.isEmpty {
+                let ipcResult = Self.sendReplaySaveIpc(
+                    outputPath: outURL.path,
+                    lastSeconds: lastSeconds,
+                    timeoutSec: 5.0
+                )
+                if let resp = ipcResult {
+                    if resp.ok, let savedPath = resp.filePath, !savedPath.isEmpty {
+                        let savedURL = URL(fileURLWithPath: savedPath)
+                        let result = RecordingResult(
+                            fileURL: savedURL,
+                            durationSec: resp.durationSec ?? 0,
+                            byteCount: resp.byteCount ?? Int64(Self.fileByteCount(at: savedURL)),
+                            codec: codec.rawValue,
+                            width: resp.width ?? 0,
+                            height: resp.height ?? 0,
+                            fps: 60,
+                            hasSystemAudio: false,
+                            hasMicrophone: false
+                        )
+                        indexRecordingInVault(result)
+                        return CliEnvelope.success(command: cmd, encodable: result)
+                    }
+                    return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                        code: "REPLAY_SAVE_FAILED",
+                        message: safeMessage(resp.error ?? "Running FerroCapture.app failed to save replay buffer."),
+                        hint: "Ensure rolling replay monitoring is active in FerroCapture.app (Settings -> Capture & Audio).",
+                        fixCommand: "ferro-capture record-status --json"
+                    ))
+                }
+            }
             return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
                 code: "REPLAY_SAVE_FAILED",
-                message: safeMessage(error.localizedDescription),
-                hint: "Ensure the rolling replay buffer contains encoded frames (start recording or replay monitoring first).",
+                message: safeMessage(localError.localizedDescription),
+                hint: "Start FerroCapture.app with rolling replay active, or start a recording with `ferro-capture record-start`.",
                 fixCommand: "ferro-capture record-status --json"
             ))
         }
+    }
+
+    static func sendReplaySaveIpc(
+        outputPath: String?,
+        lastSeconds: Double?,
+        timeoutSec: TimeInterval = 5.0
+    ) -> ReplaySaveIpcResponse? {
+        let reqId = UUID().uuidString
+        let tmpDir = FileManager.default.temporaryDirectory
+        let reqURL = tmpDir.appendingPathComponent("fc-replay-req-\(reqId).json")
+        let respURL = tmpDir.appendingPathComponent("fc-replay-resp-\(reqId).json")
+        defer {
+            try? FileManager.default.removeItem(at: reqURL)
+            try? FileManager.default.removeItem(at: respURL)
+        }
+        let req = ReplaySaveIpcRequest(
+            requestId: reqId,
+            responsePath: respURL.path,
+            outputPath: outputPath,
+            lastSeconds: lastSeconds
+        )
+        guard let reqData = try? JSONEncoder().encode(req),
+              (try? reqData.write(to: reqURL, options: .atomic)) != nil else {
+            return nil
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            ReplaySaveIpcContract.notificationName,
+            object: reqURL.path,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        let deadline = Date().addingTimeInterval(max(0.1, timeoutSec))
+        while Date() < deadline {
+            if FileManager.default.fileExists(atPath: respURL.path),
+               let data = try? Data(contentsOf: respURL),
+               let decoded = try? JSONDecoder().decode(ReplaySaveIpcResponse.self, from: data),
+               decoded.requestId == reqId {
+                return decoded
+            }
+            if !RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05)) {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+        return nil
     }
 
     private func currentRecordingStatus() -> RecordingStatus {
@@ -1173,6 +1249,8 @@ public final class CommandDispatcher: @unchecked Sendable {
 
         let width = args["width"].flatMap(Int.init) ?? defaultWidth
         let height = args["height"].flatMap(Int.init) ?? defaultHeight
+        let settings = settingsStore.load()
+        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
 
         let config = RecorderConfig(
             width: width,
@@ -1183,7 +1261,8 @@ public final class CommandDispatcher: @unchecked Sendable {
             captureMic: mic,
             target: target,
             replayWindow: replayWindow,
-            showCursor: showCursor
+            showCursor: showCursor,
+            excludedWindowIDs: excludedIDs
         ).validated()
 
         let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
@@ -1632,47 +1711,74 @@ public final class CommandDispatcher: @unchecked Sendable {
             let proposals: [FerroCaptureProposal]
         }
 
-        do {
-            let response = try AsyncBridge.run {
-                await AiAssistService.runVisionOrTextWithFallback(
-                    prompt: prompt,
-                    model: model,
-                    imageURL: imageURL,
-                    ocrContext: text,
-                    appName: app,
-                    allowProposals: true,
-                    offlineOnly: offlineOnly
+        let dominantHex = (mode == "design-xray" ? imageURL.flatMap { CaptureEngine.sampleDominantHex(at: $0) } : nil) ?? ""
+
+        if mode == "design-xray" && offlineOnly {
+            let output = AiAssistService.buildDesignXRay(
+                width: dims?.width ?? 0,
+                height: dims?.height ?? 0,
+                hexSample: dominantHex
+            )
+            return CliEnvelope.success(command: cmd, encodable: AiDTO(
+                mode: mode,
+                model: "Offline Vision & Regex",
+                offline: true,
+                output: output,
+                proposals: []
+            ))
+        }
+
+        let response = (try? AsyncBridge.run {
+            await AiAssistService.runVisionOrTextWithFallback(
+                prompt: prompt,
+                model: model,
+                imageURL: imageURL,
+                ocrContext: text,
+                appName: app,
+                allowProposals: true,
+                offlineOnly: offlineOnly
+            )
+        })
+        if let response {
+            let output: String
+            if mode == "design-xray" && response.usedOfflineFallback {
+                output = AiAssistService.buildDesignXRay(
+                    width: dims?.width ?? 0,
+                    height: dims?.height ?? 0,
+                    hexSample: dominantHex
                 )
+            } else {
+                output = response.visibleText
             }
             return CliEnvelope.success(command: cmd, encodable: AiDTO(
                 mode: mode,
                 model: response.modelLabel,
                 offline: response.usedOfflineFallback,
-                output: response.visibleText,
+                output: output,
                 proposals: response.proposals
             ))
-        } catch {
-            let fallback: String
-            switch mode {
-            case "bug-report":
-                fallback = AiAssistService.buildBugReport(title: "Captured Issue", observedText: text, appName: app)
-            case "design-xray":
-                fallback = AiAssistService.buildDesignXRay(
-                    width: dims?.width ?? 0,
-                    height: dims?.height ?? 0,
-                    hexSample: ""
-                )
-            default:
-                fallback = AiAssistService.buildStacktracePack(rawText: text, appName: app)
-            }
-            return CliEnvelope.success(command: cmd, encodable: AiDTO(
-                mode: mode,
-                model: "Offline Vision & Regex",
-                offline: true,
-                output: fallback,
-                proposals: []
-            ))
         }
+
+        let fallback: String
+        switch mode {
+        case "bug-report":
+            fallback = AiAssistService.buildBugReport(title: "Captured Issue", observedText: text, appName: app)
+        case "design-xray":
+            fallback = AiAssistService.buildDesignXRay(
+                width: dims?.width ?? 0,
+                height: dims?.height ?? 0,
+                hexSample: dominantHex
+            )
+        default:
+            fallback = AiAssistService.buildStacktracePack(rawText: text, appName: app)
+        }
+        return CliEnvelope.success(command: cmd, encodable: AiDTO(
+            mode: mode,
+            model: "Offline Vision & Regex",
+            offline: true,
+            output: fallback,
+            proposals: []
+        ))
     }
 
     // MARK: - In-Process ScreenCaptureKit Still Capture
@@ -1688,6 +1794,7 @@ public final class CommandDispatcher: @unchecked Sendable {
         let settings = settingsStore.load()
         let includeCursor = settings.includeCursorInStillCapture
         let includeShadow = settings.includeWindowShadow
+        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
         let targetDir = explicitOutputURL?.deletingLastPathComponent() ?? vault.rootDirectory
         let formatLabel = explicitOutputURL.map { $0.pathExtension.uppercased() }.flatMap { $0.isEmpty ? nil : $0 }
             ?? settings.defaultImageFormat
@@ -1718,19 +1825,19 @@ public final class CommandDispatcher: @unchecked Sendable {
                     return try await CaptureEngine.captureRegionImage(
                         rect: rect,
                         includeCursor: includeCursor,
-                        excludedWindowNumbers: []
+                        excludedWindowNumbers: excludedIDs
                     )
                 }
                 return try await CaptureEngine.captureDisplaySnapshot(
                     displayID: displayId,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: []
+                    excludedWindowNumbers: excludedIDs
                 )
             default:
                 return try await CaptureEngine.captureDisplaySnapshot(
                     displayID: displayId,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: []
+                    excludedWindowNumbers: excludedIDs
                 )
             }
         }
@@ -1926,6 +2033,7 @@ public final class CommandDispatcher: @unchecked Sendable {
         "video_webcam_layout": "videoWebcamLayout",
         "video_export_format": "videoExportFormat",
         "video_size_target": "videoSizeTarget",
+        "live_privacy_rules": "livePrivacyRules",
     ]
 
     private func canonicalSettingKey(_ raw: String) -> String {
@@ -2108,6 +2216,12 @@ public final class CommandDispatcher: @unchecked Sendable {
             settings.videoExportFormat = rawValue
         case "videoSizeTarget":
             settings.videoSizeTarget = rawValue
+        case "livePrivacyRules":
+            guard let data = rawValue.data(using: .utf8),
+                  let rules = try? JSONDecoder().decode([LivePrivacyRule].self, from: data) else {
+                return badValue("JSON array of LivePrivacyRule objects")
+            }
+            settings.livePrivacyRules = rules
         default:
             return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
                 code: "UNKNOWN_SETTING_KEY",

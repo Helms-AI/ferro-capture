@@ -688,6 +688,62 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertTrue(resp.ok, resp.toJSONString())
         XCTAssertFalse(resp.toJSONString().contains("1280×760"), "Must not fabricate 1280x760 when no image path is provided")
         XCTAssertFalse(resp.toJSONString().contains("#dc2626"), "Must not fabricate #dc2626 when no image path is provided")
+
+        // With real image path, uses real dimensions and sampled dominant hex
+        let solid = try XCTUnwrap(ImageStudioRenderer.makeSolidTestImage(width: 96, height: 64, hex: "#1e40af"))
+        let imgURL = tmpDir.appendingPathComponent("blue.png")
+        try XCTUnwrap(ImageStudioRenderer.encode(solid, format: .png)).write(to: imgURL)
+        let imgResp = dispatcher.dispatch(command: "ai-analyze", args: [
+            "mode": "design-xray",
+            "text": "Check blue card",
+            "path": imgURL.path,
+            "offline": "true",
+        ])
+        XCTAssertTrue(imgResp.ok, imgResp.toJSONString())
+        XCTAssertTrue(imgResp.toJSONString().contains("96"), imgResp.toJSONString())
+        XCTAssertTrue(imgResp.toJSONString().contains("64"), imgResp.toJSONString())
+        XCTAssertTrue(imgResp.toJSONString().lowercased().contains("#1e40af"), imgResp.toJSONString())
+        XCTAssertFalse(imgResp.toJSONString().contains("#dc2626"))
+    }
+
+    func testReplaySaveIpcContractRoundTrip() throws {
+        let center = DistributedNotificationCenter.default()
+        let queue = OperationQueue()
+        let observer = center.addObserver(
+            forName: ReplaySaveIpcContract.notificationName,
+            object: nil,
+            queue: queue
+        ) { notification in
+            guard let reqPath = notification.object as? String,
+                  let data = try? Data(contentsOf: URL(fileURLWithPath: reqPath)),
+                  let req = try? JSONDecoder().decode(ReplaySaveIpcRequest.self, from: data) else {
+                return
+            }
+            let resp = ReplaySaveIpcResponse(
+                requestId: req.requestId,
+                ok: true,
+                filePath: req.outputPath ?? "/tmp/mock-replay.mp4",
+                byteCount: 4096,
+                durationSec: 5.0,
+                width: 1280,
+                height: 720
+            )
+            if let encoded = try? JSONEncoder().encode(resp) {
+                try? encoded.write(to: URL(fileURLWithPath: req.responsePath), options: .atomic)
+            }
+        }
+        defer { center.removeObserver(observer) }
+
+        let resp = CommandDispatcher.sendReplaySaveIpc(
+            outputPath: "/tmp/test-replay-ipc.mp4",
+            lastSeconds: 10.0,
+            timeoutSec: 2.0
+        )
+        XCTAssertNotNil(resp)
+        XCTAssertEqual(resp?.ok, true)
+        XCTAssertEqual(resp?.filePath, "/tmp/test-replay-ipc.mp4")
+        XCTAssertEqual(resp?.byteCount, 4096)
+        XCTAssertEqual(resp?.durationSec, 5.0)
     }
 
     private static func writeSolidTestVideo(
