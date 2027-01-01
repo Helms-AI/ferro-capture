@@ -174,6 +174,27 @@ struct CaptureHubScreen: View {
                         height: 28
                     )
                 }
+                HStack(spacing: 6) {
+                    Text("Window Lock")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    FerroDropdown(
+                        selection: Binding<Int>(
+                            get: { model.lockedWindowID ?? 0 },
+                            set: { model.lockedWindowID = $0 == 0 ? nil : $0 }
+                        ),
+                        options: [0] + model.availableWindows.map(\.id),
+                        label: { id in
+                            if id == 0 { return "Display" }
+                            return model.availableWindows.first { $0.id == id }.map { "\($0.ownerName)" } ?? "Win \(id)"
+                        },
+                        minWidth: 88,
+                        height: 28
+                    )
+                    .onAppear { model.refreshAvailableWindows() }
+                }
                 Spacer(minLength: 8)
                 HStack(spacing: 6) {
                     Text("Hide desktop icons")
@@ -231,19 +252,20 @@ struct VaultScreen: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroCaptureAppModel
     @State private var pendingDeleteEntry: VaultEntry?
+    @State private var showRetentionSheet: Bool = false
 
     var body: some View {
         let entries = model.filteredVaultEntries()
         let providerOptions = ["All providers"] + model.providers.map(\.displayName)
 
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 TextField("Search captures, apps, or OCR text…", text: $model.vaultQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(theme.textPrimary)
                     .padding(.horizontal, 10)
-                    .frame(maxWidth: 300, minHeight: 28, maxHeight: 28)
+                    .frame(maxWidth: 240, minHeight: 28, maxHeight: 28)
                     .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                     .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
@@ -251,7 +273,7 @@ struct VaultScreen: View {
                     selection: $model.vaultTypeFilter,
                     options: ["All types", "PNG", "MP4", "GIF", "OCR"],
                     label: { $0 },
-                    minWidth: 112,
+                    minWidth: 100,
                     height: 28
                 )
 
@@ -259,24 +281,79 @@ struct VaultScreen: View {
                     selection: $model.vaultProviderFilter,
                     options: providerOptions,
                     label: { $0 },
-                    minWidth: 132,
+                    minWidth: 118,
                     height: 28
                 )
 
-                Spacer()
+                FerroActionButton(
+                    title: model.vaultSemanticSearchEnabled ? "Semantic On" : "Semantic",
+                    height: 28,
+                    horizontalPadding: 8
+                ) {
+                    model.vaultSemanticSearchEnabled.toggle()
+                }
+
+                FerroActionButton(title: "Duplicates", height: 28, horizontalPadding: 8) {
+                    model.findVaultDuplicates()
+                }
+
+                FerroActionButton(title: "Retention", height: 28, horizontalPadding: 8) {
+                    model.previewRetentionPlan()
+                    showRetentionSheet = true
+                }
+
+                Spacer(minLength: 4)
 
                 FerroStatusLabel(
-                    text: "\(entries.count) local items · \(model.pendingUploadsCount) queued",
+                    text: "\(entries.count) local · \(model.pendingUploadsCount) queued",
                     color: model.pendingUploadsCount > 0 ? theme.warning : theme.success
                 )
-
-                FerroActionButton(title: "New Pipeline", height: 28) {
-                    model.navigate("pipelines")
-                }
             }
             .padding(.horizontal, 24)
             .frame(height: 44)
             .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+
+            if model.isShowingDuplicates {
+                HStack(spacing: 10) {
+                    Text(model.duplicateClusters.isEmpty
+                         ? "No near-duplicate captures detected (dHash <= 6)."
+                         : "Found \(model.duplicateClusters.count) duplicate cluster(s) (\(model.duplicateClusters.reduce(0) { $0 + $1.memberIds.count }) items).")
+                        .font(theme.monoFont(11))
+                        .foregroundStyle(theme.textPrimary)
+                    Spacer()
+                    FerroActionButton(title: "Dismiss", height: 24, horizontalPadding: 8) {
+                        model.isShowingDuplicates = false
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 8)
+                .background(theme.elevated.opacity(0.65))
+                .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+            }
+
+            if showRetentionSheet, let plan = model.retentionPlan {
+                HStack(spacing: 10) {
+                    Text("Retention dry-run: \(plan.candidates.count) candidate(s), \(plan.protectedCount) pinned/tagged protected, \(CaptureEngine.formatByteCount(Int(plan.reclaimableBytes))) reclaimable.")
+                        .font(theme.monoFont(11))
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    FerroActionButton(title: "Apply Retention", height: 24, horizontalPadding: 8) {
+                        model.applyRetentionPlan()
+                        showRetentionSheet = false
+                    }
+                    .disabled(plan.candidates.isEmpty)
+                    .opacity(plan.candidates.isEmpty ? 0.5 : 1.0)
+                    FerroActionButton(title: "Close", height: 24, horizontalPadding: 8) {
+                        showRetentionSheet = false
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 8)
+                .background(theme.surface)
+                .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+            }
 
             if entries.isEmpty {
                 VStack(spacing: 10) {
@@ -419,6 +496,11 @@ struct VaultScreen: View {
                     FerroActionButton(title: "Edit", height: 24, horizontalPadding: 8) {
                         model.openEntryInStudio(entry)
                     }
+                    if entry.mediaType == .image {
+                        FerroActionButton(title: "Diff", height: 24, horizontalPadding: 7) {
+                            model.openVisualDiffWithPrevious(for: entry)
+                        }
+                    }
                     Spacer(minLength: 4)
                     if entry.mediaType == .ocr {
                         FerroActionButton(title: "Copy Text", height: 24, horizontalPadding: 8) {
@@ -471,6 +553,9 @@ struct VaultScreen: View {
 struct PipelinesScreen: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroCaptureAppModel
+    @State private var newRuleName: String = ""
+    @State private var newRuleApp: String = ""
+    @State private var newRuleWindow: String = ""
 
     var body: some View {
         ScrollView {
@@ -509,6 +594,156 @@ struct PipelinesScreen: View {
                         PipelineBuilderCard(pipe: pipe, model: model)
                     }
                 }
+
+                // Auto-Triggers (App / Window)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Auto-Triggers (App / Window)")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(theme.textPrimary)
+                        Spacer()
+                        FerroCategoryTag(label: "\(model.autoPipelineRules.count) rules")
+                    }
+                    HStack(spacing: 8) {
+                        TextField("Rule name…", text: $newRuleName)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textPrimary)
+                            .padding(.horizontal, 8)
+                            .frame(height: 28)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                        TextField("App name…", text: $newRuleApp)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textPrimary)
+                            .padding(.horizontal, 8)
+                            .frame(width: 140, height: 28)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                        TextField("Window regex…", text: $newRuleWindow)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textPrimary)
+                            .padding(.horizontal, 8)
+                            .frame(width: 150, height: 28)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                        FerroActionButton(title: "Add Trigger", height: 28, horizontalPadding: 10) {
+                            let targetId = model.pipelines.first?.id ?? "share-safe-capture"
+                            model.addAutoPipelineRule(
+                                name: newRuleName,
+                                appNameContains: newRuleApp,
+                                windowTitlePattern: newRuleWindow,
+                                pipelineId: targetId
+                            )
+                            newRuleName = ""
+                            newRuleApp = ""
+                            newRuleWindow = ""
+                        }
+                    }
+                    if model.autoPipelineRules.isEmpty {
+                        Text("No context triggers configured yet. Match apps or window titles to run pipelines automatically.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textMuted)
+                    } else {
+                        ForEach(model.autoPipelineRules) { rule in
+                            HStack(spacing: 10) {
+                                Text(rule.name)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(theme.textPrimary)
+                                if let app = rule.appNameContains {
+                                    Text(app).font(theme.monoFont(11)).foregroundStyle(theme.textSecondary)
+                                }
+                                if let pat = rule.windowTitlePattern {
+                                    Text(pat).font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
+                                }
+                                Spacer()
+                                FerroToggleSwitch(isOn: rule.enabled) {
+                                    model.toggleAutoPipelineRule(id: rule.id)
+                                }
+                                FerroActionButton(title: "Delete", height: 24, horizontalPadding: 8) {
+                                    model.removeAutoPipelineRule(id: rule.id)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+
+                // Watch Folder Auto-Ingest
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Watch Folder Auto-Ingest")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(theme.textPrimary)
+                        Spacer()
+                        FerroToggleSwitch(isOn: model.watchFolderConfig.enabled) {
+                            model.watchFolderConfig.enabled.toggle()
+                        }
+                        FerroActionButton(title: "Scan Now", height: 26, horizontalPadding: 10) {
+                            model.scanWatchFolderNow()
+                        }
+                    }
+                    TextField("Watch folder path…", text: $model.watchFolderConfig.folderPath)
+                        .textFieldStyle(.plain)
+                        .font(theme.monoFont(11.5))
+                        .foregroundStyle(theme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    if let report = model.watchFolderReport {
+                        Text("Last scan: \(report.ingestedEntryIds.count) ingested · \(report.skippedDuplicateCount) deduplicated · \(report.piiFindingCount) PII findings")
+                            .font(theme.monoFont(11))
+                            .foregroundStyle(theme.textSecondary)
+                    } else {
+                        Text("Drops matching PNG/JPEG/WebP/HEIC/TIFF/GIF files into the Vault with SHA-256 deduplication and PII scrubbing.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textMuted)
+                    }
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+
+                // Event Bus (`events.jsonl`)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Lifecycle Event Bus (events.jsonl)")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(theme.textPrimary)
+                        Spacer()
+                        FerroActionButton(title: "Refresh", height: 26, horizontalPadding: 10) {
+                            model.reloadLifecycleEvents()
+                        }
+                    }
+                    if model.recentLifecycleEvents.isEmpty {
+                        Text("No lifecycle events recorded yet. Shell/interpreter hooks are blocked by default; only allowlisted executables run.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textMuted)
+                    } else {
+                        ForEach(model.recentLifecycleEvents.suffix(5).reversed(), id: \.eventId) { ev in
+                            HStack(spacing: 10) {
+                                Text(ev.kind.rawValue)
+                                    .font(theme.monoFont(11))
+                                    .foregroundStyle(theme.accent)
+                                Text(ev.summary)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(theme.textSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .topLeading)

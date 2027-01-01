@@ -400,9 +400,20 @@ struct SettingsShellScreen: View {
                         Spacer()
                         FerroDropdown(
                             selection: $model.defaultImageFormat,
-                            options: ["PNG", ImageStudioRenderer.smallFormatDisplayLabel, "JPEG"],
+                            options: ["PNG", "PNG (Optimized)", "WebP (Lossless)", "HEIC (Small)", "JPEG"],
                             label: { $0 },
-                            minWidth: 120,
+                            minWidth: 150,
+                            height: 28
+                        )
+                    }
+                    HStack {
+                        Text("Clipboard Preset").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        FerroDropdown(
+                            selection: $model.clipboardFormatPreset,
+                            options: ClipboardFormatPreset.allCases,
+                            label: { $0.displayName },
+                            minWidth: 150,
                             height: 28
                         )
                     }
@@ -636,6 +647,20 @@ struct SettingsShellScreen: View {
                             .foregroundStyle(theme.textMuted)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                    }
+                    HStack {
+                        Text("Watch Folder").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        Text(model.watchFolderConfig.enabled ? "Active" : "Paused")
+                            .font(theme.monoFont(11))
+                            .foregroundStyle(model.watchFolderConfig.enabled ? theme.success : theme.textMuted)
+                    }
+                    HStack {
+                        Text("Retention Policy").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        Text(model.retentionPolicy.maxAgeDays.map { "\($0)d · protected" } ?? "Manual")
+                            .font(theme.monoFont(11))
+                            .foregroundStyle(theme.textMuted)
                     }
                 }
                 .padding(16)
