@@ -2167,7 +2167,7 @@ struct AiStudioScreen: View {
                 .clipped()
                 .onChange(of: model.aiDraft.proposals.last?.id) { _, newId in
                     guard newId != nil else { return }
-                    withAnimation(.easeOut(duration: 0.2)) {
+                    withAnimation(theme.fastAnimation) {
                         proxy.scrollTo("ai_proposal_anchor", anchor: .bottom)
                     }
                 }

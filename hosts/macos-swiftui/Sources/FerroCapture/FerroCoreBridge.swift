@@ -73,10 +73,8 @@ enum StudioTool: String, CaseIterable, Identifiable {
 @MainActor
 final class FerroCaptureAppModel {
     var activeScreen: String = "capture_hub"
-    private(set) var theme = UiThemeStyle(from: .resolve("ferro"))
-    private(set) var themeOverrideID: String? {
-        didSet { persistSettingsIfReady() }
-    }
+    let appearance: CaptureAppearance
+    var theme: UiThemeStyle { appearance.style }
     var statusNotice: String = ""
 
     // Settings Persistence Store (`<stateDir>/settings.json`)
@@ -412,6 +410,7 @@ final class FerroCaptureAppModel {
         let appSettingsStore = AppSettingsStore(stateDirectory: defaultStateDir)
         self.settingsStore = appSettingsStore
         let saved = appSettingsStore.load()
+        self.appearance = CaptureAppearance(settings: saved)
 
         let store: LocalVaultStore?
         if let customPath = saved.localVaultPath, !customPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -469,8 +468,6 @@ final class FerroCaptureAppModel {
         self.replaySeconds = saved.replaySeconds
         self.countdownSeconds = saved.countdownSeconds
         self.hideDesktopIcons = saved.hideDesktopIcons
-        self.themeOverrideID = saved.themeOverrideID
-        self.theme = UiThemeStyle(from: .resolve(saved.themeOverrideID ?? "ferro"))
         if let pid = StorageProviderId(rawValue: saved.defaultProviderId) {
             self.defaultProvider = isProviderComingSoon(pid) ? .local : pid
         }
@@ -494,6 +491,9 @@ final class FerroCaptureAppModel {
         reregisterGlobalHotkeys()
         reloadAuditLog()
         bootCoreBridge()
+        appearance.didApply = { [weak self] style in
+            self?.sendCoreCommand(#"{"op":"theme","theme_id":"\#(style.id)"}"#)
+        }
         installReplaySaveIpcListener()
 
         CaptureMemoryPool.shared.installMemoryPressureMonitor {
@@ -1097,7 +1097,7 @@ final class FerroCaptureAppModel {
     }
 
     func currentAppSettings() -> AppSettings {
-        AppSettings(
+        var settings = AppSettings(
             launchAtLogin: launchAtLogin,
             keepInTray: keepInTray,
             showTrayShortcuts: showTrayShortcuts,
@@ -1124,7 +1124,6 @@ final class FerroCaptureAppModel {
             replaySeconds: replaySeconds,
             countdownSeconds: countdownSeconds,
             hideDesktopIcons: hideDesktopIcons,
-            themeId: themeOverrideID,
             defaultProviderId: defaultProvider.rawValue,
             localVaultPath: localVaultPath,
             aiOfflineOnly: aiOfflineOnly,
@@ -1138,6 +1137,8 @@ final class FerroCaptureAppModel {
             videoSizeTarget: videoSizeTarget,
             livePrivacyRules: livePrivacyRules
         )
+        appearance.apply(to: &settings)
+        return settings
     }
 
     private func persistSettingsIfReady() {
@@ -1175,11 +1176,9 @@ final class FerroCaptureAppModel {
         )
     }
 
-    func setTheme(_ themeId: String) {
-        guard let selected = FerroThemeTokensDTO.catalog.first(where: { $0.id == themeId }) else { return }
-        theme = UiThemeStyle(from: selected)
-        themeOverrideID = themeId
-        sendCoreCommand(#"{"op":"theme","theme_id":"\#(themeId)"}"#)
+    func setTheme(_ themeId: String?) {
+        guard appearance.select(themeId) else { return }
+        persistSettingsIfReady()
     }
 
     // MARK: - Capture & Overlays

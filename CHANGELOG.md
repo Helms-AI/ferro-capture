@@ -11,6 +11,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - **Signing status in the CLI:** `permissions` reported a signed CLI as unsigned, because it checked the folder instead of the program.
 
 ### Added
+- **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
 - **Shared command definition:** `cli/` (Ferro) defines all 45 commands once, with their arguments, effects, permissions and policies. It is the base for one CLI on every platform and is not shipped yet.
 - `ferro-capture-dev check commands` compares each platform's commands with that definition. macOS must match word for word. Linux has 65 known differences and Windows has 74, and those lists may only get shorter.
 
