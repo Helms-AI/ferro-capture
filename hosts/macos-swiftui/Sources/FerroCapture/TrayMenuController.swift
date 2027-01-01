@@ -330,11 +330,7 @@ final class TrayMenuController: NSObject {
     /// when the app transitions to tray-only idle mode (`keepInTray == true`).
     func releaseIdleCachesForTrayMode() {
         guard let model else { return }
-        for entry in model.vaultEntries {
-            if let path = entry.filePath {
-                VaultThumbnailCache.shared.remove(forPath: path)
-            }
-        }
+        model.purgeMemoryForTrayIdle()
         NotificationCenter.default.post(name: Self.didEnterTrayIdleNotification, object: self)
     }
 
@@ -570,6 +566,9 @@ final class TrayMenuController: NSObject {
             rebuildMenu()
         case "ask_ai_region":
             model.triggerAskAiRegionCapture()
+        case "ask_ai_replay":
+            model.askAiAboutLastReplay()
+            openMainWindow()
         case "grab_text_ocr":
             model.triggerDirectOcrCapture()
         case "decode_qr":

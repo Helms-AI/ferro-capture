@@ -30,6 +30,7 @@ enum StudioTool: String, CaseIterable, Identifiable {
     case text
     case redact
     case spotlight
+    case loupe
     case crop
     case pin
 
@@ -44,6 +45,7 @@ enum StudioTool: String, CaseIterable, Identifiable {
         case .text: return "textformat"
         case .redact: return "checkerboard.rectangle"
         case .spotlight: return "scope"
+        case .loupe: return "plus.magnifyingglass"
         case .crop: return "crop"
         case .pin: return "pin"
         }
@@ -58,6 +60,7 @@ enum StudioTool: String, CaseIterable, Identifiable {
         case .text: return "Text"
         case .redact: return "Redact"
         case .spotlight: return "Spotlight"
+        case .loupe: return "Loupe"
         case .crop: return "Crop"
         case .pin: return "Pin"
         }
@@ -107,6 +110,7 @@ final class FerroCaptureAppModel {
     var openVideoInEditorAfterRecording: Bool = true { didSet { persistSettingsIfReady() } }
     var autoCopyToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
     var autoCopyVideoToClipboard: Bool = true { didSet { persistSettingsIfReady() } }
+    var clipboardFormatPreset: ClipboardFormatPreset = .rawImage { didSet { persistSettingsIfReady() } }
     var showQuickShelfAfterCapture: Bool = true {
         didSet {
             persistSettingsIfReady()
@@ -258,9 +262,47 @@ final class FerroCaptureAppModel {
     }
 
     // Dynamic MCP Tool Count (resolved from `ferro-capture help --json`)
-    var mcpToolCount: Int = 35
+    var mcpToolCount: Int = 45
     var mcpTestStatus: String = ""
     var isTestingMcp: Bool = false
+
+    // Vault v0.4.0 (Semantic Search, Deduplication, Retention)
+    var vaultSemanticSearchEnabled: Bool = false
+    var semanticIndex: SemanticVaultIndex
+    var duplicateClusters: [DuplicateCluster] = []
+    var isShowingDuplicates: Bool = false
+    var retentionPolicy: RetentionPolicy = RetentionPolicy()
+    var retentionPlan: RetentionPlan?
+
+    // Automation v0.4.0 (Auto-Triggers, Watch Folder, Event Bus)
+    var autoPipelineRules: [PipelineTriggerRule] = []
+    var watchFolderConfig: WatchFolderConfig = WatchFolderConfig(enabled: false, folderPath: "")
+    var watchFolderReport: WatchIngestReport?
+    private var watchFolderIngestor: WatchFolderIngestor?
+    let eventBus: CaptureEventBus
+    var recentLifecycleEvents: [CaptureLifecycleEvent] = []
+    var eventHooks: [EventHookConfig] = []
+
+    // Image Studio v0.4.0 (Visual Diff, Snap Guides, Smart AI Redact)
+    var activeSnapGuides: [SnapGuide] = []
+    var isShowingVisualDiff: Bool = false
+    var visualDiffLeftPath: String?
+    var visualDiffRightPath: String?
+    var visualDiffMode: VisualDiffMode = .curtainSplit
+    var visualDiffSplitFraction: Double = 0.5
+    var visualDiffResult: VisualDiffResult?
+    var visualDiffComparisonImage: CGImage?
+    var smartRedactIncludeFaces: Bool = false
+    var isRunningSmartRedact: Bool = false
+
+    // Video Studio v0.4.0 (Captions, Window-Lock, Workflow Doc)
+    var videoCaptions: [CaptionCue] = []
+    var availableWindows: [WindowDescriptor] = []
+    var lockedWindowID: Int?
+    var followWindowAcrossDisplays: Bool = true
+    var isGeneratingWorkflowDoc: Bool = false
+    var lastWorkflowDocPath: String?
+    var lastMemoryPurgeReport: MemoryPressurePurgeReport?
 
     // Process-Level MCP Safety Gates & Persisted JSONL Audit Log
     var selectedPluginHarness: String = "Antigravity"
@@ -380,6 +422,14 @@ final class FerroCaptureAppModel {
         let stateDir = store?.rootDirectory ?? defaultStateDir
         self.localVaultPath = stateDir.path
         self.vaultEntries = store?.allEntries() ?? []
+        self.semanticIndex = SemanticVaultIndex(stateDirectory: stateDir)
+        self.eventBus = CaptureEventBus(stateDirectory: stateDir)
+        self.autoPipelineRules = AutoPipelineRouter.loadRules(from: stateDir)
+        self.recentLifecycleEvents = self.eventBus.readEvents(limit: 25)
+        self.watchFolderConfig = WatchFolderConfig(
+            enabled: false,
+            folderPath: stateDir.appendingPathComponent("Inbox", isDirectory: true).path
+        )
 
         let connStore = ProviderConnectionStore(stateDirectory: stateDir)
         self.connectionStore = connStore
@@ -395,9 +445,6 @@ final class FerroCaptureAppModel {
         self.keepInTray = saved.keepInTray
         self.showTrayShortcuts = saved.showTrayShortcuts
         self.defaultImageFormat = saved.defaultImageFormat
-        if !ImageStudioRenderer.supportsNativeWebPEncoding && self.defaultImageFormat.lowercased() == "webp" {
-            self.defaultImageFormat = ImageStudioRenderer.smallFormatDisplayLabel
-        }
         self.defaultRetinaScale = saved.defaultRetinaScale
         self.includeWindowShadow = saved.includeWindowShadow
         self.includeCursorInStillCapture = saved.includeCursorInStillCapture
@@ -406,6 +453,7 @@ final class FerroCaptureAppModel {
         self.openVideoInEditorAfterRecording = saved.openVideoInEditorAfterRecording
         self.autoCopyToClipboard = saved.autoCopyToClipboard
         self.autoCopyVideoToClipboard = saved.autoCopyVideoToClipboard
+        self.clipboardFormatPreset = saved.clipboardFormatPreset
         self.showQuickShelfAfterCapture = saved.showQuickShelfAfterCapture
         self.quickShelfAutoDismissSeconds = saved.quickShelfAutoDismissSeconds
         self.autoUploadAfterCapture = saved.autoUploadAfterCapture
@@ -679,8 +727,14 @@ final class FerroCaptureAppModel {
         redoStack.removeAll()
         selectedAnnotationId = nil
         studioCropNormalized = nil
+        isShowingVisualDiff = false
         lastExportSummary = ""
         activeScreen = "studio_image"
+        Task.detached(priority: .userInitiated) {
+            if let cg = ImageStudioRenderer.loadCGImage(fromPath: url.path) {
+                CaptureMemoryPool.shared.storeDirectImage(cg, key: url.path)
+            }
+        }
         sendCoreCommand(#"{"op":"nav","screen":"studio_image"}"#)
         bringMainWindowForward()
         if let dims = CaptureEngine.imageDimensions(at: url) {
@@ -1054,6 +1108,7 @@ final class FerroCaptureAppModel {
             openVideoInEditorAfterRecording: openVideoInEditorAfterRecording,
             autoCopyToClipboard: autoCopyToClipboard,
             autoCopyVideoToClipboard: autoCopyVideoToClipboard,
+            clipboardFormatPreset: clipboardFormatPreset,
             showQuickShelfAfterCapture: showQuickShelfAfterCapture,
             quickShelfAutoDismissSeconds: quickShelfAutoDismissSeconds,
             autoUploadAfterCapture: autoUploadAfterCapture,
@@ -1988,6 +2043,7 @@ final class FerroCaptureAppModel {
         openVideoInEditorAfterRecording = true
         autoCopyToClipboard = true
         autoCopyVideoToClipboard = true
+        clipboardFormatPreset = .rawImage
         showQuickShelfAfterCapture = true
         quickShelfAutoDismissSeconds = QuickShelfPolicy.defaultAutoDismissSeconds
         autoUploadAfterCapture = false
@@ -2162,7 +2218,9 @@ final class FerroCaptureAppModel {
                 target: resolvedTarget,
                 replayWindow: window,
                 showCursor: showCursorInVideo,
-                excludedWindowNumbers: excludedWindowNumbers
+                excludedWindowNumbers: excludedWindowNumbers,
+                lockToWindowID: lockedWindowID.map { CGWindowID($0) },
+                followWindowAcrossDisplays: followWindowAcrossDisplays
             )
             Task { [weak self] in
                 do {
@@ -2809,6 +2867,15 @@ final class FerroCaptureAppModel {
             if vaultProviderFilter == "All providers" { return nil }
             return providers.first { $0.displayName == vaultProviderFilter }?.id
         }()
+        if vaultSemanticSearchEnabled {
+            let candidates = vault.search(query: "", mediaType: mediaType, providerId: providerId)
+            let trimmed = vaultQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return candidates }
+            let hits = semanticIndex.search(query: trimmed, entries: candidates, limit: 100)
+            if !hits.isEmpty {
+                return hits.map(\.entry)
+            }
+        }
         return vault.search(query: vaultQuery, mediaType: mediaType, providerId: providerId)
     }
 
@@ -3410,6 +3477,8 @@ final class FerroCaptureAppModel {
             addStudioAnnotation(.blurRedact)
         case .crop:
             statusNotice = "Drag on canvas to define crop region"
+        case .loupe:
+            statusNotice = "Drag on canvas to place magnification loupe"
         case .pin:
             showPinPreview()
         default:
@@ -3430,9 +3499,426 @@ final class FerroCaptureAppModel {
             width: current.width,
             height: current.height,
             text: text,
-            hexColor: current.hexColor
+            hexColor: current.hexColor,
+            strokeColorHex: current.strokeColorHex,
+            strokeWidth: current.strokeWidth,
+            fontSize: current.fontSize,
+            magnifyZoom: current.magnifyZoom
         )
         statusNotice = "Updated \(current.kind.rawValue) text"
+    }
+
+    func updateAnnotationStyle(
+        id: String,
+        text: String? = nil,
+        hexColor: String? = nil,
+        strokeColorHex: String? = nil,
+        strokeWidth: Double? = nil,
+        fontSize: Double? = nil,
+        magnifyZoom: Double? = nil
+    ) {
+        guard let idx = studioAnnotations.firstIndex(where: { $0.id == id }) else { return }
+        let current = studioAnnotations[idx]
+        pushUndoSnapshot()
+        studioAnnotations[idx] = VectorAnnotation(
+            id: current.id,
+            kind: current.kind,
+            x: current.x,
+            y: current.y,
+            width: current.width,
+            height: current.height,
+            text: text ?? current.text,
+            hexColor: hexColor ?? current.hexColor,
+            strokeColorHex: strokeColorHex ?? current.strokeColorHex,
+            strokeWidth: strokeWidth ?? current.strokeWidth,
+            fontSize: fontSize ?? current.fontSize,
+            magnifyZoom: magnifyZoom ?? current.magnifyZoom
+        )
+    }
+
+    func resizeAnnotation(id: String, rect: CGRect) {
+        guard let idx = studioAnnotations.firstIndex(where: { $0.id == id }) else { return }
+        let current = studioAnnotations[idx]
+        let nx = max(0.0, min(0.96, Double(rect.origin.x)))
+        let ny = max(0.0, min(0.96, Double(rect.origin.y)))
+        let nw = max(0.03, min(1.0 - nx, Double(rect.size.width)))
+        let nh = max(0.03, min(1.0 - ny, Double(rect.size.height)))
+        studioAnnotations[idx] = VectorAnnotation(
+            id: current.id,
+            kind: current.kind,
+            x: nx,
+            y: ny,
+            width: nw,
+            height: nh,
+            text: current.text,
+            hexColor: current.hexColor,
+            strokeColorHex: current.strokeColorHex,
+            strokeWidth: current.strokeWidth,
+            fontSize: current.fontSize,
+            magnifyZoom: current.magnifyZoom
+        )
+    }
+
+    // MARK: - v0.4.0 Image Studio Visual Diff, Smart AI Redact & Direct Memory Purge
+
+    func openVisualDiffWithPrevious(for entry: VaultEntry) {
+        guard let rightPath = entry.filePath, FileManager.default.fileExists(atPath: rightPath) else {
+            statusNotice = "Image file unavailable for Visual Diff"
+            return
+        }
+        let imageEntries = vaultEntries.filter {
+            $0.mediaType == .image && $0.filePath != nil && FileManager.default.fileExists(atPath: $0.filePath!)
+        }
+        guard let idx = imageEntries.firstIndex(where: { $0.id == entry.id }) else {
+            statusNotice = "Could not locate capture in Vault"
+            return
+        }
+        let prevEntry = (idx + 1 < imageEntries.count) ? imageEntries[idx + 1] : imageEntries.first(where: { $0.id != entry.id })
+        guard let leftPath = prevEntry?.filePath else {
+            statusNotice = "Need at least two Vault images to compare"
+            return
+        }
+        visualDiffLeftPath = leftPath
+        visualDiffRightPath = rightPath
+        visualDiffMode = .curtainSplit
+        visualDiffSplitFraction = 0.5
+        isShowingVisualDiff = true
+        navigate("studio_image")
+        refreshVisualDiff()
+    }
+
+    func refreshVisualDiff() {
+        guard let leftPath = visualDiffLeftPath,
+              let rightPath = visualDiffRightPath,
+              let leftCG = ImageStudioRenderer.loadCGImage(fromPath: leftPath),
+              let rightCG = ImageStudioRenderer.loadCGImage(fromPath: rightPath) else {
+            visualDiffResult = nil
+            visualDiffComparisonImage = nil
+            return
+        }
+        let mode = visualDiffMode
+        let split = visualDiffSplitFraction
+        Task { @MainActor [weak self] in
+            let computed = await Task.detached(priority: .userInitiated) { () -> (VisualDiffResult, CGImage?) in
+                let res = VisualDiffEngine.compare(left: leftCG, right: rightCG)
+                let card = VisualDiffEngine.renderComparisonCard(left: leftCG, right: rightCG, mode: mode, splitFraction: split)
+                return (res, card)
+            }.value
+            guard let self, self.isShowingVisualDiff else { return }
+            self.visualDiffResult = computed.0
+            self.visualDiffComparisonImage = computed.1
+            self.statusNotice = String(format: "Visual Diff: %.2f%% changed (%d px)", computed.0.diffPercent, computed.0.changedPixelCount)
+        }
+    }
+
+    func exportVisualDiffCard() {
+        guard let card = visualDiffComparisonImage, let vault else {
+            statusNotice = "Open a Visual Diff comparison first"
+            return
+        }
+        guard let encoded = ImageStudioRenderer.encodeWithMetadata(card, format: .png) else {
+            statusNotice = "Failed to encode Visual Diff card"
+            return
+        }
+        let fileName = LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "visual-diff", ext: "png")
+        let url = vault.rootDirectory.appendingPathComponent(fileName)
+        do {
+            try encoded.data.write(to: url, options: .atomic)
+            _ = try? vault.recordEntry(
+                fileName: fileName,
+                filePath: url.path,
+                mediaType: .image,
+                width: card.width,
+                height: card.height,
+                byteCount: encoded.data.count,
+                appName: "FerroCapture Diff",
+                ocrText: visualDiffResult.map { String(format: "Diff %.2f%%", $0.diffPercent) } ?? "Visual Diff"
+            )
+            CaptureClipboard.writeImageCapture(url: url, data: encoded.data, fileExtension: "png")
+            vaultEntries = vault.allEntries()
+            statusNotice = "Exported Visual Diff card (\(fileName))"
+            onTrayStateChanged?()
+        } catch {
+            statusNotice = "Failed to export Visual Diff: \(error.localizedDescription)"
+        }
+    }
+
+    func closeVisualDiff() {
+        isShowingVisualDiff = false
+        visualDiffResult = nil
+        visualDiffComparisonImage = nil
+    }
+
+    func runSmartAiRedactStudio() {
+        guard let sourcePath = activeStudioImagePath,
+              let cg = ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+            statusNotice = "Load or capture an image first for Smart AI Redact"
+            return
+        }
+        let includeFaces = smartRedactIncludeFaces
+        isRunningSmartRedact = true
+        statusNotice = "Scanning image for sensitive regions…"
+        Task { @MainActor [weak self] in
+            let boxes = await Task.detached(priority: .userInitiated) { () -> [SmartRedactionBox] in
+                let ocrBoxes = SmartRedactionEngine.recognizeOcrBoxes(in: cg)
+                return await SmartRedactionEngine.analyze(
+                    image: cg,
+                    ocrObservations: ocrBoxes,
+                    detectFaces: includeFaces
+                )
+            }.value
+            guard let self else { return }
+            self.isRunningSmartRedact = false
+            guard !boxes.isEmpty else {
+                self.statusNotice = "Smart AI Redact found 0 sensitive regions"
+                return
+            }
+            self.pushUndoSnapshot()
+            let added = boxes.map { $0.toVectorAnnotation() }
+            self.studioAnnotations.append(contentsOf: added)
+            self.selectedAnnotationId = added.first?.id
+            self.statusNotice = "Smart AI Redact proposed \(added.count) editable redaction box(es)"
+        }
+    }
+
+    func copyDirectStudioImage() {
+        guard let sourcePath = activeStudioImagePath,
+              let cg = CaptureMemoryPool.shared.fetchDirectImage(key: sourcePath)
+                ?? ImageStudioRenderer.loadCGImage(fromPath: sourcePath) else {
+            statusNotice = "No Studio image loaded"
+            return
+        }
+        CaptureMemoryPool.shared.storeDirectImage(cg, key: sourcePath)
+        CaptureClipboard.copyDirectImage(cg)
+        statusNotice = "Copied image directly (zero-copy handoff)"
+    }
+
+    func purgeMemoryForTrayIdle() {
+        videoIsPlaying = false
+        VaultThumbnailCache.shared.evictAll()
+        MetalVideoCompositor.shared.clearCaches()
+        let report = CaptureMemoryPool.shared.purgeForTrayIdle()
+        lastMemoryPurgeReport = report
+        let beforeMB = Double(report.residentBytesBefore) / (1024 * 1024)
+        let afterMB = Double(report.residentBytesAfter) / (1024 * 1024)
+        statusNotice = String(format: "Tray idle purge complete (%.1f MB → %.1f MB)", beforeMB, afterMB)
+    }
+
+    // MARK: - v0.4.0 Video Studio Window-Lock, Trim/Speed, Captions & Workflow Docs
+
+    func refreshAvailableWindows() {
+        availableWindows = CaptureEngine.listWindows().filter { $0.width >= 120 && $0.height >= 80 }
+    }
+
+    func trimTimelineSegment(id: String, trimStartOffsetSec: Double, trimEndOffsetSec: Double) {
+        clipTimeline = clipTimeline.trimSegment(
+            id: id,
+            trimStartOffsetSec: trimStartOffsetSec,
+            trimEndOffsetSec: trimEndOffsetSec
+        )
+    }
+
+    func setTimelineSegmentSpeed(id: String, speed: Double) {
+        clipTimeline = clipTimeline.setSegmentSpeed(id: id, speed: speed)
+        statusNotice = String(format: "Updated segment speed to %.1f×", speed)
+    }
+
+    func updateCaptionCue(index: Int, startSec: Double? = nil, endSec: Double? = nil, text: String? = nil) {
+        videoCaptions = SrtCaptionGenerator.updateCue(videoCaptions, index: index, startSec: startSec, endSec: endSec, text: text)
+    }
+
+    func insertCaptionCue(startSec: Double, endSec: Double, text: String) {
+        videoCaptions = SrtCaptionGenerator.insertCue(videoCaptions, startSec: startSec, endSec: endSec, text: text)
+    }
+
+    func deleteCaptionCue(index: Int) {
+        videoCaptions = SrtCaptionGenerator.deleteCue(videoCaptions, index: index)
+    }
+
+    func addVideoZoomKeyframeAtPoint(normX: Double, normY: Double) {
+        let dur = max(0.1, clipTimeline.sourceDurationSec)
+        let t = videoPlayheadFraction * dur
+        let clamped = AutoZoomKeyframe.clamped(
+            startSec: t,
+            durationSec: 2.0,
+            focusX: normX,
+            focusY: normY,
+            scale: 1.8
+        )
+        cursorTelemetry.recordClick(timestampSec: clamped.startSec, normX: clamped.focusX, normY: clamped.focusY)
+        videoZoomKeyframes.append(String(format: "%.1f× @ %ds", clamped.zoomFactor, Int(clamped.startSec)))
+        statusNotice = String(format: "Pinned %.1f× zoom at (%.0f%%, %.0f%%)", clamped.zoomFactor, clamped.focusX * 100, clamped.focusY * 100)
+    }
+
+    func generateWorkflowDoc(format: WorkflowDocumentFormat) {
+        guard !isGeneratingWorkflowDoc else { return }
+        isGeneratingWorkflowDoc = true
+        let videoURL = activeVideoURL
+        let events = recorder.recordedCursorEvents()
+        let captions = videoCaptions
+        let vaultDir = vault?.rootDirectory ?? StorageProviderCatalog.defaultStateDirectory()
+        let assetsDir = vaultDir.appendingPathComponent("workflow-assets", isDirectory: true)
+        statusNotice = "Generating \(format.rawValue)…"
+        Task { @MainActor [weak self] in
+            let doc = await WorkflowDocumentGenerator.generate(
+                videoURL: videoURL,
+                telemetry: events,
+                captions: captions,
+                format: format,
+                outputAssetsDir: assetsDir,
+                appName: "FerroCapture"
+            )
+            guard let self else { return }
+            self.isGeneratingWorkflowDoc = false
+            let fileName = LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: format.rawValue, ext: "md")
+            let outURL = vaultDir.appendingPathComponent(fileName)
+            do {
+                try doc.markdown.write(to: outURL, atomically: true, encoding: .utf8)
+                self.lastWorkflowDocPath = outURL.path
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(outURL.path, forType: .string)
+                self.statusNotice = "Saved \(fileName) (\(doc.steps.count) steps, path copied)"
+            } catch {
+                self.statusNotice = "Failed to save workflow doc: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: - v0.4.0 Vault Semantic Dedupe, Retention & Automation
+
+    func findVaultDuplicates() {
+        guard let vault else { return }
+        duplicateClusters = vault.findNearDuplicates(maxDistance: 6)
+        isShowingDuplicates = true
+        statusNotice = duplicateClusters.isEmpty
+            ? "No near-duplicate captures found"
+            : "Found \(duplicateClusters.count) duplicate cluster(s)"
+    }
+
+    func previewRetentionPlan() {
+        let uploaded = Set(vaultEntries.filter { $0.providerId != .local }.map(\.id))
+        var policy = retentionPolicy
+        policy.enabled = true
+        retentionPlan = RetentionPlanner.plan(
+            entries: vaultEntries,
+            uploadedEntryIds: uploaded,
+            now: Date(),
+            policy: policy
+        )
+        if let plan = retentionPlan {
+            statusNotice = "Retention dry-run: \(plan.candidates.count) candidate(s), \(plan.protectedCount) protected"
+        }
+    }
+
+    func applyRetentionPlan() {
+        guard let vault, let plan = retentionPlan else { return }
+        do {
+            let result = try RetentionPlanner.execute(plan: plan, dryRun: false, fileManager: .default, vault: vault)
+            vaultEntries = vault.allEntries()
+            retentionPlan = nil
+            statusNotice = "Retention cleaned \(result.deletedEntryIds.count) item(s) (\(CaptureEngine.formatByteCount(Int(result.reclaimedBytes))))"
+            onTrayStateChanged?()
+        } catch {
+            statusNotice = "Retention failed: \(error.localizedDescription)"
+        }
+    }
+
+    func addAutoPipelineRule(name: String, appNameContains: String, windowTitlePattern: String, pipelineId: String) {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty else { return }
+        let rule = PipelineTriggerRule(
+            id: "rule-\(UUID().uuidString.prefix(8))",
+            name: cleanName,
+            enabled: true,
+            priority: 100 - autoPipelineRules.count,
+            appNameContains: appNameContains.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : appNameContains,
+            windowTitlePattern: windowTitlePattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : windowTitlePattern,
+            pipelineId: pipelineId
+        )
+        autoPipelineRules.append(rule)
+        try? AutoPipelineRouter.saveRules(autoPipelineRules, to: URL(fileURLWithPath: localVaultPath))
+        statusNotice = "Added auto-trigger rule: \(cleanName)"
+    }
+
+    func toggleAutoPipelineRule(id: String) {
+        guard let idx = autoPipelineRules.firstIndex(where: { $0.id == id }) else { return }
+        autoPipelineRules[idx].enabled.toggle()
+        try? AutoPipelineRouter.saveRules(autoPipelineRules, to: URL(fileURLWithPath: localVaultPath))
+    }
+
+    func removeAutoPipelineRule(id: String) {
+        autoPipelineRules.removeAll { $0.id == id }
+        try? AutoPipelineRouter.saveRules(autoPipelineRules, to: URL(fileURLWithPath: localVaultPath))
+    }
+
+    func scanWatchFolderNow() {
+        guard let vault else { return }
+        let folder = watchFolderConfig.folderPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !folder.isEmpty else {
+            statusNotice = "Configure a watch folder path first"
+            return
+        }
+        let stateDir = URL(fileURLWithPath: localVaultPath)
+        let cfg = WatchFolderConfig(
+            enabled: true,
+            folderPath: folder,
+            autoOcr: watchFolderConfig.autoOcr,
+            autoRedactPii: watchFolderConfig.autoRedactPii
+        )
+        let ingestor = WatchFolderIngestor(
+            config: cfg,
+            vault: vault,
+            eventBus: eventBus,
+            hooks: eventHooks,
+            stateDirectory: stateDir
+        )
+        watchFolderIngestor = ingestor
+        let report = ingestor.scanOnce()
+        watchFolderReport = report
+        vaultEntries = vault.allEntries()
+        recentLifecycleEvents = eventBus.readEvents(limit: 25)
+        statusNotice = "Watch folder scanned: \(report.ingestedEntryIds.count) ingested, \(report.skippedDuplicateCount) skipped"
+        onTrayStateChanged?()
+    }
+
+    func reloadLifecycleEvents() {
+        recentLifecycleEvents = eventBus.readEvents(limit: 25)
+    }
+
+    // MARK: - v0.4.0 Replay Co-Pilot (26th Hotkey `ask_ai_replay`)
+
+    func askAiAboutLastReplay() {
+        let targetVideoURL = activeVideoURL ?? vaultEntries.first(where: { $0.mediaType == .video && $0.filePath != nil }).flatMap { $0.filePath.map { URL(fileURLWithPath: $0) } }
+        navigate("ai_studio")
+        guard let videoURL = targetVideoURL else {
+            aiSummaryText = "No replay or recorded video available yet. Save a rolling replay or open a video first."
+            statusNotice = "No replay video available for Ask AI About Last 30s"
+            return
+        }
+        lastAiUserPrompt = "Ask AI About Last 30s (\(videoURL.lastPathComponent))"
+        aiDraft.isActive = true
+        aiDraft.visibleText = ""
+        aiDraft.proposals = []
+        aiDraft.traceLabel = "Analyzing trailing 30s replay keyframes…"
+        let provider = selectedAiProvider
+        let offline = aiOfflineOnly
+        Task { @MainActor [weak self] in
+            let result = await ReplayCopilotService.analyzeReplay(
+                videoURL: videoURL,
+                lastSeconds: 30,
+                prompt: "What just happened and why did it fail?",
+                provider: provider,
+                offlineOnly: offline
+            )
+            guard let self else { return }
+            self.aiDraft.isActive = false
+            self.aiDraft.visibleText = result.summary
+            self.aiDraft.proposals = result.proposals
+            self.aiDraft.traceLabel = "\(result.keyframesAnalyzed) keyframes · \(result.redactedPiiCount) PII redacted · \(result.modelLabel)"
+            self.aiSummaryText = result.summary
+            self.statusNotice = "Replay Co-Pilot analyzed \(result.keyframesAnalyzed) keyframe(s)"
+        }
     }
 
     func applyStudioCrop(from rect: CGRect) {
@@ -3815,6 +4301,7 @@ final class FerroCaptureAppModel {
             if cues.isEmpty {
                 self.statusNotice = "No speech or click telemetry cues detected"
             } else {
+                self.videoCaptions = cues
                 let srt = SrtCaptionGenerator.formatSrt(cues: cues)
                 let pb = NSPasteboard.general
                 pb.clearContents()

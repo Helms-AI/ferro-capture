@@ -51,8 +51,13 @@ struct ImageStudioScreen: View {
 
     private var activeVaultImage: NSImage? {
         guard let path = model.activeStudioImagePath,
-              !path.isEmpty,
-              FileManager.default.fileExists(atPath: path) else {
+              !path.isEmpty else {
+            return nil
+        }
+        if let cg = CaptureMemoryPool.shared.fetchDirectImage(key: path) {
+            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        }
+        guard FileManager.default.fileExists(atPath: path) else {
             return nil
         }
         return NSImage(contentsOfFile: path)
@@ -133,6 +138,15 @@ struct ImageStudioScreen: View {
                     FerroActionButton(title: "AI Annotate", height: 26, horizontalPadding: 8) { model.runAiAnnotateStudio() }
                         .disabled(!model.hasStudioImageLoaded)
                         .opacity(model.hasStudioImageLoaded ? 1.0 : 0.5)
+                    FerroActionButton(
+                        title: model.isRunningSmartRedact ? "Scanning…" : "Smart AI Redact",
+                        height: 26,
+                        horizontalPadding: 8
+                    ) {
+                        model.runSmartAiRedactStudio()
+                    }
+                    .disabled(!model.hasStudioImageLoaded || model.isRunningSmartRedact)
+                    .opacity((model.hasStudioImageLoaded && !model.isRunningSmartRedact) ? 1.0 : 0.5)
                     FerroActionButton(title: "Auto-Redact Secrets", height: 26, horizontalPadding: 8) { model.autoRedactStudioSecrets() }
                         .disabled(!model.hasStudioImageLoaded)
                         .opacity(model.hasStudioImageLoaded ? 1.0 : 0.5)
@@ -297,7 +311,7 @@ struct ImageStudioScreen: View {
                         HStack(spacing: 6) {
                             FerroDropdown(
                                 selection: $model.studioExportFormat,
-                                options: ["PNG", ImageStudioRenderer.smallFormatDisplayLabel, "JPEG", "PDF"],
+                                options: ["PNG", "PNG (Optimized)", "WebP (Lossless)", "HEIC (Small)", "JPEG", "PDF"],
                                 label: { $0 },
                                 fullWidth: true
                             )
@@ -314,6 +328,59 @@ struct ImageStudioScreen: View {
                         Text("Window frame chrome").font(.system(size: 12)).foregroundStyle(theme.textPrimary)
                         Spacer()
                         FerroToggleSwitch(isOn: model.beautifier.windowChrome) { model.beautifier.windowChrome.toggle() }
+                    }
+
+                    HStack {
+                        Text("Smart redact faces").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        Spacer()
+                        FerroToggleSwitch(isOn: model.smartRedactIncludeFaces) { model.smartRedactIncludeFaces.toggle() }
+                    }
+
+                    if let selId = model.selectedAnnotationId,
+                       let selAnn = model.studioAnnotations.first(where: { $0.id == selId }) {
+                        Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Layer Style").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            HStack(spacing: 6) {
+                                ForEach(["#dc2626", "#f59e0b", "#10b981", "#3b82f6", "#e2e8f0"], id: \.self) { hex in
+                                    Button {
+                                        model.updateAnnotationStyle(id: selAnn.id, hexColor: hex, strokeColorHex: hex)
+                                    } label: {
+                                        Circle()
+                                            .fill(Color(ferroHex: hex))
+                                            .frame(width: 16, height: 16)
+                                            .overlay(Circle().strokeBorder(selAnn.hexColor == hex ? .white : .clear, lineWidth: 1.5))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Spacer()
+                                Text(String(format: "%.1fpt", selAnn.strokeWidth ?? 2.2))
+                                    .font(theme.monoFont(10))
+                                    .foregroundStyle(theme.textMuted)
+                            }
+                            if selAnn.kind == .magnifyLoupe {
+                                HStack(spacing: 4) {
+                                    Text("Zoom").font(.system(size: 11)).foregroundStyle(theme.textSecondary)
+                                    Spacer()
+                                    ForEach([1.5, 2.0, 3.0], id: \.self) { z in
+                                        FerroActionButton(title: String(format: "%.1f×", z), height: 22, horizontalPadding: 6) {
+                                            model.updateAnnotationStyle(id: selAnn.id, magnifyZoom: z)
+                                        }
+                                    }
+                                }
+                            }
+                            if selAnn.kind == .text {
+                                HStack(spacing: 4) {
+                                    Text("Font").font(.system(size: 11)).foregroundStyle(theme.textSecondary)
+                                    Spacer()
+                                    ForEach([12.0, 16.0, 20.0], id: \.self) { fs in
+                                        FerroActionButton(title: "\(Int(fs))pt", height: 22, horizontalPadding: 6) {
+                                            model.updateAnnotationStyle(id: selAnn.id, fontSize: fs)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if let textAnn = selectedTextAnnotation {
@@ -418,7 +485,9 @@ struct ImageStudioScreen: View {
         let loadedImg = activeVaultImage
         let targetAspect = StudioAspectRatio.from(displayLabel: model.studioAspectRatio).ratio
 
-        if let img = loadedImg {
+        if model.isShowingVisualDiff {
+            visualDiffCanvas(availableSize: availableSize)
+        } else if let img = loadedImg {
             let fitted = StudioViewportSizing.fittedCardSize(
                 mediaSize: img.size,
                 availableSize: availableSize,
@@ -523,6 +592,83 @@ struct ImageStudioScreen: View {
         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
     }
 
+    private func visualDiffCanvas(availableSize: CGSize) -> some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Text("Visual Diff")
+                    .font(theme.displayFont(14))
+                    .foregroundStyle(theme.textPrimary)
+                if let res = model.visualDiffResult {
+                    FerroStatusLabel(
+                        text: String(format: "%.2f%% diff · %d px", res.diffPercent, res.changedPixelCount),
+                        color: res.changedPixelCount == 0 ? theme.success : theme.warning
+                    )
+                }
+                Spacer()
+                FerroDropdown(
+                    selection: Binding<VisualDiffMode>(
+                        get: { model.visualDiffMode },
+                        set: { model.visualDiffMode = $0; model.refreshVisualDiff() }
+                    ),
+                    options: VisualDiffMode.allCases,
+                    label: { mode in
+                        switch mode {
+                        case .curtainSplit: return "Curtain Split"
+                        case .sideBySide: return "Side by Side"
+                        case .heatmapOverlay: return "Heatmap Overlay"
+                        }
+                    },
+                    minWidth: 130,
+                    height: 26
+                )
+                FerroActionButton(title: "Export Card", height: 26, horizontalPadding: 8) {
+                    model.exportVisualDiffCard()
+                }
+                FerroActionButton(title: "Close", height: 26, horizontalPadding: 8) {
+                    model.closeVisualDiff()
+                }
+            }
+            .padding(.horizontal, 14)
+
+            if let card = model.visualDiffComparisonImage {
+                Image(decorative: card, scale: 1.0)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: availableSize.width - 20, maxHeight: availableSize.height - 96)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            } else {
+                Text("Comparing captures…")
+                    .font(theme.monoFont(12))
+                    .foregroundStyle(theme.textMuted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            if model.visualDiffMode == .curtainSplit {
+                HStack(spacing: 10) {
+                    Text("Split")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.textSecondary)
+                    FerroSlider(
+                        value: Binding<Double>(
+                            get: { model.visualDiffSplitFraction },
+                            set: { model.visualDiffSplitFraction = $0; model.refreshVisualDiff() }
+                        ),
+                        in: 0.05...0.95
+                    )
+                    Text("\(Int((model.visualDiffSplitFraction * 100).rounded()))%")
+                        .font(theme.monoFont(11))
+                        .foregroundStyle(theme.textMuted)
+                }
+                .padding(.horizontal, 14)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: availableSize.width, maxHeight: availableSize.height)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+    }
+
     private var activeDrawKind: AnnotationKind? {
         switch model.activeStudioTool {
         case .arrow: return .arrow
@@ -531,6 +677,7 @@ struct ImageStudioScreen: View {
         case .text: return .text
         case .redact: return .blurRedact
         case .spotlight: return .spotlight
+        case .loupe: return .magnifyLoupe
         case .crop: return .crop
         case .select, .pin: return nil
         }
@@ -622,6 +769,23 @@ struct ImageStudioScreen: View {
             }
             .frame(width: size.width, height: size.height)
             .allowsHitTesting(false)
+        }
+
+        // Snap alignment guide lines rendered while dragging layers
+        ForEach(Array(model.activeSnapGuides.enumerated()), id: \.offset) { _, guide in
+            if guide.axis == .vertical {
+                Rectangle()
+                    .fill(theme.accent.opacity(0.85))
+                    .frame(width: 1, height: size.height)
+                    .position(x: CGFloat(guide.position) * size.width, y: size.height * 0.5)
+                    .allowsHitTesting(false)
+            } else {
+                Rectangle()
+                    .fill(theme.accent.opacity(0.85))
+                    .frame(width: size.width, height: 1)
+                    .position(x: size.width * 0.5, y: CGFloat(guide.position) * size.height)
+                    .allowsHitTesting(false)
+            }
         }
 
         ForEach(model.studioAnnotations) { ann in
@@ -730,9 +894,57 @@ struct ImageStudioScreen: View {
             }
             .overlay {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 4)
-                        .strokeBorder(theme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
-                        .padding(-3)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 4)
+                            .strokeBorder(theme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                            .padding(-3)
+                        let handleCoords: [(String, CGFloat, CGFloat)] = [
+                            ("tl", 0, 0),
+                            ("tr", 1, 0),
+                            ("bl", 0, 1),
+                            ("br", 1, 1),
+                        ]
+                        ForEach(handleCoords, id: \.0) { _, cx, cy in
+                            Circle()
+                                .fill(Color.white)
+                                .overlay(Circle().strokeBorder(theme.accent, lineWidth: 1.5))
+                                .frame(width: 8, height: 8)
+                                .offset(
+                                    x: (cx - 0.5) * (w + 6),
+                                    y: (cy - 0.5) * (h + 6)
+                                )
+                                .gesture(
+                                    DragGesture(minimumDistance: 1)
+                                        .onChanged { drag in
+                                            let pt = CGPoint(x: ann.x + Double(cx) * abs(ann.width), y: ann.y + Double(cy) * abs(ann.height))
+                                            let curRect = CGRect(x: ann.x, y: ann.y, width: abs(ann.width), height: abs(ann.height))
+                                            let handle = CanvasHandleHitTest.hitTest(point: pt, in: curRect, tolerance: 0.08) ?? .bottomRight
+                                            let dx = Double(drag.translation.width / max(1, size.width))
+                                            let dy = Double(drag.translation.height / max(1, size.height))
+                                            var next = curRect
+                                            switch handle {
+                                            case .topLeft:
+                                                next.origin.x += CGFloat(dx)
+                                                next.origin.y += CGFloat(dy)
+                                                next.size.width -= CGFloat(dx)
+                                                next.size.height -= CGFloat(dy)
+                                            case .topRight:
+                                                next.origin.y += CGFloat(dy)
+                                                next.size.width += CGFloat(dx)
+                                                next.size.height -= CGFloat(dy)
+                                            case .bottomLeft:
+                                                next.origin.x += CGFloat(dx)
+                                                next.size.width -= CGFloat(dx)
+                                                next.size.height += CGFloat(dy)
+                                            case .bottomRight:
+                                                next.size.width += CGFloat(dx)
+                                                next.size.height += CGFloat(dy)
+                                            }
+                                            model.resizeAnnotation(id: ann.id, rect: next)
+                                        }
+                                )
+                        }
+                    }
                 }
             }
             .position(
@@ -767,24 +979,37 @@ struct ImageStudioScreen: View {
                         }
                         guard let origin = dragInitialOrigin,
                               let idx = model.studioAnnotations.firstIndex(where: { $0.id == ann.id }) else { return }
-                        let nx = min(0.95, max(0.0, Double(origin.x) + Double(drag.translation.width / max(1, size.width))))
-                        let ny = min(0.95, max(0.0, Double(origin.y) + Double(drag.translation.height / max(1, size.height))))
+                        let rawNx = min(0.95, max(0.0, Double(origin.x) + Double(drag.translation.width / max(1, size.width))))
+                        let rawNy = min(0.95, max(0.0, Double(origin.y) + Double(drag.translation.height / max(1, size.height))))
                         let current = model.studioAnnotations[idx]
+                        let siblings = model.studioAnnotations
+                            .filter { $0.id != current.id }
+                            .map { CGRect(x: $0.x, y: $0.y, width: abs($0.width), height: abs($0.height)) }
+                        let snapped = CanvasSnapEngine.snap(
+                            rect: CGRect(x: rawNx, y: rawNy, width: abs(current.width), height: abs(current.height)),
+                            siblings: siblings
+                        )
+                        model.activeSnapGuides = snapped.guides
                         model.studioAnnotations[idx] = VectorAnnotation(
                             id: current.id,
                             kind: current.kind,
-                            x: nx,
-                            y: ny,
+                            x: Double(snapped.rect.origin.x),
+                            y: Double(snapped.rect.origin.y),
                             width: current.width,
                             height: current.height,
                             text: current.text,
-                            hexColor: current.hexColor
+                            hexColor: current.hexColor,
+                            strokeColorHex: current.strokeColorHex,
+                            strokeWidth: current.strokeWidth,
+                            fontSize: current.fontSize,
+                            magnifyZoom: current.magnifyZoom
                         )
                     }
                     .onEnded { _ in
                         draggingAnnotationId = nil
                         dragInitialOrigin = nil
                         hasPushedDragUndo = false
+                        model.activeSnapGuides = []
                     }
             )
         }
@@ -1210,14 +1435,22 @@ struct VideoStudioScreen: View {
                     FerroActionButton(title: "Reframe 9:16", height: 26) { model.reframeVideoVertical() }
                         .disabled(model.activeVideoURL == nil)
                         .opacity(model.activeVideoURL == nil ? 0.5 : 1.0)
-                    FerroActionButton(title: "Build SOP", height: 26) {
-                        model.runOfflineAiHelper(mode: "sop")
-                        model.navigate("ai_studio")
+                    FerroActionButton(title: "SOP", height: 26, horizontalPadding: 8) {
+                        model.generateWorkflowDoc(format: .sopGuide)
                     }
-                    FerroActionButton(title: "Generate Captions", height: 26) { model.generateCaptions() }
+                    .disabled(model.isGeneratingWorkflowDoc)
+                    FerroActionButton(title: "PR Doc", height: 26, horizontalPadding: 8) {
+                        model.generateWorkflowDoc(format: .prWalkthrough)
+                    }
+                    .disabled(model.isGeneratingWorkflowDoc)
+                    FerroActionButton(title: "Bug Ticket", height: 26, horizontalPadding: 8) {
+                        model.generateWorkflowDoc(format: .bugTicket)
+                    }
+                    .disabled(model.isGeneratingWorkflowDoc)
+                    FerroActionButton(title: "Captions", height: 26, horizontalPadding: 8) { model.generateCaptions() }
                         .disabled(model.activeVideoURL == nil)
                         .opacity(model.activeVideoURL == nil ? 0.5 : 1.0)
-                    FerroActionButton(title: "Remove Silence", height: 26) { model.removeSilence() }
+                    FerroActionButton(title: "Remove Silence", height: 26, horizontalPadding: 8) { model.removeSilence() }
                         .disabled(model.activeVideoURL == nil)
                         .opacity(model.activeVideoURL == nil ? 0.5 : 1.0)
                 }
@@ -1294,6 +1527,14 @@ struct VideoStudioScreen: View {
                                             }
                                         )
                                         .frame(width: fitted.mediaSize.width, height: fitted.mediaSize.height)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture(coordinateSpace: .local) { pt in
+                                            guard fitted.mediaSize.width > 1, fitted.mediaSize.height > 1 else { return }
+                                            model.addVideoZoomKeyframeAtPoint(
+                                                normX: Double(pt.x / fitted.mediaSize.width),
+                                                normY: Double(pt.y / fitted.mediaSize.height)
+                                            )
+                                        }
                                     }
                                     .background(Color(ferroHex: "#10151f"))
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -1472,6 +1713,42 @@ struct VideoStudioScreen: View {
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                     VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Window Lock")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(theme.textSecondary)
+                            Spacer()
+                            FerroDropdown(
+                                selection: Binding<Int>(
+                                    get: { model.lockedWindowID ?? 0 },
+                                    set: { model.lockedWindowID = $0 == 0 ? nil : $0 }
+                                ),
+                                options: [0] + model.availableWindows.map(\.id),
+                                label: { id in
+                                    if id == 0 { return "Full Display" }
+                                    return model.availableWindows.first { $0.id == id }.map { "\($0.ownerName)" } ?? "Win \(id)"
+                                },
+                                minWidth: 120,
+                                height: 24
+                            )
+                            .onAppear { model.refreshAvailableWindows() }
+                        }
+                        if model.lockedWindowID != nil {
+                            HStack {
+                                Text("Follow across displays")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(theme.textPrimary)
+                                Spacer()
+                                FerroToggleSwitch(isOn: model.followWindowAcrossDisplays) {
+                                    model.followWindowAcrossDisplays.toggle()
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: 6) {
                         Text("Live Privacy")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(theme.textSecondary)
@@ -1484,6 +1761,46 @@ struct VideoStudioScreen: View {
                                 Spacer()
                                 FerroToggleSwitch(isOn: rule.enabled) {
                                     model.toggleLivePrivacyRule(id: rule.id)
+                                }
+                            }
+                        }
+                    }
+
+                    if !model.videoCaptions.isEmpty {
+                        Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Captions (\(model.videoCaptions.count))")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(theme.textSecondary)
+                                Spacer()
+                                FerroActionButton(title: "+ Cue", height: 22, horizontalPadding: 6) {
+                                    let start = model.videoPlayheadFraction * activeDurationSec
+                                    model.insertCaptionCue(startSec: start, endSec: start + 2.0, text: "New caption")
+                                }
+                            }
+                            ForEach(model.videoCaptions.prefix(3), id: \.index) { cue in
+                                HStack(spacing: 4) {
+                                    TextField("Caption…", text: Binding(
+                                        get: { cue.text },
+                                        set: { model.updateCaptionCue(index: cue.index, text: $0) }
+                                    ))
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .padding(.horizontal, 6)
+                                    .frame(height: 22)
+                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                                    Button {
+                                        model.deleteCaptionCue(index: cue.index)
+                                    } label: {
+                                        Text("×")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(theme.textMuted)
+                                            .frame(width: 18, height: 22)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -1599,6 +1916,19 @@ struct VideoStudioScreen: View {
                                 .contextMenu {
                                     Button(seg.isMuted ? "Unmute Segment" : "Mute Segment") {
                                         model.toggleTimelineSegmentMute(id: seg.id)
+                                    }
+                                    Menu("Segment Speed") {
+                                        ForEach([0.5, 1.0, 1.5, 2.0, 4.0], id: \.self) { spd in
+                                            Button(String(format: "%.1f×", spd)) {
+                                                model.setTimelineSegmentSpeed(id: seg.id, speed: spd)
+                                            }
+                                        }
+                                    }
+                                    Button("Trim +0.5s Start") {
+                                        model.trimTimelineSegment(id: seg.id, trimStartOffsetSec: seg.trimStartOffsetSec + 0.5, trimEndOffsetSec: seg.trimEndOffsetSec)
+                                    }
+                                    Button("Trim −0.5s End") {
+                                        model.trimTimelineSegment(id: seg.id, trimStartOffsetSec: seg.trimStartOffsetSec, trimEndOffsetSec: seg.trimEndOffsetSec + 0.5)
                                     }
                                     Button("Delete Segment", role: .destructive) {
                                         model.removeTimelineSegment(id: seg.id)
@@ -1848,6 +2178,7 @@ struct AiStudioScreen: View {
                 Rectangle().fill(theme.borderSubtle).frame(height: 1)
                 VStack(spacing: 8) {
                     HStack(spacing: 8) {
+                        FerroActionButton(title: "Ask AI: Last 30s", height: 26) { model.askAiAboutLastReplay() }
                         FerroActionButton(title: "Bug Report", height: 26) { model.runOfflineAiHelper(mode: "bug") }
                         FerroActionButton(title: "Design X-Ray", height: 26) { model.runOfflineAiHelper(mode: "xray") }
                         FerroActionButton(title: "Stacktrace Pack", height: 26) { model.runOfflineAiHelper(mode: "stack") }
