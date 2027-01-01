@@ -38,10 +38,10 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         _settings = _settingsStore.Load();
 
-        _captureHubView = new CaptureHubView(_captureEngine, _vaultStore, _clipboard, () => _settings, HandleCaptureCreated, HandleRecordingCreated, ShowScreen);
+        _captureHubView = new CaptureHubView(_captureEngine, _vaultStore, _clipboard, () => _settings, HandleCaptureCreated, HandleRecordingCreated, InspectCapture);
         _imageStudioView = new ImageStudioView(_captureEngine, _clipboard);
         _videoStudioView = new VideoStudioView(_captureEngine, _clipboard, () => _settings);
-        _vaultView = new VaultView(_vaultStore, OpenActivatedFile, () => ShowScreen("capture_hub"));
+        _vaultView = new VaultView(this, _vaultStore, _captureEngine, _clipboard, OpenActivatedFile, OpenBrief);
         _pipelinesView = new PipelinesView(_pipelineStore);
         _aiStudioView = new AiStudioView(_captureEngine);
         _settingsView = new SettingsView(
@@ -73,22 +73,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void InspectCapture(VaultEntry item)
+    {
+        ShowScreen("vault");
+        _vaultView.Inspect(item);
+    }
+
+    private void OpenBrief(VaultBrief brief)
+    {
+        _aiStudioView.LoadBrief(brief);
+        ShowScreen("ai_studio");
+    }
+
     private void HandleCaptureCreated(WindowsCaptureArtifact artifact)
     {
-        var entry = new VaultEntry
-        {
-            Id = Guid.NewGuid().ToString("N")[..12],
-            FileName = Path.GetFileName(artifact.FilePath),
-            FilePath = artifact.FilePath,
-            Kind = artifact.Mode == WindowsCaptureMode.OcrDirect ? "ocr" : "image",
-            CreatedAtIso = artifact.CreatedAtIso,
-            ByteCount = artifact.ByteCount,
-            Width = artifact.Width,
-            Height = artifact.Height,
-            OcrText = artifact.ExtractedText,
-            ProviderId = _settings.DefaultProviderId,
-        };
-        _vaultStore.Upsert(entry);
+        _vaultStore.Register(artifact);
         _vaultView.Refresh();
 
         if (_settings.OpenInEditorAfterCapture)
@@ -100,18 +99,7 @@ public sealed partial class MainWindow : Window
 
     private void HandleRecordingCreated(WindowsRecordingSummary summary)
     {
-        var entry = new VaultEntry
-        {
-            Id = Guid.NewGuid().ToString("N")[..12],
-            FileName = Path.GetFileName(summary.FilePath),
-            FilePath = summary.FilePath,
-            Kind = "video",
-            CreatedAtIso = DateTimeOffset.UtcNow.ToString("O"),
-            ByteCount = summary.ByteCount,
-            DurationSeconds = summary.DurationSeconds,
-            ProviderId = _settings.DefaultProviderId,
-        };
-        _vaultStore.Upsert(entry);
+        _vaultStore.Register(summary);
         _vaultView.Refresh();
 
         if (_settings.AutoCopyVideoToClipboard && File.Exists(summary.FilePath))
@@ -205,7 +193,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "vault":
                 SubBarTitle.Text = "Vault";
-                SubBarSubtitle.Text = "Local index of real captures and recordings";
+                SubBarSubtitle.Text = "Select captures to inspect, compare or share a brief";
                 _vaultView.Refresh();
                 WorkspaceContent.Content = _vaultView;
                 break;

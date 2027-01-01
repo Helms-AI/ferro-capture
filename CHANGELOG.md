@@ -3,6 +3,21 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
+## [0.5.0] - 2027-01-01
+
+### Added
+- Select captures in order, inspect their text, edit titles, notes and sessions, protect keepers and prepare a redacted Markdown brief on macOS, Linux and Windows.
+- On macOS, browse in list or grid view, save drafts with their sources, save filters, compare chosen screenshots, search timestamped recording captions and review cleanup candidates. Open a saved capture from the Quick Shelf or ask AI about it directly.
+- Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.
+
+### Changed
+- Vault reads through MCP require a time-limited selection. Every local client of the same server can read the approved excerpts for up to 30 minutes. Editing a source or revoking access invalidates the selection. Existing automations that relied on unrestricted Vault reads need a grant.
+- macOS migrates the legacy catalog to SQLite on first open and retains the JSON file as a backup. Use the updated app and CLI together. Older versions cannot see new writes.
+
+### Fixed
+- AI uses the attached captures even when more recent items exist. A missing or changed source requires reselection.
+- Concurrent edits no longer overwrite the full catalog. A failed Trash move on macOS preserves the file and its entry. Linked imports and protected captures stay out of cleanup.
+
 ## [0.4.2] - 2027-01-01
 
 ### Fixed

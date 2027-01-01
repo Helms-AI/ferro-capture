@@ -251,303 +251,127 @@ struct CaptureHubScreen: View {
 struct VaultScreen: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroCaptureAppModel
-    @State private var pendingDeleteEntry: VaultEntry?
-    @State private var showRetentionSheet: Bool = false
 
     var body: some View {
-        let entries = model.filteredVaultEntries()
-        let providerOptions = ["All providers"] + model.providers.map(\.displayName)
-
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                TextField("Search captures, apps, or OCR text…", text: $model.vaultQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.textPrimary)
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: 240, minHeight: 28, maxHeight: 28)
-                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-
-                FerroDropdown(
-                    selection: $model.vaultTypeFilter,
-                    options: ["All types", "PNG", "MP4", "GIF", "OCR"],
-                    label: { $0 },
-                    minWidth: 100,
-                    height: 28
-                )
-
-                FerroDropdown(
-                    selection: $model.vaultProviderFilter,
-                    options: providerOptions,
-                    label: { $0 },
-                    minWidth: 118,
-                    height: 28
-                )
-
-                FerroActionButton(
-                    title: model.vaultSemanticSearchEnabled ? "Semantic On" : "Semantic",
-                    height: 28,
-                    horizontalPadding: 8
-                ) {
-                    model.vaultSemanticSearchEnabled.toggle()
+        VaultLibrary(model: model, state: model.workspace)
+            .task {
+                model.workspace.loadViews(in: URL(fileURLWithPath: model.localVaultPath))
+                while !Task.isCancelled {
+                    model.refreshLibrary()
+                    do { try await Task.sleep(for: .seconds(2)) } catch { break }
                 }
-
-                FerroActionButton(title: "Duplicates", height: 28, horizontalPadding: 8) {
-                    model.findVaultDuplicates()
-                }
-
-                FerroActionButton(title: "Retention", height: 28, horizontalPadding: 8) {
-                    model.previewRetentionPlan()
-                    showRetentionSheet = true
-                }
-
-                Spacer(minLength: 4)
-
-                FerroStatusLabel(
-                    text: "\(entries.count) local · \(model.pendingUploadsCount) queued",
-                    color: model.pendingUploadsCount > 0 ? theme.warning : theme.success
-                )
             }
-            .padding(.horizontal, 24)
-            .frame(height: 44)
-            .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
-
-            if model.isShowingDuplicates {
-                HStack(spacing: 10) {
-                    Text(model.duplicateClusters.isEmpty
-                         ? "No near-duplicate captures detected (dHash <= 6)."
-                         : "Found \(model.duplicateClusters.count) duplicate cluster(s) (\(model.duplicateClusters.reduce(0) { $0 + $1.memberIds.count }) items).")
-                        .font(theme.monoFont(11))
-                        .foregroundStyle(theme.textPrimary)
-                    Spacer()
-                    FerroActionButton(title: "Dismiss", height: 24, horizontalPadding: 8) {
-                        model.isShowingDuplicates = false
-                    }
+            .task(id: model.workspace.filter) {
+                if !model.workspace.filter.query.isEmpty {
+                    do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 8)
-                .background(theme.elevated.opacity(0.65))
-                .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+                await model.refreshVaultResults()
             }
+            .task(id: model.workspace.catalogVersion) { await model.refreshVaultResults() }
+    }
+}
 
-            if showRetentionSheet, let plan = model.retentionPlan {
-                HStack(spacing: 10) {
-                    Text("Retention dry-run: \(plan.candidates.count) candidate(s), \(plan.protectedCount) pinned/tagged protected, \(CaptureEngine.formatByteCount(Int(plan.reclaimableBytes))) reclaimable.")
-                        .font(theme.monoFont(11))
-                        .foregroundStyle(theme.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    FerroActionButton(title: "Apply Retention", height: 24, horizontalPadding: 8) {
-                        model.applyRetentionPlan()
-                        showRetentionSheet = false
-                    }
-                    .disabled(plan.candidates.isEmpty)
-                    .opacity(plan.candidates.isEmpty ? 0.5 : 1.0)
-                    FerroActionButton(title: "Close", height: 24, horizontalPadding: 8) {
-                        showRetentionSheet = false
-                    }
-                }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 8)
-                .background(theme.surface)
-                .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+struct VaultResultCell: View {
+    @Environment(\.uiTheme) private var theme
+    let hit: VaultHit
+    @Bindable var model: FerroCaptureAppModel
+    @Bindable var state: VaultWorkspace
+    let grid: Bool
+    @State private var available: Bool?
+    @State private var requestDelete = false
+
+    private var entry: VaultEntry { hit.entry }
+    private var selected: Bool { state.selected.contains(hit.id) }
+    private var detail: String {
+        let kind = switch entry.mediaType {
+        case .image: "Image"
+        case .video: "Video"
+        case .ocr: "Text capture"
+        case .gif: "GIF"
+        }
+        let date = entry.vaultDate.formatted(date: .abbreviated, time: .shortened)
+        let detail = entry.friendlyTitle.hasSuffix(" · \(entry.appName)") ? date : "\(entry.appName) · \(date)"
+        if grid { return "\(entry.appName) · \(entry.vaultDate.formatted(date: .omitted, time: .standard))" }
+        return "\(kind) · \(detail)"
+    }
+
+    private var thumbnail: some View {
+        AsyncVaultThumbnailView(entry: entry)
+            .frame(width: grid ? nil : 94, height: grid ? 118 : 58)
+            .frame(maxWidth: grid ? .infinity : 94)
+            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+            .accessibilityHidden(true)
+    }
+
+    private var labels: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                if entry.isKept { Image(systemName: "bookmark.fill").accessibilityLabel("Kept") }
+                Text(entry.friendlyTitle).font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1).truncationMode(.middle)
             }
+            Text(detail).font(.system(size: 11.5)).foregroundStyle(theme.textSecondary)
+                .lineLimit(1).truncationMode(.middle)
+            if available == false {
+                Text("File unavailable").font(.caption).foregroundStyle(theme.warning)
+            } else if state.processing.contains(entry.id) {
+                Text("Reading text…").font(.caption).foregroundStyle(theme.textSecondary)
+            } else if !hit.reason.isEmpty {
+                Text(hit.reason).font(.system(size: 12)).foregroundStyle(theme.textSecondary).lineLimit(1).help(hit.reason)
+            } else if let name = entry.sessionName {
+                Text(name).font(.caption).foregroundStyle(theme.textSecondary).lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-            if entries.isEmpty {
-                VStack(spacing: 10) {
-                    Text("No Matching Captures")
-                        .font(theme.displayFont(16))
-                        .foregroundStyle(theme.textPrimary)
-                    Text("Take a capture or clear your search/filter to view items in your offline Local Vault.")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(theme.textSecondary)
+    private var selection: some View {
+        Toggle("Select \(entry.title)", isOn: Binding(get: { selected }, set: { _ in state.toggle(hit.id) }))
+            .toggleStyle(.checkbox).labelsHidden().accessibilityLabel("Select \(entry.title)")
+    }
+
+    var body: some View {
+        Group {
+            if grid {
+                VStack(alignment: .leading, spacing: 10) {
+                    thumbnail
+                    HStack { selection; labels }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 296), spacing: 12)], spacing: 12) {
-                        ForEach(entries) { entry in
-                            vaultCard(entry)
-                        }
-                    }
-                    .padding(24)
-                }
-            }
-
-            if let activePipe = model.pipelines.first(where: \.enabled) ?? model.pipelines.first {
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 10) {
-                            Text("Active Pipeline: \(activePipe.name)")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(theme.textPrimary)
-                            FerroStatusLabel(
-                                text: activePipe.enabled ? "Enabled" : "Paused",
-                                color: activePipe.enabled ? theme.success : theme.textMuted
-                            )
-                            Spacer()
-                            FerroActionButton(title: "Run Now", height: 26) {
-                                model.runPipeline(activePipe)
-                            }
-                            FerroActionButton(title: "Configure Steps", height: 26) {
-                                model.navigate("pipelines")
-                            }
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(Array(activePipe.steps.enumerated()), id: \.offset) { idx, step in
-                                    if idx > 0 {
-                                        Text("→").foregroundStyle(theme.textMuted).font(.system(size: 11))
-                                    }
-                                    Text("\(idx + 1). \(step)")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(theme.textPrimary)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
-                                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(idx == 0 ? theme.accent : theme.borderSubtle, lineWidth: 1))
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                .padding(.horizontal, 24)
-                .padding(.bottom, 16)
+                HStack(spacing: 12) { selection; thumbnail; labels }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .confirmationDialog(
-            pendingDeleteEntry.map { "Delete \"\($0.fileName)\"?" } ?? "Delete Capture?",
-            isPresented: Binding(
-                get: { pendingDeleteEntry != nil },
-                set: { if !$0 { pendingDeleteEntry = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let target = pendingDeleteEntry {
-                Button("Delete & Move to Trash", role: .destructive) {
-                    model.deleteVaultEntry(target, deleteFile: true)
-                    pendingDeleteEntry = nil
-                }
-                Button("Remove from Vault Only") {
-                    model.deleteVaultEntry(target, deleteFile: false)
-                    pendingDeleteEntry = nil
-                }
-            }
-            Button("Cancel", role: .cancel) {
-                pendingDeleteEntry = nil
-            }
-        } message: {
-            Text("Choose whether to move the file on disk to Trash or only remove it from the Vault index.")
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .foregroundStyle(theme.textPrimary)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(selected ? theme.elevated : theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(selected ? theme.borderStrong : theme.borderSubtle))
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { state.select(hit.id); state.showFullPreview = available == true }
+        .onTapGesture {
+            if NSEvent.modifierFlags.contains(.command) { state.toggle(hit.id) } else { state.select(hit.id) }
         }
-    }
-
-    private func vaultCard(_ entry: VaultEntry) -> some View {
-        let dims = entry.width > 0 && entry.height > 0 ? "\(entry.width) × \(entry.height)" : "Auto"
-        let kb = max(1, entry.byteCount / 1024)
-        let sizeText = kb >= 1024 ? String(format: "%.1f MB", Double(kb) / 1024.0) : "\(kb) KB"
-        let providerLabel = entry.providerId == .local ? "Local Only" : (model.providers.first { $0.id == entry.providerId }?.displayName ?? entry.providerId.rawValue)
-        let isPlayable = entry.mediaType == .video || entry.mediaType == .gif
-
-        return VStack(spacing: 0) {
-            ZStack(alignment: .bottomLeading) {
-                vaultThumbnail(entry, isPlayable: isPlayable)
-                    .frame(height: 132)
-                    .clipped()
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.76), .black.opacity(0.94)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
-
-                Text("\(dims) · \(sizeText)")
-                    .font(theme.monoFont(10.5))
-                    .foregroundStyle(.white.opacity(0.94))
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 7)
+        .contextMenu {
+            if available == true {
+                Button("Open in Studio") { model.openEntryInStudio(entry) }
+                Button("Reveal in Finder") { model.revealVaultEntry(entry) }
+                Button("Copy path") { model.copyVaultPath(entry) }
             }
-            .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(entry.fileName)
-                    .font(theme.monoFont(11.5))
-                    .foregroundStyle(theme.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                HStack {
-                    FerroStatusLabel(
-                        text: providerLabel,
-                        color: entry.providerId == .local ? theme.textMuted : theme.success
-                    )
-                    Spacer()
-                    FerroCategoryTag(label: entry.mediaType.rawValue.uppercased())
-                }
-
-                HStack(spacing: 6) {
-                    FerroActionButton(title: "Edit", height: 24, horizontalPadding: 8) {
-                        model.openEntryInStudio(entry)
-                    }
-                    if entry.mediaType == .image {
-                        FerroActionButton(title: "Diff", height: 24, horizontalPadding: 7) {
-                            model.openVisualDiffWithPrevious(for: entry)
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    if entry.mediaType == .ocr {
-                        FerroActionButton(title: "Copy Text", height: 24, horizontalPadding: 8) {
-                            model.copyVaultEntryText(entry)
-                        }
-                    } else {
-                        FerroActionButton(title: "Pin", height: 24, horizontalPadding: 8) {
-                            model.pinVaultEntry(entry)
-                        }
-                    }
-                    FerroActionButton(title: "Copy Link", height: 24, horizontalPadding: 8) {
-                        model.copyVaultEntryLink(entry)
-                    }
-                    VaultUploadButton(entry: entry, model: model)
-                    VaultMoreMenuButton(
-                        entry: entry,
-                        onReveal: { model.revealVaultEntry(entry) },
-                        onRequestDelete: { pendingDeleteEntry = entry }
-                    )
-                }
-                .padding(.top, 2)
+            if !entry.ocrText.isEmpty { Button("Copy text") { model.copyVaultEntryText(entry) } }
+            Button("Ask AI") { state.select(entry.id); model.askVault([entry]) }
+            Divider()
+            Button("Delete…", role: .destructive) { requestDelete = true }
+        }
+        .confirmationDialog("Remove \(entry.title)?", isPresented: $requestDelete, titleVisibility: .visible) {
+            Button("Remove from Vault only") { model.deleteVaultEntry(entry, deleteFile: false) }
+            if available == true && !entry.isLinked && !entry.isKept {
+                Button("Move to Trash", role: .destructive) { model.deleteVaultEntry(entry) }
             }
-            .padding(12)
+            Button("Cancel", role: .cancel) {}
         }
-        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-        .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+        .task(id: entry.revision) { available = entry.availableURL != nil }
     }
 
-    @ViewBuilder
-    private func vaultThumbnail(_ entry: VaultEntry, isPlayable: Bool) -> some View {
-        AsyncVaultThumbnailView(
-            entry: entry,
-            isPlayable: isPlayable,
-            gradientColors: thumbnailGradient(for: entry.mediaType),
-            accentColor: theme.accent
-        )
-    }
-
-    private func thumbnailGradient(for mediaType: MediaType) -> [Color] {
-        switch mediaType {
-        case .image: return [Color(ferroHex: "#1c2434"), Color(ferroHex: "#3a1b24")]
-        case .video: return [Color(ferroHex: "#141d31"), Color(ferroHex: "#1f2e4c")]
-        case .gif: return [Color(ferroHex: "#20172d"), Color(ferroHex: "#151926")]
-        case .ocr: return [Color(ferroHex: "#172722"), Color(ferroHex: "#131924")]
-        }
-    }
 }
 
 struct PipelinesScreen: View {
@@ -1100,9 +924,7 @@ final class VaultThumbnailCache: @unchecked Sendable {
 
 private struct AsyncVaultThumbnailView: View {
     let entry: VaultEntry
-    let isPlayable: Bool
-    let gradientColors: [Color]
-    let accentColor: Color
+    @Environment(\.uiTheme) private var theme
 
     @State private var loadedCGImage: CGImage?
 
@@ -1114,32 +936,14 @@ private struct AsyncVaultThumbnailView: View {
                     .scaledToFill()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                LinearGradient(
-                    colors: gradientColors,
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                VStack(alignment: .leading, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.18)).frame(width: 110, height: 5)
-                    RoundedRectangle(cornerRadius: 2).fill(accentColor.opacity(0.55)).frame(width: 155, height: 4)
-                    HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.12), lineWidth: 1).frame(height: 28)
-                        RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.12), lineWidth: 1).frame(height: 28)
-                    }
-                    Spacer()
-                }
-                .padding(14)
+                theme.elevated
+                Image(systemName: entry.availableURL == nil ? "doc.questionmark" : entry.mediaType == .video ? "film" : "photo")
+                    .font(.title2).foregroundStyle(theme.textMuted)
             }
-            if isPlayable {
-                Circle()
-                    .fill(Color.black.opacity(0.62))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
-                    .frame(width: 34, height: 34)
-                    .overlay(Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.white))
-            }
+
         }
         .task(id: entry.filePath ?? entry.id) {
-            guard let path = entry.filePath else {
+            guard let path = entry.availableURL?.path else {
                 loadedCGImage = nil
                 return
             }
@@ -1151,157 +955,6 @@ private struct AsyncVaultThumbnailView: View {
             if !Task.isCancelled {
                 loadedCGImage = generated
             }
-        }
-    }
-}
-
-private struct VaultMoreMenuButton: View {
-    @Environment(\.uiTheme) private var theme
-    let entry: VaultEntry
-    let onReveal: () -> Void
-    let onRequestDelete: () -> Void
-    @State private var isOpen = false
-
-    var body: some View {
-        Button {
-            isOpen.toggle()
-        } label: {
-            Text("⋯")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(theme.textPrimary)
-                .frame(width: 24, height: 24)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
-                .overlay(
-                    RoundedRectangle(cornerRadius: theme.radiusSm)
-                        .strokeBorder(isOpen ? theme.borderStrong : theme.borderSubtle, lineWidth: 1)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("More actions for \(entry.fileName)")
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                Button {
-                    isOpen = false
-                    onReveal()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.textSecondary)
-                        Text("Reveal in Finder")
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.textPrimary)
-                        Spacer(minLength: 8)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(minWidth: 156, minHeight: 26, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                Rectangle().fill(theme.borderSubtle).frame(height: 1).padding(.vertical, 2)
-
-                Button {
-                    isOpen = false
-                    onRequestDelete()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.danger)
-                        Text("Delete…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.danger)
-                        Spacer(minLength: 8)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(minWidth: 156, minHeight: 26, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(6)
-            .background(theme.surface)
-        }
-    }
-}
-
-private struct VaultUploadButton: View {
-    @Environment(\.uiTheme) private var theme
-    let entry: VaultEntry
-    @Bindable var model: FerroCaptureAppModel
-    @State private var isOpen = false
-
-    var body: some View {
-        Button {
-            isOpen.toggle()
-        } label: {
-            HStack(spacing: 3) {
-                Text("Upload")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(theme.textPrimary)
-                    .lineLimit(1)
-                Text("▾")
-                    .font(.system(size: 9))
-                    .foregroundStyle(theme.textMuted)
-            }
-            .padding(.horizontal, 7)
-            .frame(height: 24)
-            .fixedSize(horizontal: true, vertical: false)
-            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
-            .overlay(
-                RoundedRectangle(cornerRadius: theme.radiusSm)
-                    .strokeBorder(isOpen ? theme.borderStrong : theme.borderSubtle, lineWidth: 1)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Upload Destination")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(theme.textMuted)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-
-                ForEach(model.providers.filter { $0.id != .local }) { provider in
-                    let isComingSoon = model.isProviderComingSoon(provider.id)
-                    Button {
-                        model.uploadVaultEntry(entry, to: provider.id)
-                        isOpen = false
-                    } label: {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(model.connectedProviders.contains(provider.id) ? theme.success : theme.textMuted)
-                                .frame(width: 6, height: 6)
-                            Text(provider.displayName)
-                                .font(.system(size: 12))
-                                .foregroundStyle(theme.textPrimary)
-                                .lineLimit(1)
-                            Spacer(minLength: 10)
-                            if isComingSoon {
-                                Text("Coming Soon")
-                                    .font(theme.monoFont(9.5))
-                                    .foregroundStyle(theme.textMuted)
-                            } else if provider.id == model.defaultProvider {
-                                Text("Default")
-                                    .font(theme.monoFont(9.5))
-                                    .foregroundStyle(theme.accent)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(minWidth: 170, minHeight: 26, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(.clear))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isComingSoon)
-                    .opacity(isComingSoon ? 0.55 : 1.0)
-                }
-            }
-            .padding(6)
-            .background(theme.surface)
         }
     }
 }

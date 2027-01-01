@@ -1010,22 +1010,37 @@ public struct RecordingResult: Codable, Sendable, Equatable {
 
 // MARK: - Internal Hardware VideoToolbox MP4 Writer (Replay Export)
 
+/// AVAssetWriter opens its file asynchronously, so two writers can pass a
+/// preflight check for the same path. Write privately and publish once finished.
+private struct RecordingOutput: Sendable {
+    let requested: URL
+    let working: URL
+
+    init(requested: URL) throws {
+        self.requested = requested
+        let folder = requested.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        working = folder.appendingPathComponent(".capture-" + UUID().uuidString)
+            .appendingPathExtension(requested.pathExtension)
+    }
+
+    func publish() throws -> URL {
+        try LocalVaultStore.publishMedia(working, to: requested)
+    }
+}
+
 private enum VideoFrameWriter {
     static func writeMP4(
         frames: [ReplayFrameSlot],
-        to outputURL: URL,
+        to requestedURL: URL,
         width: Int,
         height: Int,
         fps: Int,
         codec: VideoCodec
     ) async throws -> RecordingResult {
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try FileManager.default.removeItem(at: outputURL)
-        }
-        let parentDir = outputURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
-
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: codec.avFileType)
+        let output = try RecordingOutput(requested: requestedURL)
+        let writer = try AVAssetWriter(outputURL: output.working, fileType: codec.avFileType)
+        defer { try? FileManager.default.removeItem(at: output.working) }
         let cfg = RecorderConfig(
             width: width,
             height: height,
@@ -1089,6 +1104,7 @@ private enum VideoFrameWriter {
             throw RecorderError.writerSetupFailed(error.localizedDescription)
         }
 
+        let outputURL = try output.publish()
         let attrs = try FileManager.default.attributesOfItem(atPath: outputURL.path)
         let bytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
         let duration = max(frameInterval, lastTimestampSec + frameInterval)
@@ -1492,6 +1508,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         var pauseStartedAt: Date?
         var accumulatedPauseSec: Double = 0
         var outputURL: URL?
+        var pendingOutput: RecordingOutput?
         var config: RecorderConfig = RecorderConfig()
         var replayWindow: RollingReplayWindow = .sec60
         var stream: SCStream?
@@ -1583,7 +1600,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
                 max(0, now.timeIntervalSince($0) - state.accumulatedPauseSec - currentPause)
             } ?? 0
             let bytes: Int64
-            if let path = state.outputURL?.path,
+            if let path = (state.pendingOutput?.working ?? state.outputURL)?.path,
                let attrs = try? FileManager.default.attributesOfItem(atPath: path),
                let size = attrs[.size] as? NSNumber {
                 bytes = size.int64Value
@@ -1753,12 +1770,12 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         }
         let parent = outputURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        try encoded.data.write(to: outputURL, options: .atomic)
+        try encoded.data.write(to: outputURL, options: .withoutOverwriting)
         return encoded
     }
 
     /// Starts hardware VideoToolbox H.264/HEVC recording with separate System Audio & Microphone tracks.
-    public func startRecording(config: RecorderConfig, outputURL: URL) async throws -> RecordingStatus {
+    public func startRecording(config: RecorderConfig, outputURL requestedURL: URL) async throws -> RecordingStatus {
         guard CaptureEngine.hasScreenRecordingPermission() else {
             throw RecorderError.permissionDenied
         }
@@ -1773,11 +1790,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         let validated = config.validated()
         setReplayWindow(validated.replayWindow)
 
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try FileManager.default.removeItem(atPath: outputURL.path)
-        }
-        let parentDir = outputURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let output = try RecordingOutput(requested: requestedURL)
 
         let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let filter: SCContentFilter
@@ -1810,7 +1823,9 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             }
         }
 
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: validated.resolvedCodec.avFileType)
+        let writer = try AVAssetWriter(outputURL: output.working, fileType: validated.resolvedCodec.avFileType)
+        var started = false
+        defer { if !started { try? FileManager.default.removeItem(at: output.working) } }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: validated.videoCompressionSettings())
         videoInput.expectsMediaDataInRealTime = true
         guard writer.canAdd(videoInput) else {
@@ -1864,6 +1879,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         }
 
         try await scStream.startCapture()
+        started = true
         let startDate = Date()
         cursorTelemetry.clear()
         cursorRecorder.start(referenceDate: startDate)
@@ -1876,41 +1892,26 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             state.startedAt = startDate
             state.pauseStartedAt = nil
             state.accumulatedPauseSec = 0
-            state.outputURL = outputURL
+            state.outputURL = requestedURL
+            state.pendingOutput = output
             state.config = validated
         }
         return status()
     }
 
     public func stop() async -> RecordingStatus {
-        _ = cursorRecorder.stop()
-        let snapshot = lock.withLock { state -> (SCStream?, StreamWriterBridge?) in
-            let s = state.stream
-            let b = state.bridge
-            state.stream = nil
-            state.bridge = nil
-            state.active = false
-            state.isPaused = false
-            state.pauseStartedAt = nil
-            return (s, b)
-        }
-        if let s = snapshot.0 {
-            try? await s.stopCapture()
-        }
-        if let b = snapshot.1 {
-            _ = await b.finish()
-        }
+        _ = try? await stopRecording()
         return status()
     }
 
     /// Stops an active recording, finalizes `AVAssetWriter`, and returns file URL, duration, and byte count.
     public func stopRecording() async throws -> RecordingResult {
         _ = cursorRecorder.stop()
-        let snapshot = lock.withLock { state -> (Bool, SCStream?, StreamWriterBridge?, URL?, RecorderConfig, Double) in
+        let snapshot = lock.withLock { state -> (Bool, SCStream?, StreamWriterBridge?, RecordingOutput?, RecorderConfig, Double) in
             let wasActive = state.active
             let s = state.stream
             let b = state.bridge
-            let url = state.outputURL
+            let output = state.pendingOutput
             let cfg = state.config
             let now = Date()
             let currentPause = state.pauseStartedAt.map { now.timeIntervalSince($0) } ?? 0
@@ -1922,10 +1923,20 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             state.active = false
             state.isPaused = false
             state.pauseStartedAt = nil
-            return (wasActive, s, b, url, cfg, elapsed)
+            return (wasActive, s, b, output, cfg, elapsed)
         }
-        guard snapshot.0, let url = snapshot.3 else {
+        guard snapshot.0, let output = snapshot.3 else {
             throw RecorderError.notRecording
+        }
+        var url = output.working
+        defer {
+            let finalURL = url
+            lock.withLock { state in
+                if state.pendingOutput?.working == output.working {
+                    state.pendingOutput = nil
+                    state.outputURL = finalURL
+                }
+            }
         }
         if let s = snapshot.1 {
             try? await s.stopCapture()
@@ -1933,6 +1944,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         if let b = snapshot.2, let err = await b.finish() {
             throw RecorderError.writerSetupFailed(err.localizedDescription)
         }
+        url = try output.publish()
         let attrs = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
         let bytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
         return RecordingResult(

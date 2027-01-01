@@ -130,6 +130,11 @@ public sealed record VaultEntry
     public double? DurationSeconds { get; init; }
     public string? SourceApp { get; init; }
     public string? OcrText { get; init; }
+    public string DisplayTitle { get; init; } = "";
+    public string Notes { get; init; } = "";
+    public bool IsKept { get; init; }
+    public string SessionName { get; init; } = "";
+    public long Revision { get; init; } = 1;
     public string? ProviderId { get; init; }
     public IReadOnlyList<string> Tags { get; init; } = Array.Empty<string>();
 }
@@ -286,40 +291,107 @@ public sealed class McpPolicyStore
 public sealed class VaultIndexStore
 {
     public string FilePath { get; }
+    private string GrantPath => FilePath + ".selection";
+    public string VaultIdentity { get; }
 
     public VaultIndexStore(string? stateDirectory = null)
     {
         var dir = string.IsNullOrWhiteSpace(stateDirectory)
             ? WindowsAppPaths.GetDefaultStateDirectory()
             : stateDirectory;
-        FilePath = Path.Combine(dir, "vault-index.json");
+        FilePath = Path.GetFullPath(Path.Combine(dir, "vault-index.json"));
+        VaultIdentity = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(FilePath.ToUpperInvariant())))[..16];
     }
 
-    public IReadOnlyList<VaultEntry> Load()
-        => AtomicJsonFile.LoadOrDefault<List<VaultEntry>>(FilePath, []);
-
-    public void Save(IEnumerable<VaultEntry> entries)
-        => AtomicJsonFile.SaveAtomic(FilePath, entries.ToList());
-
-    public void Upsert(VaultEntry entry)
+    private T WithCatalog<T>(Func<T> readOrWrite)
     {
-        var items = Load().Where(e => !string.Equals(e.Id, entry.Id, StringComparison.Ordinal)).ToList();
-        items.Insert(0, entry);
-        Save(items);
+        using var mutex = new Mutex(false, "FerroCapture-Vault-" + VaultIdentity);
+        try
+        {
+            if (!mutex.WaitOne(TimeSpan.FromSeconds(5))) throw new IOException("Vault is busy. Try again.");
+        }
+        catch (AbandonedMutexException)
+        {
+            // The caller owns the mutex now. Re-read only the last committed snapshot.
+        }
+        try { return readOrWrite(); }
+        finally { mutex.ReleaseMutex(); }
     }
 
-    public bool Delete(string entryId)
+    private List<VaultEntry> Read()
     {
-        var items = Load().ToList();
-        var removed = items.RemoveAll(e => string.Equals(e.Id, entryId, StringComparison.Ordinal)) > 0;
-        if (removed) Save(items);
+        if (!File.Exists(FilePath)) return [];
+        return JsonSerializer.Deserialize<List<VaultEntry>>(File.ReadAllText(FilePath), AtomicJsonFile.SerializerOptions)
+            ?? throw new InvalidDataException("Cannot read the Vault catalog.");
+    }
+
+    public IReadOnlyList<VaultEntry> Load() => WithCatalog(Read);
+
+    public VaultEntry Register(WindowsCaptureArtifact capture) => Upsert(new VaultEntry
+    {
+        Id = Guid.NewGuid().ToString("N"), FilePath = capture.FilePath, FileName = Path.GetFileName(capture.FilePath),
+        Kind = capture.Mode == WindowsCaptureMode.OcrDirect ? "ocr" : "image",
+        CreatedAtIso = capture.CreatedAtIso, ByteCount = capture.ByteCount,
+        Width = capture.Width, Height = capture.Height, ProviderId = "local",
+        OcrText = capture.ExtractedText is null ? null : PiiScanner.Scan(capture.ExtractedText).RedactedText,
+    });
+
+    public VaultEntry Register(WindowsRecordingSummary clip) => Upsert(new VaultEntry
+    {
+        Id = Guid.NewGuid().ToString("N"), FilePath = clip.FilePath, FileName = Path.GetFileName(clip.FilePath),
+        Kind = "video", CreatedAtIso = DateTimeOffset.UtcNow.ToString("O"), ByteCount = clip.ByteCount,
+        DurationSeconds = clip.DurationSeconds, ProviderId = "local",
+    });
+
+    public VaultEntry Upsert(VaultEntry entry, bool requireExisting = false) => WithCatalog(() =>
+    {
+        var items = Read();
+        int index = items.FindIndex(e => e.Id == entry.Id);
+        if ((index < 0 && requireExisting) || (index >= 0 && items[index].Revision != entry.Revision))
+            throw new InvalidOperationException("Capture changed. Refresh and review the selection again.");
+        if (index < 0) items.Insert(0, entry);
+        else items[index] = entry = entry with { Revision = checked(entry.Revision + 1) };
+        AtomicJsonFile.SaveAtomic(FilePath, items);
+        return entry;
+    });
+
+    public bool Delete(string entryId, long? expectedRevision = null) => WithCatalog(() =>
+    {
+        var items = Read();
+        var removed = items.RemoveAll(e => e.Id == entryId && (expectedRevision is null || e.Revision == expectedRevision)) > 0;
+        if (removed)
+        {
+            var grant = AtomicJsonFile.LoadOrDefault<VaultGrant?>(GrantPath, null);
+            if (grant?.Sources?.Any(source => source?.Id == entryId) == true) File.Delete(GrantPath);
+            AtomicJsonFile.SaveAtomic(FilePath, items);
+        }
         return removed;
-    }
+    });
+
+    public void Grant(IReadOnlyList<VaultEntry> entries, DateTimeOffset now) => WithCatalog(() =>
+    {
+        var brief = VaultWorkspace.Brief(entries);
+        VaultWorkspace.Resolve(Read(), brief.Sources);
+        AtomicJsonFile.SaveAtomic(GrantPath, new VaultGrant(now.AddMinutes(30), brief.Sources));
+        return true;
+    });
+
+    public void Revoke() => WithCatalog(() => { File.Delete(GrantPath); return true; });
+
+    public IReadOnlyList<VaultEntry> Granted() => WithCatalog<IReadOnlyList<VaultEntry>>(() =>
+    {
+        var grant = AtomicJsonFile.LoadOrDefault<VaultGrant?>(GrantPath, null);
+        if (grant?.Sources is null || grant.ExpiresAt <= DateTimeOffset.UtcNow) return [];
+        try { return VaultWorkspace.Resolve(Read(), grant.Sources); }
+        catch (InvalidOperationException) { return []; }
+    });
 
     public IReadOnlyList<VaultEntry> Search(string? query = null, string? kind = null, string? providerId = null)
     {
         IEnumerable<VaultEntry> items = Load();
-        if (!string.IsNullOrWhiteSpace(kind) && !string.Equals(kind, "all", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(kind, "kept", StringComparison.OrdinalIgnoreCase)) items = items.Where(e => e.IsKept);
+        else if (!string.IsNullOrWhiteSpace(kind) && !string.Equals(kind, "all", StringComparison.OrdinalIgnoreCase))
         {
             items = items.Where(e => string.Equals(e.Kind, kind, StringComparison.OrdinalIgnoreCase));
         }
@@ -329,12 +401,7 @@ public sealed class VaultIndexStore
         }
         if (!string.IsNullOrWhiteSpace(query))
         {
-            var q = query.Trim();
-            items = items.Where(e =>
-                e.FileName.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || (e.SourceApp?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (e.OcrText?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
-                || e.Tags.Any(t => t.Contains(q, StringComparison.OrdinalIgnoreCase)));
+            items = items.Where(e => VaultWorkspace.Match(e, query).Length > 0);
         }
         return items.ToArray();
     }

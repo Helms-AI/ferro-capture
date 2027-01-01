@@ -11,7 +11,7 @@ public sealed partial class CaptureHubView : UserControl
     private readonly Func<WindowsAppSettings> _getSettings;
     private readonly Action<WindowsCaptureArtifact> _onCapture;
     private readonly Action<WindowsRecordingSummary> _onRecording;
-    private readonly Action<string> _navigate;
+    private readonly Action<VaultEntry> _inspect;
 
     public CaptureHubView(
         IWindowsCaptureEngine engine,
@@ -20,7 +20,7 @@ public sealed partial class CaptureHubView : UserControl
         Func<WindowsAppSettings> getSettings,
         Action<WindowsCaptureArtifact> onCapture,
         Action<WindowsRecordingSummary> onRecording,
-        Action<string> navigate)
+        Action<VaultEntry> inspect)
     {
         InitializeComponent();
         _engine = engine;
@@ -29,13 +29,21 @@ public sealed partial class CaptureHubView : UserControl
         _getSettings = getSettings;
         _onCapture = onCapture;
         _onRecording = onRecording;
-        _navigate = navigate;
+        _inspect = inspect;
         Refresh();
     }
 
     public void Refresh()
     {
-        var items = _vaultStore.Load().Take(8).ToArray();
+        VaultEntry[] items;
+        try { items = _vaultStore.Load().Take(8).ToArray(); }
+        catch (Exception error)
+        {
+            RecentList.Visibility = Visibility.Collapsed;
+            EmptyStateText.Visibility = Visibility.Collapsed;
+            StatusMessage.Text = $"Unable to read Vault. {error.Message}";
+            return;
+        }
         if (items.Length == 0)
         {
             EmptyStateText.Visibility = Visibility.Visible;
@@ -57,6 +65,11 @@ public sealed partial class CaptureHubView : UserControl
     public async Task TriggerDisplayCaptureAsync()
     {
         await RunCaptureAsync(WindowsCaptureMode.Display);
+    }
+
+    private void OnInspectCapture(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is VaultEntry item) _inspect(item);
     }
 
     private async void OnCaptureDisplayClick(object sender, RoutedEventArgs e)
@@ -164,7 +177,6 @@ public sealed partial class CaptureHubView : UserControl
             StatusMessage.Text = $"Saved replay {Path.GetFileName(summary.FilePath)} ({summary.DurationSeconds:F1}s).";
             _onRecording(summary);
             _ = _clipboard;
-            _ = _navigate;
             Refresh();
         }
         catch (Exception ex)

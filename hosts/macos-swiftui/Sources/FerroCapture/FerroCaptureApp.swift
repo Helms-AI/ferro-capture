@@ -365,7 +365,7 @@ struct FerroCaptureRootShell: View {
                             .fixedSize()
                             .accessibilityLabel("Stop Recording")
                             .accessibilityIdentifier("topbar.stop_recording")
-                        } else {
+                        } else if model.activeScreen != "vault" {
                             FerroStatusLabel(
                                 text: "Local · \(model.vaultEntries.count) items",
                                 color: theme.success

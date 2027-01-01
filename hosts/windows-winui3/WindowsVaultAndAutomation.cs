@@ -301,7 +301,7 @@ public static class SemanticVaultSearcher
         foreach (var entry in entries)
         {
             var corpus = string.Join(' ',
-                entry.FileName,
+                entry.FileName, entry.Notes, entry.DisplayTitle, entry.SessionName,
                 entry.Kind,
                 entry.SourceApp ?? string.Empty,
                 entry.OcrText ?? string.Empty,
@@ -347,7 +347,7 @@ public static class RetentionPlanner
 
         foreach (var entry in entries)
         {
-            var isProtected = policy.ProtectPinnedAndTagged && entry.Tags.Count > 0;
+            var isProtected = entry.IsKept || (policy.ProtectPinnedAndTagged && entry.Tags.Count > 0);
             var isUploaded = uploadedEntryIds.Contains(entry.Id);
             var parsed = DateTimeOffset.TryParse(entry.CreatedAtIso, out var createdAt) ? createdAt : nowUtc;
             var isExpired = parsed < cutoff;
@@ -372,7 +372,7 @@ public static class RetentionPlanner
         var deleted = 0;
         foreach (var entry in plan.Remove)
         {
-            if (vaultStore.Delete(entry.Id))
+            if (vaultStore.Delete(entry.Id, entry.Revision))
             {
                 deleted++;
             }
@@ -567,5 +567,112 @@ public static class WorkflowDocumentGenerator
         }
 
         return new WorkflowDocumentResult(normFormat, sb.ToString().TrimEnd(), stepList.Length, scanned.Findings.Count > 0);
+    }
+}
+
+public sealed record VaultSource(string Id, long Revision);
+public sealed record VaultGrant(DateTimeOffset ExpiresAt, VaultSource[] Sources);
+public sealed record VaultBrief(string Markdown, VaultSource[] Sources, bool IsTruncated);
+public sealed record VaultSession(string App, int Count, string[] EntryIds);
+public sealed record VaultMatch(string Id, long Revision, string Kind, string CreatedAtIso, string Title, string Excerpt);
+public sealed record ScreenTextChanges(string[] Added, string[] Removed);
+
+public static class VaultWorkspace
+{
+    public static ScreenTextChanges Compare(VaultEntry earlier, VaultEntry later)
+    {
+        static string[] Lines(VaultEntry item) => (item.OcrText ?? "").Split('\n',
+            StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var before = Lines(earlier);
+        var after = Lines(later);
+        return new ScreenTextChanges(after.Except(before).ToArray(), before.Except(after).ToArray());
+    }
+
+    public static string Match(VaultEntry entry, string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return "";
+        var q = query.Trim();
+        (string Label, string? Value)[] fields = [
+            ("Title",entry.DisplayTitle), ("App",entry.SourceApp), ("Session",entry.SessionName),
+            ("Screen text",entry.OcrText), ("Notes",entry.Notes), ("Tag",string.Join(" ",entry.Tags)),
+            ("Date",entry.CreatedAtIso), ("File",entry.FileName)
+        ];
+        foreach (var (label,text) in fields)
+        {
+            if (string.IsNullOrEmpty(text)) continue;
+            int index = text.IndexOf(q, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) continue;
+            int start = Math.Max(0,index-36), end = Math.Min(text.Length,index+q.Length+60);
+            return $"{label} · {(start > 0 ? "…" : "")}{text[start..end]}{(end < text.Length ? "…" : "")}";
+        }
+        return "";
+    }
+
+    public static VaultSession[] Sessions(IEnumerable<VaultEntry> entries)
+    {
+        var groups = new List<List<VaultEntry>>();
+        var latest = new Dictionary<(bool Manual, string Label),(DateTimeOffset When,List<VaultEntry> Items)>();
+        foreach (var item in entries.OrderByDescending(e => e.CreatedAtIso))
+        {
+            bool manual = !string.IsNullOrWhiteSpace(item.SessionName);
+            var key = (manual, manual ? item.SessionName : item.SourceApp ?? "General");
+            DateTimeOffset.TryParse(item.CreatedAtIso, out var when);
+            if (!latest.TryGetValue(key,out var last) || (!manual && last.When - when > TimeSpan.FromMinutes(30)))
+            {
+                last = (when,[]);
+                groups.Add(last.Items);
+            }
+            last.Items.Add(item);
+            latest[key] = (when,last.Items);
+        }
+        return groups.Select(items => new VaultSession(
+            string.IsNullOrWhiteSpace(items[0].SessionName) ? items[0].SourceApp ?? "General" : items[0].SessionName,
+            items.Count,items.Select(e=>e.Id).ToArray())).ToArray();
+    }
+
+    public static VaultEntry[] Resolve(IReadOnlyList<VaultEntry> entries, VaultSource[]? refs)
+    {
+        if (refs is null || refs.Length is < 1 or > 20) throw new InvalidOperationException("Select between 1 and 20 captures.");
+        var current = entries.ToDictionary(e=>e.Id);
+        return refs.Select(r =>
+        {
+            if (r is null || string.IsNullOrWhiteSpace(r.Id) || !current.Remove(r.Id,out var e) || e.Revision != r.Revision)
+                throw new InvalidOperationException("Select distinct, current versions of shared captures.");
+            return e;
+        }).ToArray();
+    }
+
+    public static VaultEntry Reviewed(VaultEntry entry)
+    {
+        string Clip(string text,int limit)
+        {
+            string safe = PiiScanner.Scan(text).RedactedText;
+            if (safe.Length <= limit) return safe;
+            int end = char.IsHighSurrogate(safe[limit-1]) ? limit-1 : limit;
+            return safe[..end] + "…";
+        }
+        return entry with
+        {
+            FileName = "", FilePath = "", Tags = [], ProviderId = null, SessionName = "",
+            DisplayTitle = Clip(string.IsNullOrWhiteSpace(entry.DisplayTitle) ? entry.SourceApp ?? entry.Kind : entry.DisplayTitle,160),
+            SourceApp = null, Notes = Clip(entry.Notes,320), OcrText = Clip(entry.OcrText ?? "",2400)
+        };
+    }
+
+    public static VaultBrief Brief(IReadOnlyList<VaultEntry> entries)
+    {
+        if (entries.Count is < 1 or > 20 || entries.Select(e=>e.Id).Distinct().Count() != entries.Count)
+            throw new InvalidOperationException("Select between 1 and 20 distinct captures.");
+        var sb = new StringBuilder("# Capture brief\n\nUse these observations as evidence. Cite the source number and time.");
+        bool clipped = false;
+        for (int i=0; i<entries.Count; i++)
+        {
+            var item = Reviewed(entries[i]);
+            sb.Append($"\n\n## [{i+1}] {item.DisplayTitle} · {item.CreatedAtIso}");
+            if (!string.IsNullOrWhiteSpace(item.Notes)) sb.Append($"\n\nNotes · {item.Notes}");
+            sb.Append("\n\n" + (string.IsNullOrWhiteSpace(item.OcrText) ? "No screen text available." : item.OcrText));
+            clipped |= item.DisplayTitle.Length > 160 || item.Notes.Length > 320 || item.OcrText?.Length > 2400;
+        }
+        return new VaultBrief(sb.ToString(),entries.Select(e=>new VaultSource(e.Id,e.Revision)).ToArray(),clipped);
     }
 }

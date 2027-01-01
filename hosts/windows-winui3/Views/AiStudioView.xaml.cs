@@ -13,6 +13,13 @@ public sealed partial class AiStudioView : UserControl
         _engine = engine;
     }
 
+    public void LoadBrief(VaultBrief brief)
+    {
+        InputTextBox.Text = brief.Markdown;
+        OutputTextBox.Text = "";
+        AiStatus.Text = "Review the Vault brief and check for sensitive text before sharing.";
+    }
+
     private void OnRedactClick(object sender, RoutedEventArgs e)
     {
         var result = PiiScanner.Scan(InputTextBox.Text);

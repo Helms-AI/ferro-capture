@@ -15,7 +15,7 @@ final class FerroCaptureCliTests: XCTestCase {
         let data = try XCTUnwrap(jsonStr.data(using: .utf8))
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(root["schema_version"] as? Int, 1)
-        XCTAssertEqual(root["version"] as? String, "0.4.2")
+        XCTAssertEqual(root["version"] as? String, "0.5.0")
         let commands = try XCTUnwrap(root["commands"] as? [[String: Any]])
         XCTAssertGreaterThanOrEqual(commands.count, 35)
         XCTAssertTrue(commands.contains { ($0["mcp_tool"] as? String) == "capture_region" })
@@ -37,7 +37,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let llms = AiNativeHelp.llmsCheatSheet()
         XCTAssertLessThan(llms.utf8.count, 2048, "help --llms must stay strictly under 2 KB (got \(llms.utf8.count) bytes)")
-        XCTAssertTrue(llms.contains("v0.4.2"))
+        XCTAssertTrue(llms.contains("v0.5.0"))
         XCTAssertTrue(llms.contains("ferro-capture help --json"))
     }
 
@@ -137,7 +137,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let initOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#))
         XCTAssertTrue(initOut.contains("ferro-capture"))
-        XCTAssertTrue(initOut.contains("0.4.2"))
+        XCTAssertTrue(initOut.contains("0.5.0"))
 
         let listOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#))
         XCTAssertTrue(listOut.contains("capture_region"))
@@ -760,6 +760,9 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertEqual(data["filePath"] as? String, outURL.path)
         XCTAssertGreaterThan(data["byteCount"] as? Int ?? 0, 0)
         XCTAssertGreaterThan(data["durationSec"] as? Double ?? 0, 0.2)
+        let capture = try XCTUnwrap(dispatcher.vault.allEntries().first)
+        XCTAssertEqual(capture.durationSec, data["durationSec"] as? Double)
+        XCTAssertTrue(capture.ocrText.isEmpty)
         XCTAssertNotNil(data["crop"] as? [String: Any])
         XCTAssertNotNil(data["vaultEntryId"] as? String)
     }

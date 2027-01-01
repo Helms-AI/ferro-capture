@@ -591,6 +591,18 @@ public struct PiiRedactionResult: Codable, Sendable, Equatable {
 
 // MARK: - Local Vault & Pipelines
 
+public struct VaultTranscriptCue: Codable, Sendable, Equatable {
+    public let startSec: Double
+    public let endSec: Double
+    public let text: String
+
+    public init(startSec: Double, endSec: Double, text: String) {
+        self.startSec = startSec
+        self.endSec = endSec
+        self.text = text
+    }
+}
+
 public struct VaultEntry: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public let fileName: String
@@ -605,6 +617,26 @@ public struct VaultEntry: Codable, Sendable, Identifiable, Equatable {
     public var uploadStatus: String
     public var tags: [String]
     public let createdAtISO: String
+    public var displayTitle: String?
+    public var notes: String
+    public var isKept: Bool
+    public var sessionName: String?
+    public var revision: Int
+    public var transcript: [VaultTranscriptCue]
+    public var durationSec: Double?
+    public var shareLink: String?
+    public var isLinked: Bool
+    public var windowTitle: String
+
+    public var title: String { displayTitle ?? fileName }
+
+    public var hasVerifiedUpload: Bool {
+        providerId != .local && uploadStatus.caseInsensitiveCompare("Uploaded") == .orderedSame
+    }
+
+    var searchableText: String {
+        ([displayTitle ?? "", notes, sessionName ?? "", ocrText] + transcript.map(\.text)).joined(separator: "\n")
+    }
 
     public init(
         id: String,
@@ -619,7 +651,17 @@ public struct VaultEntry: Codable, Sendable, Identifiable, Equatable {
         providerId: StorageProviderId,
         uploadStatus: String = "Local Only",
         tags: [String] = [],
-        createdAtISO: String
+        createdAtISO: String,
+        displayTitle: String? = nil,
+        notes: String = "",
+        isKept: Bool = false,
+        sessionName: String? = nil,
+        revision: Int = 1,
+        transcript: [VaultTranscriptCue] = [],
+        durationSec: Double? = nil,
+        shareLink: String? = nil,
+        isLinked: Bool = false,
+        windowTitle: String = ""
     ) {
         self.id = id
         self.fileName = fileName
@@ -634,6 +676,45 @@ public struct VaultEntry: Codable, Sendable, Identifiable, Equatable {
         self.uploadStatus = uploadStatus
         self.tags = tags
         self.createdAtISO = createdAtISO
+        self.displayTitle = displayTitle
+        self.notes = notes
+        self.isKept = isKept
+        self.sessionName = sessionName
+        self.revision = revision
+        self.transcript = transcript
+        self.durationSec = durationSec
+        self.shareLink = shareLink
+        self.isLinked = isLinked
+        self.windowTitle = windowTitle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            fileName: try c.decode(String.self, forKey: .fileName),
+            filePath: try c.decodeIfPresent(String.self, forKey: .filePath),
+            mediaType: try c.decode(MediaType.self, forKey: .mediaType),
+            width: try c.decode(Int.self, forKey: .width),
+            height: try c.decode(Int.self, forKey: .height),
+            byteCount: try c.decode(Int.self, forKey: .byteCount),
+            appName: try c.decode(String.self, forKey: .appName),
+            ocrText: try c.decode(String.self, forKey: .ocrText),
+            providerId: try c.decode(StorageProviderId.self, forKey: .providerId),
+            uploadStatus: try c.decode(String.self, forKey: .uploadStatus),
+            tags: try c.decode([String].self, forKey: .tags),
+            createdAtISO: try c.decode(String.self, forKey: .createdAtISO),
+            displayTitle: try c.decodeIfPresent(String.self, forKey: .displayTitle),
+            notes: try c.decodeIfPresent(String.self, forKey: .notes) ?? "",
+            isKept: try c.decodeIfPresent(Bool.self, forKey: .isKept) ?? false,
+            sessionName: try c.decodeIfPresent(String.self, forKey: .sessionName),
+            revision: try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1,
+            transcript: try c.decodeIfPresent([VaultTranscriptCue].self, forKey: .transcript) ?? [],
+            durationSec: try c.decodeIfPresent(Double.self, forKey: .durationSec),
+            shareLink: try c.decodeIfPresent(String.self, forKey: .shareLink),
+            isLinked: try c.decodeIfPresent(Bool.self, forKey: .isLinked) ?? false,
+            windowTitle: try c.decodeIfPresent(String.self, forKey: .windowTitle) ?? ""
+        )
     }
 }
 

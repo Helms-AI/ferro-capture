@@ -110,7 +110,7 @@ public sealed record CliEnvelope(
 
 public static class WindowsAiNativeHelp
 {
-    public const string Version = "0.4.2";
+    public const string Version = "0.5.0";
 
     /// <summary>
     /// All 37 canonical CLI/MCP verbs matching macOS <c>AiNativeHelp.swift</c> (35) plus
@@ -140,7 +140,7 @@ public static class WindowsAiNativeHelp
         new("qr-decode", "qr_decode", "Decode QR codes and barcodes offline using zbarimg.", "read_only", [], [], new Dictionary<string, string> { ["path"] = "required image path" }, ["ferro-capture qr-decode --path code.png --json"]),
         new("redact-scan-pii", "redact_scan_pii", "Detect and mask API keys, tokens, emails, and IPv4 addresses locally.", "read_only", [], [], new Dictionary<string, string> { ["text"] = "required string" }, ["ferro-capture redact-scan-pii --text sample --json"]),
         new("vault-search", "vault_search", "Search local vault index entries by filename, app, OCR text, or tag.", "read_only", [], [], new Dictionary<string, string> { ["query"] = "optional string", ["type"] = "optional image|video|gif|ocr", ["provider"] = "optional provider id" }, ["ferro-capture vault-search --json"]),
-        new("vault-get", "vault_get", "Fetch a single local vault entry by ID.", "read_only", [], [], new Dictionary<string, string> { ["id"] = "required entry id" }, ["ferro-capture vault-get --id id1 --json"]),
+        new("vault-get", "vault_get", "Fetch one capture by ID or a redacted brief by sources. MCP reads only the shared selection.", "read_only", [], [], new Dictionary<string, string> { ["id"] = "single capture ID when sources is omitted" }, ["ferro-capture vault-get --id id1 --json"]),
         new("vault-tag", "vault_tag", "Attach comma-separated tags to a local vault entry.", "local_write", [], [], new Dictionary<string, string> { ["id"] = "required entry id", ["tags"] = "required csv tags" }, ["ferro-capture vault-tag --id id1 --tags docs,win --json"]),
         new("vault-delete", "vault_delete", "Remove a local vault entry from vault-index.json.", "local_write", [], [], new Dictionary<string, string> { ["id"] = "required entry id" }, ["ferro-capture vault-delete --id id1 --json"]),
         new("storage-list-providers", "storage_list_providers", "List @ferro/storage@1 providers with Windows availability status.", "read_only", [], [], new Dictionary<string, string>(), ["ferro-capture storage-list-providers --json"]),
@@ -214,7 +214,7 @@ public static class WindowsAiNativeHelp
     }
 
     public static string LlmsCheatSheet() => string.Join('\n',
-        "# ferro-capture Windows CLI & MCP (v0.4.2)",
+        "# ferro-capture Windows CLI & MCP (v0.5.0)",
         "45 verbs, 26 hotkeys, WGC/MF+OCR+QR, dHash/diff, PII redaction & stdio MCP.",
         "Discovery: `help --json` (`schema_version:1`), `<cmd> --help --json`, `mcp`.",
         "",
@@ -353,11 +353,74 @@ public sealed class WindowsCliDispatcher
 
         try
         {
+            bool agent = harness == "MCP";
+            if (normalized == "status" && args.GetValueOrDefault("scope") == "vault")
+            {
+                int count = _vaultStore.Granted().Count;
+                return CliEnvelope.Success(normalized, new
+                {
+                    vaultIdentity = _vaultStore.VaultIdentity, sourceCount = count, access = count == 0 ? "none" : "selection",
+                });
+            }
+            if (agent && normalized is "vault-delete" or "vault-tag" or "vault-retention" or "vault-dedupe" or "storage-upload")
+            {
+                guard.RecordAudit(harness, normalized, "", "denied", isWarning:true);
+                return CliEnvelope.Failure(normalized, new CliErrorDetail("REVIEW_REQUIRED", "Review this operation in Vault.", "Open Vault."));
+            }
+            if (normalized == "vault-get" || (normalized == "ai-analyze" && args.ContainsKey("sources"))
+                || (agent && normalized.StartsWith("vault-",StringComparison.Ordinal)))
+            {
+                if (agent || args.ContainsKey("sources"))
+                {
+                    var current = agent ? _vaultStore.Granted() : _vaultStore.Load();
+                    if (current.Count == 0)
+                        return CliEnvelope.Failure(normalized, new CliErrorDetail("VAULT_ACCESS_REQUIRED","No active Vault selection.","Review a brief and enable MCP access."));
+                    guard.RecordAudit(harness,normalized,"selection","read",isWarning:false);
+                    if (normalized is "vault-get" or "ai-analyze")
+                    {
+                        var selected = args.TryGetValue("sources", out var raw)
+                            ? VaultWorkspace.Resolve(current,JsonSerializer.Deserialize<VaultSource[]>(raw,AtomicJsonFile.SerializerOptions))
+                            : current.Where(e=>e.Id == args.GetValueOrDefault("id")).ToArray();
+                        var brief = VaultWorkspace.Brief(selected);
+                        if (normalized == "vault-get") return CliEnvelope.Success(normalized,brief);
+                        args = new Dictionary<string,string>(args) { ["text"] = brief.Markdown };
+                    }
+                    else
+                    {
+                        var reviewed = current.Select(VaultWorkspace.Reviewed).ToArray();
+                        if (normalized == "vault-sessions")
+                        {
+                            var groups = VaultWorkspace.Sessions(reviewed);
+                            return CliEnvelope.Success(normalized,new {sessionCount=groups.Length,sessions=groups});
+                        }
+                        if (normalized == "vault-diff")
+                        {
+                            var left = reviewed.SingleOrDefault(e=>e.Id == args.GetValueOrDefault("left"));
+                            var right = reviewed.SingleOrDefault(e=>e.Id == args.GetValueOrDefault("right"));
+                            if (left is null || right is null || left.Id == right.Id)
+                                throw new InvalidOperationException("Select two distinct shared captures.");
+                            return CliEnvelope.Success(normalized,new {leftId=left.Id,rightId=right.Id,ocrChanged=left.OcrText != right.OcrText,left=left.OcrText,right=right.OcrText});
+                        }
+                        if (normalized is not ("vault-search" or "vault-semantic-search"))
+                            throw new InvalidOperationException("Operation unavailable for this selection.");
+                        string query = args.GetValueOrDefault("query") ?? "";
+                        var kind = args.GetValueOrDefault("type");
+                        var matches = reviewed.Where(e=>kind is null or "all" || e.Kind == kind)
+                            .Where(e=>string.IsNullOrWhiteSpace(query) || VaultWorkspace.Match(e,query).Length>0)
+                            .Select(e=>new VaultMatch(e.Id,e.Revision,e.Kind,e.CreatedAtIso,e.DisplayTitle,
+                                string.IsNullOrWhiteSpace(query) ? (e.OcrText ?? "")[..Math.Min(160,e.OcrText?.Length ?? 0)] : VaultWorkspace.Match(e,query)))
+                            .ToArray();
+                        return normalized=="vault-search"
+                            ? CliEnvelope.Success(normalized,new { count=matches.Length,entries=matches })
+                            : CliEnvelope.Success(normalized,new { count=matches.Length,hits=matches });
+                    }
+                }
+            }
             switch (normalized)
             {
                 case "status":
                 {
-                    var entries = _vaultStore.Load();
+                    var entries = agent ? _vaultStore.Granted() : _vaultStore.Load();
                     var payload = new
                     {
                         version = WindowsAiNativeHelp.Version,
@@ -573,8 +636,7 @@ public sealed class WindowsCliDispatcher
                         .Concat(entry.Tags)
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToArray();
-                    var updated = entry with { Tags = tags };
-                    _vaultStore.Upsert(updated);
+                    var updated = _vaultStore.Upsert(entry with { Tags = tags }, requireExisting:true);
                     return CliEnvelope.Success(normalized, updated);
                 }
                 case "vault-delete":
@@ -587,11 +649,7 @@ public sealed class WindowsCliDispatcher
                 }
                 case "vault-sessions":
                 {
-                    var groups = _vaultStore.Load()
-                        .GroupBy(e => string.IsNullOrWhiteSpace(e.SourceApp) ? "General" : e.SourceApp!)
-                        .Select(g => new { app = g.Key, count = g.Count(), entryIds = g.Select(x => x.Id).ToArray() })
-                        .OrderByDescending(g => g.count)
-                        .ToArray();
+                    var groups = VaultWorkspace.Sessions(_vaultStore.Load());
                     return CliEnvelope.Success(normalized, new { sessionCount = groups.Length, sessions = groups });
                 }
                 case "vault-diff":
@@ -737,7 +795,7 @@ public sealed class WindowsCliDispatcher
                 {
                     EnsureEngine();
                     var summary = await _captureEngine!.StopRecordingAsync(ct);
-                    return CliEnvelope.Success(normalized, summary);
+                    return IndexedClip(normalized, summary);
                 }
                 case "list-displays":
                     EnsureEngine();
@@ -767,7 +825,12 @@ public sealed class WindowsCliDispatcher
                         WindowHandle: hwnd,
                         CopyToClipboard: settings.AutoCopyToClipboard), ct);
                     guard.RecordAudit(harness, normalized, Path.GetFileName(artifact.FilePath), "ok", isWarning: false);
-                    return CliEnvelope.Success(normalized, artifact);
+                    var entry = _vaultStore.Register(artifact);
+                    return CliEnvelope.Success(normalized, new
+                    {
+                        entry.Id, entry.Revision, artifact.FilePath, artifact.Mode, artifact.Width,
+                        artifact.Height, artifact.ByteCount, artifact.CreatedAtIso, artifact.ExtractedText,
+                    });
                 }
                 case "ocr-extract":
                 {
@@ -798,7 +861,7 @@ public sealed class WindowsCliDispatcher
                         : WindowsAppPaths.GetDefaultCapturesDirectory();
                     var summary = await _captureEngine!.SaveRollingReplayAsync(outDir, ct);
                     guard.RecordAudit(harness, normalized, Path.GetFileName(summary.FilePath), "ok", isWarning: false);
-                    return CliEnvelope.Success(normalized, summary);
+                    return IndexedClip(normalized, summary);
                 }
                 default:
                     return CliEnvelope.Failure(normalized, new CliErrorDetail(
@@ -1016,6 +1079,16 @@ public sealed class WindowsCliDispatcher
     private static CliEnvelope MissingArg(string command, string argName)
         => CliEnvelope.Failure(command, new CliErrorDetail("MISSING_ARG", $"Missing required '--{argName}' argument.", $"Pass --{argName} <value>."));
 
+    private CliEnvelope IndexedClip(string command, WindowsRecordingSummary clip)
+    {
+        var entry = _vaultStore.Register(clip);
+        return CliEnvelope.Success(command, new
+        {
+            entry.Id, entry.Revision, clip.FilePath, clip.DurationSeconds, clip.ByteCount, clip.Codec,
+            clip.IncludedSystemAudio, clip.IncludedMicrophone, clip.SegmentCount, clip.PauseCount,
+        });
+    }
+
     private void EnsureEngine()
     {
         if (_captureEngine is null)
@@ -1098,6 +1171,15 @@ public sealed class WindowsMcpServer
                         var properties = spec.ArgsSchema.ToDictionary(
                             kv => kv.Key,
                             kv => (object)new { type = "string", description = kv.Value });
+                        if (spec.Command is "vault-get" or "ai-analyze")
+                        {
+                            properties["sources"] = new
+                            {
+                                type="array", minItems=1, maxItems=20,
+                                items=new { type="object", required=new[]{"id","revision"}, properties=new {id=new {type="string"},revision=new {type="integer"}} },
+                            };
+                        }
+                        if (spec.Command=="status") properties["scope"] = new {type="string",description="Use vault to check the current selection."};
                         return new
                         {
                             name = spec.McpTool,

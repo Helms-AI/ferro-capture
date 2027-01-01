@@ -459,11 +459,14 @@ final class OverlayWindowManager {
         onCopy: (() -> Void)? = nil,
         onPin: @escaping () -> Void,
         onAnnotate: @escaping () -> Void,
+        onOpenVault: (() -> Void)? = nil,
+        onAsk: (() -> Void)? = nil,
+        onOrganize: (() -> Void)? = nil,
         onUpload: ((StorageProviderId) -> Void)? = nil
     ) {
         let resolvedImage = thumbnail ?? fileURL.flatMap { NSImage(contentsOf: $0) }
         let resolvedTag = mediaTag ?? inferMediaTag(from: fileName)
-        let resolvedProviders = providers.isEmpty
+        let resolvedProviders = providers.isEmpty && onOpenVault == nil
             ? StorageProviderCatalog.defaultProviders(isAppleOS: true)
             : providers
         let resolvedSubtitle: String = {
@@ -529,6 +532,7 @@ final class OverlayWindowManager {
                     self?.dismissQuickShelf()
                     onAnnotate()
                 },
+                onOpenVault: onOpenVault, onAsk: onAsk, onOrganize: onOrganize,
                 onUpload: { [weak self] providerId in
                     self?.dismissQuickShelf()
                     onUpload?(providerId)
@@ -1997,6 +2001,9 @@ private struct QuickShelfView: View {
     let onCopy: () -> Void
     let onPin: () -> Void
     let onAnnotate: () -> Void
+    let onOpenVault: (() -> Void)?
+    let onAsk: (() -> Void)?
+    let onOrganize: (() -> Void)?
     let onUpload: ((StorageProviderId) -> Void)?
     let onHoverChanged: (Bool) -> Void
     let onPopoverChanged: (Bool) -> Void
@@ -2061,7 +2068,6 @@ private struct QuickShelfView: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
 
-            // Action strip matching `01-hud-and-overlays.png`: Copy / Pin / Annotate / Upload ▾
             HStack(spacing: 6) {
                 shelfButton(copiedFeedback ? "Copied" : "Copy") {
                     onCopy()
@@ -2071,13 +2077,24 @@ private struct QuickShelfView: View {
                         copiedFeedback = false
                     }
                 }
-                shelfButton("Pin", action: onPin)
-                shelfButton("Annotate", action: onAnnotate)
-                shelfButton("Upload ▾") {
+                shelfButton("Edit", action: onAnnotate)
+                if let onAsk { shelfButton("Ask AI") { onDismiss(); onAsk() } }
+                shelfButton("More ▾") {
                     showUploadMenu.toggle()
                 }
                 .popover(isPresented: $showUploadMenu, arrowEdge: .top) {
                     VStack(alignment: .leading, spacing: 2) {
+                        if let onOpenVault {
+                            Button("Open in Vault") { onDismiss(); onOpenVault() }
+                        }
+                        if let onOrganize {
+                            Button("Add to session…") { onDismiss(); onOrganize() }
+                        }
+                        if thumbnail != nil { Button("Float on screen", action: onPin) }
+                        if !providers.isEmpty {
+                            Divider()
+                            Text("Upload original").font(.caption).foregroundStyle(theme.textMuted)
+                        }
                         ForEach(providers) { provider in
                             Button {
                                 showUploadMenu = false
@@ -2099,7 +2116,8 @@ private struct QuickShelfView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(6)
+                    .buttonStyle(.plain)
+                    .padding(12)
                     .background(theme.surface)
                 }
             }
