@@ -9,7 +9,7 @@
   <Identity
     Name="HelmsAI.FerroCapture"
     Publisher="CN=Helms AI"
-    Version="0.4.0.0" />
+    Version="0.4.1.0" />
 
   <mp:PhoneIdentity PhoneProductId="d8d2f44b-6f93-4e3f-9d12-2d1a0b6c4a01" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
 
