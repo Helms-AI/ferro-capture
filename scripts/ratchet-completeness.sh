@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deterministic monotonic completeness ratchet for FerroCapture.
-# Runs 39 static/repo checks; prints each failing check with --verbose,
+# Runs 46 static/repo checks; prints each failing check with --verbose,
 # and ALWAYS prints the final integer count of remaining gaps on the last line.
 set -euo pipefail
 
@@ -377,6 +377,70 @@ if has_re 'settings-get' "$CLI_DIR/AiNativeHelp.swift" \
   pass_check "cli-settings-verbs-registered"
 else
   fail_check "cli-settings-verbs-registered" "AiNativeHelp.swift missing settings-get or settings-set"
+fi
+
+ACP_DIR="hosts/macos-swiftui/Sources/FerroCaptureAcp"
+
+# 40. v04-vault-fts5-dhash
+if has_re 'VaultIndexFts5' "$KIT_DIR/CaptureEngine.swift" \
+  && has_re 'PerceptualHash' "$KIT_DIR/CaptureEngine.swift"; then
+  pass_check "v04-vault-fts5-dhash"
+else
+  fail_check "v04-vault-fts5-dhash" "CaptureEngine.swift missing VaultIndexFts5 or PerceptualHash wiring in LocalVaultStore"
+fi
+
+# 41. v04-webp-and-png-optimizer
+if has_re 'WebPEncoder' "$IMG_STUDIO" \
+  && has_re 'PngOptimizer' "$IMG_STUDIO"; then
+  pass_check "v04-webp-and-png-optimizer"
+else
+  fail_check "v04-webp-and-png-optimizer" "ImageStudioEngine.swift missing WebPEncoder or PngOptimizer"
+fi
+
+# 42. v04-metal-video-compositor
+if has_re 'MetalVideoCompositor' "$VIDEO_STUDIO"; then
+  pass_check "v04-metal-video-compositor"
+else
+  fail_check "v04-metal-video-compositor" "VideoStudioEngine.swift missing MetalVideoCompositor"
+fi
+
+# 43. v04-visual-diff-engine
+if has_re 'VisualDiffEngine' "$KIT_DIR/VaultAnalyticsEngine.swift"; then
+  pass_check "v04-visual-diff-engine"
+else
+  fail_check "v04-visual-diff-engine" "VaultAnalyticsEngine.swift missing VisualDiffEngine"
+fi
+
+# 44. v04-acp-multimodal-copilot
+if has_re 'SemanticVaultIndex' "$ACP_DIR" \
+  && has_re 'SmartRedactionEngine' "$ACP_DIR" \
+  && has_re 'WorkflowDocumentGenerator' "$ACP_DIR" \
+  && has_re 'ReplayCopilotService' "$ACP_DIR"; then
+  pass_check "v04-acp-multimodal-copilot"
+else
+  fail_check "v04-acp-multimodal-copilot" "FerroCaptureAcp missing SemanticVaultIndex, SmartRedactionEngine, WorkflowDocumentGenerator, or ReplayCopilotService"
+fi
+
+# 45. v04-cli-45-verbs-registered
+if has_re 'capture-wait-for-change' "$CLI_DIR/AiNativeHelp.swift" \
+  && has_re 'capture-assert-visual' "$CLI_DIR/AiNativeHelp.swift" \
+  && has_re 'capture-annotate' "$CLI_DIR/AiNativeHelp.swift" \
+  && has_re 'vault-semantic-search' "$CLI_DIR/AiNativeHelp.swift" \
+  && has_re 'vault-dedupe' "$CLI_DIR/AiNativeHelp.swift" \
+  && has_re 'vault-retention' "$CLI_DIR/AiNativeHelp.swift" \
+  && has_re 'replay-ask-ai' "$CLI_DIR/AiNativeHelp.swift" \
+  && has_re 'sop-generate' "$CLI_DIR/AiNativeHelp.swift"; then
+  pass_check "v04-cli-45-verbs-registered"
+else
+  fail_check "v04-cli-45-verbs-registered" "AiNativeHelp.swift missing one or more of the 8 v0.4.0 CLI/MCP verbs"
+fi
+
+# 46. v04-hotkeys-26-ask-ai-replay
+if has_re 'askAiReplay' "$KIT_DIR/Contracts.swift" \
+  && has_re 'askAiReplay' "$KIT_DIR/HotkeyRegistry.swift"; then
+  pass_check "v04-hotkeys-26-ask-ai-replay"
+else
+  fail_check "v04-hotkeys-26-ask-ai-replay" "Contracts.swift or HotkeyRegistry.swift missing askAiReplay (26th hotkey)"
 fi
 
 if [[ "$VERBOSE" -eq 1 ]]; then

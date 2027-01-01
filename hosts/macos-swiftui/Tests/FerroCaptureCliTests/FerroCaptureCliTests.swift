@@ -1,6 +1,9 @@
 import AVFoundation
+import CoreGraphics
 import CoreMedia
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 @testable import FerroCaptureCli
 @testable import FerroCaptureKit
@@ -533,19 +536,49 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertEqual(pinClipboard?["displayString"] as? String, "")
     }
 
-    func testAiNativeHelpIncludes37VerbsWithSettingsGetAndSet() throws {
+    func testAiNativeHelpIncludes45VerbsAndMcpParityWithLlmsUnder2KB() throws {
         let jsonStr = AiNativeHelp.rootHelpJSON()
         let data = try XCTUnwrap(jsonStr.data(using: .utf8))
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let commands = try XCTUnwrap(root["commands"] as? [[String: Any]])
-        XCTAssertEqual(commands.count, 37, "Expected 37 1:1 CLI/MCP verbs")
-        XCTAssertTrue(commands.contains { ($0["command"] as? String) == "settings-get" && ($0["mcp_tool"] as? String) == "settings_get" })
-        XCTAssertTrue(commands.contains { ($0["command"] as? String) == "settings-set" && ($0["mcp_tool"] as? String) == "settings_set" })
+        XCTAssertEqual(commands.count, 45, "Expected 45 1:1 CLI/MCP verbs")
+
+        let expectedPairs: [(String, String)] = [
+            ("capture-wait-for-change", "capture_wait_for_change"),
+            ("capture-assert-visual", "capture_assert_visual"),
+            ("capture-annotate", "capture_annotate"),
+            ("vault-semantic-search", "vault_semantic_search"),
+            ("vault-dedupe", "vault_dedupe"),
+            ("vault-retention", "vault_retention"),
+            ("replay-ask-ai", "replay_ask_ai"),
+            ("sop-generate", "sop_generate"),
+            ("settings-get", "settings_get"),
+            ("settings-set", "settings_set"),
+        ]
+        for (cli, mcp) in expectedPairs {
+            XCTAssertTrue(
+                commands.contains { ($0["command"] as? String) == cli && ($0["mcp_tool"] as? String) == mcp },
+                "Missing 1:1 verb \(cli) / \(mcp)"
+            )
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-mcp45-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let server = McpServer(dispatcher: try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig()))
+        let listLine = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#))
+        let listObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(listLine.utf8)) as? [String: Any])
+        let listResult = try XCTUnwrap(listObj["result"] as? [String: Any])
+        let tools = try XCTUnwrap(listResult["tools"] as? [[String: Any]])
+        XCTAssertEqual(tools.count, 45, "MCP tools/list must expose all 45 verbs")
 
         let llms = AiNativeHelp.llmsCheatSheet()
         XCTAssertLessThan(llms.utf8.count, 2048, "help --llms must stay strictly under 2 KB (got \(llms.utf8.count) bytes)")
         XCTAssertTrue(llms.contains("settings-get"))
-        XCTAssertTrue(llms.contains("settings-set"))
+        XCTAssertTrue(llms.contains("capture-annotate"))
+        XCTAssertTrue(llms.contains("sop-generate"))
+        XCTAssertTrue(llms.contains("replay-ask-ai"))
     }
 
     func testCliSettingsGetAndSetRoundTripAndValidation() throws {
@@ -802,5 +835,261 @@ final class FerroCaptureCliTests: XCTestCase {
         }
         input.markAsFinished()
         await writer.finishWriting()
+    }
+
+    // MARK: - v0.4.0 Agentic CLI/MCP Verbs (37 -> 45)
+
+    private func writeSolidPNG(to url: URL, width: Int = 64, height: Int = 64, r: UInt8, g: UInt8, b: UInt8, stripeX: Int? = nil) throws -> CGImage {
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let o = (y * width + x) * 4
+                if let sx = stripeX, x >= sx && x < sx + 16 {
+                    bytes[o] = 255
+                    bytes[o + 1] = 255
+                    bytes[o + 2] = 0
+                    bytes[o + 3] = 255
+                } else {
+                    bytes[o] = r
+                    bytes[o + 1] = g
+                    bytes[o + 2] = b
+                    bytes[o + 3] = 255
+                }
+            }
+        }
+        let cs = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try XCTUnwrap(CGContext(
+            data: &bytes,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let img = try XCTUnwrap(ctx.makeImage())
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, img, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return img
+    }
+
+    private func decodeJSONDataField(_ envelope: CliEnvelope) throws -> [String: Any] {
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(envelope.toJSONString().utf8)) as? [String: Any])
+        return try XCTUnwrap(obj["data"] as? [String: Any])
+    }
+
+    func testCaptureWaitForChangeAndAssertVisual() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-v04-diff-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let baseURL = tmpDir.appendingPathComponent("base.png")
+        let sameURL = tmpDir.appendingPathComponent("same.png")
+        let diffURL = tmpDir.appendingPathComponent("diff.png")
+        let heatmapURL = tmpDir.appendingPathComponent("heatmap.png")
+        _ = try writeSolidPNG(to: baseURL, r: 20, g: 40, b: 80)
+        _ = try writeSolidPNG(to: sameURL, r: 20, g: 40, b: 80)
+        _ = try writeSolidPNG(to: diffURL, r: 20, g: 40, b: 80, stripeX: 8)
+
+        let deniedProbe: @Sendable () -> [MacPermissionStatus] = {
+            [MacPermissionStatus(kind: .screenRecording, state: .denied)]
+        }
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig(), permissionProbe: deniedProbe)
+
+        // Live wait-for-change fails closed without screen recording permission
+        let liveDenied = dispatcher.dispatch(command: "capture-wait-for-change", args: ["timeout-ms": "200"])
+        XCTAssertFalse(liveDenied.ok)
+        XCTAssertEqual(liveDenied.error?.code, "PERMISSION_SCREEN_RECORDING_REQUIRED")
+
+        // Deterministic left/right comparison: identical -> changed=false
+        let waitSame = dispatcher.dispatch(command: "capture-wait-for-change", args: ["left": baseURL.path, "right": sameURL.path, "threshold": "1.0"])
+        XCTAssertTrue(waitSame.ok, waitSame.toJSONString())
+        let waitSameData = try decodeJSONDataField(waitSame)
+        XCTAssertEqual(waitSameData["changed"] as? Bool, false)
+        XCTAssertEqual(waitSameData["diffPercent"] as? Double, 0.0)
+
+        // Deterministic left/right comparison: changed -> changed=true
+        let waitDiff = dispatcher.dispatch(command: "capture-wait-for-change", args: ["left": baseURL.path, "right": diffURL.path, "threshold": "1.0"])
+        XCTAssertTrue(waitDiff.ok, waitDiff.toJSONString())
+        let waitDiffData = try decodeJSONDataField(waitDiff)
+        XCTAssertEqual(waitDiffData["changed"] as? Bool, true)
+        XCTAssertGreaterThan(waitDiffData["diffPercent"] as? Double ?? 0, 10.0)
+
+        // assert-visual identical -> passed=true, diffPercent=0
+        let assertSame = dispatcher.dispatch(command: "capture-assert-visual", args: ["baseline": baseURL.path, "path": sameURL.path])
+        XCTAssertTrue(assertSame.ok, assertSame.toJSONString())
+        let sameData = try decodeJSONDataField(assertSame)
+        XCTAssertEqual(sameData["passed"] as? Bool, true)
+        XCTAssertEqual(sameData["diffPercent"] as? Double, 0.0)
+
+        // assert-visual changed -> passed=false, writes heatmap
+        let assertDiff = dispatcher.dispatch(command: "capture-assert-visual", args: ["baseline": baseURL.path, "path": diffURL.path, "heatmap-out": heatmapURL.path])
+        XCTAssertTrue(assertDiff.ok, assertDiff.toJSONString())
+        let diffData = try decodeJSONDataField(assertDiff)
+        XCTAssertEqual(diffData["passed"] as? Bool, false)
+        XCTAssertGreaterThan(diffData["changedPixels"] as? Int ?? 0, 0)
+        XCTAssertEqual(diffData["heatmapPath"] as? String, heatmapURL.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: heatmapURL.path))
+    }
+
+    func testCaptureAnnotateExportsDecodableWebPAndPngOptimized() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-v04-annotate-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let srcURL = tmpDir.appendingPathComponent("src.png")
+        let outWebP = tmpDir.appendingPathComponent("annotated.webp")
+        let outOpt = tmpDir.appendingPathComponent("annotated-opt.png")
+        _ = try writeSolidPNG(to: srcURL, r: 24, g: 52, b: 96, stripeX: 20)
+
+        let annotationsJSON = #"[{"kind":"magnify_loupe","x":0.25,"y":0.25,"width":0.3,"height":0.3,"magnifyZoom":2.0},{"kind":"blur_redact","x":0.6,"y":0.1,"width":0.2,"height":0.2}]"#
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+
+        let webpResp = dispatcher.dispatch(command: "capture-annotate", args: [
+            "path": srcURL.path,
+            "out": outWebP.path,
+            "format": "webp",
+            "annotations": annotationsJSON,
+        ])
+        XCTAssertTrue(webpResp.ok, webpResp.toJSONString())
+        let webpDataField = try decodeJSONDataField(webpResp)
+        XCTAssertEqual(webpDataField["fileExtension"] as? String, "webp")
+        XCTAssertEqual(webpDataField["isFallback"] as? Bool, false)
+        XCTAssertEqual(webpDataField["annotationCount"] as? Int, 2)
+
+        let webpBytes = try Data(contentsOf: outWebP)
+        let imgSrc = try XCTUnwrap(CGImageSourceCreateWithData(webpBytes as CFData, nil))
+        let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(imgSrc, 0, nil))
+        XCTAssertGreaterThan(decoded.width, 0)
+        XCTAssertGreaterThan(decoded.height, 0)
+
+        let optResp = dispatcher.dispatch(command: "capture-annotate", args: [
+            "path": srcURL.path,
+            "out": outOpt.path,
+            "format": "png-optimized",
+            "annotations": annotationsJSON,
+        ])
+        XCTAssertTrue(optResp.ok, optResp.toJSONString())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outOpt.path))
+    }
+
+    func testVaultSemanticSearchDedupeAndRetention() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-v04-vault-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+
+        let imgA = tmpDir.appendingPathComponent("dup-a.png")
+        let imgB = tmpDir.appendingPathComponent("dup-b.png")
+        let imgC = tmpDir.appendingPathComponent("unique.png")
+        let cgA = try writeSolidPNG(to: imgA, r: 30, g: 30, b: 120, stripeX: 4)
+        let cgB = try writeSolidPNG(to: imgB, r: 30, g: 30, b: 120, stripeX: 4)
+        let cgC = try writeSolidPNG(to: imgC, r: 220, g: 60, b: 30)
+
+        let entryA = try dispatcher.vault.recordEntry(
+            fileName: "dup-a.png", filePath: imgA.path, mediaType: .image,
+            width: 64, height: 64, byteCount: 1024, appName: "Terminal",
+            ocrText: "deploy kubernetes cluster timeout error", providerId: .local,
+            imageForHash: cgA
+        )
+        let entryB = try dispatcher.vault.recordEntry(
+            fileName: "dup-b.png", filePath: imgB.path, mediaType: .image,
+            width: 64, height: 64, byteCount: 1024, appName: "Terminal",
+            ocrText: "duplicate frame", providerId: .local,
+            imageForHash: cgB
+        )
+        let entryC = try dispatcher.vault.recordEntry(
+            fileName: "unique.png", filePath: imgC.path, mediaType: .image,
+            width: 64, height: 64, byteCount: 2048, appName: "Xcode",
+            ocrText: "build succeeded", providerId: .local, tags: ["pinned"],
+            imageForHash: cgC
+        )
+
+        // Semantic search finds entryA
+        let searchResp = dispatcher.dispatch(command: "vault-semantic-search", args: ["query": "kubernetes timeout"])
+        XCTAssertTrue(searchResp.ok, searchResp.toJSONString())
+        let searchData = try decodeJSONDataField(searchResp)
+        XCTAssertGreaterThanOrEqual(searchData["totalHits"] as? Int ?? 0, 1)
+        let hits = try XCTUnwrap(searchData["hits"] as? [[String: Any]])
+        XCTAssertTrue(hits.contains { (($0["entry"] as? [String: Any])?["id"] as? String) == entryA.id })
+
+        // Dedupe dry-run finds 1 cluster containing A and B without deleting
+        let dedupeDry = dispatcher.dispatch(command: "vault-dedupe", args: ["max-distance": "6"])
+        XCTAssertTrue(dedupeDry.ok, dedupeDry.toJSONString())
+        let dedupeDryData = try decodeJSONDataField(dedupeDry)
+        XCTAssertEqual(dedupeDryData["dryRun"] as? Bool, true)
+        XCTAssertEqual(dedupeDryData["duplicateCount"] as? Int, 1)
+        XCTAssertEqual(dispatcher.vault.allEntries().count, 3)
+
+        // Dedupe apply deletes 1 duplicate leaving 2 entries
+        let dedupeApply = dispatcher.dispatch(command: "vault-dedupe", args: ["max-distance": "6", "apply": "true"])
+        XCTAssertTrue(dedupeApply.ok, dedupeApply.toJSONString())
+        let dedupeApplyData = try decodeJSONDataField(dedupeApply)
+        XCTAssertEqual(dedupeApplyData["dryRun"] as? Bool, false)
+        XCTAssertEqual((dedupeApplyData["deletedEntryIds"] as? [String])?.count, 1)
+        XCTAssertEqual(dispatcher.vault.allEntries().count, 2)
+        XCTAssertNotNil(dispatcher.vault.entry(withId: entryC.id))
+        _ = entryB
+
+        // Retention dry-run protects tagged/pinned entryC
+        let retDry = dispatcher.dispatch(command: "vault-retention", args: [
+            "max-age-days": "0",
+            "uploaded-only": "false",
+            "protect-pinned-and-tagged": "true",
+        ])
+        XCTAssertTrue(retDry.ok, retDry.toJSONString())
+        let retDryData = try decodeJSONDataField(retDry)
+        XCTAssertEqual(retDryData["dryRun"] as? Bool, true)
+        XCTAssertGreaterThanOrEqual(retDryData["protectedCount"] as? Int ?? 0, 1)
+        XCTAssertEqual(dispatcher.vault.allEntries().count, 2)
+    }
+
+    func testReplayAskAiAndSopGenerate() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ferro-capture-v04-ai-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let dispatcher = try CommandDispatcher(vaultRoot: tmpDir, policy: McpPolicyConfig())
+
+        // sop-generate writes PII-scrubbed Markdown
+        let outMd = tmpDir.appendingPathComponent("sop.md")
+        let sopResp = dispatcher.dispatch(command: "sop-generate", args: [
+            "format": "sop",
+            "app": "FerroCapture",
+            "notes": "Open settings and rotate token <your-api-token>",
+            "out": outMd.path,
+        ])
+        XCTAssertTrue(sopResp.ok, sopResp.toJSONString())
+        let sopData = try decodeJSONDataField(sopResp)
+        XCTAssertEqual(sopData["format"] as? String, "sop_guide")
+        XCTAssertEqual(sopData["outputPath"] as? String, outMd.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outMd.path))
+
+        // pr-walkthrough & bug-ticket format aliases
+        let prResp = dispatcher.dispatch(command: "sop-generate", args: ["format": "pr"])
+        XCTAssertTrue(prResp.ok, prResp.toJSONString())
+        XCTAssertEqual((try decodeJSONDataField(prResp))["format"] as? String, "pr_walkthrough")
+
+        let bugResp = dispatcher.dispatch(command: "sop-generate", args: ["format": "bug-ticket"])
+        XCTAssertTrue(bugResp.ok, bugResp.toJSONString())
+        XCTAssertEqual((try decodeJSONDataField(bugResp))["format"] as? String, "bug_ticket")
+
+        // replay-ask-ai returns structured response on missing clip gracefully
+        let missingClip = tmpDir.appendingPathComponent("missing.mp4")
+        let replayResp = dispatcher.dispatch(command: "replay-ask-ai", args: [
+            "path": missingClip.path,
+            "offline": "true",
+            "prompt": "Summarize what failed",
+        ])
+        XCTAssertTrue(replayResp.ok, replayResp.toJSONString())
+        let replayData = try decodeJSONDataField(replayResp)
+        XCTAssertEqual(replayData["usedOfflineFallback"] as? Bool, true)
+        XCTAssertNotNil(replayData["summary"] as? String)
     }
 }
