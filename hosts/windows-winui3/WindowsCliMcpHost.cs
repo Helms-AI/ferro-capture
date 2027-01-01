@@ -110,7 +110,7 @@ public sealed record CliEnvelope(
 
 public static class WindowsAiNativeHelp
 {
-    public const string Version = "0.3.0";
+    public const string Version = "0.4.0";
 
     /// <summary>
     /// All 37 canonical CLI/MCP verbs matching macOS <c>AiNativeHelp.swift</c> (35) plus
@@ -155,6 +155,14 @@ public static class WindowsAiNativeHelp
         new("ai-analyze", "ai_analyze", "Analyze text deterministically offline with PII redaction.", "read_only", [], [], new Dictionary<string, string> { ["mode"] = "bug-report|stacktrace-pack|design-xray", ["text"] = "required text" }, ["ferro-capture ai-analyze --mode stacktrace-pack --text err --json"]),
         new("settings-get", "settings_get", "Return persisted Windows app settings (all or single --key).", "read_only", [], [], new Dictionary<string, string> { ["key"] = "optional setting key" }, ["ferro-capture settings-get --json"]),
         new("settings-set", "settings_set", "Update and persist a Windows app setting in settings.json.", "local_write", [], [], new Dictionary<string, string> { ["key"] = "required setting key", ["value"] = "required value" }, ["ferro-capture settings-set --key quickShelfAutoDismissSeconds --value 10 --json"]),
+        new("capture-wait-for-change", "capture_wait_for_change", "Compare two BMP frames and report whether visual change exceeded threshold.", "read_only", [], [], new Dictionary<string, string> { ["left"] = "baseline BMP path", ["right"] = "candidate BMP path", ["threshold"] = "optional diff percent" }, ["ferro-capture capture-wait-for-change --left a.bmp --right b.bmp --json"]),
+        new("capture-assert-visual", "capture_assert_visual", "Assert two BMP images match within max pixel diff percent.", "read_only", [], [], new Dictionary<string, string> { ["left"] = "baseline BMP path", ["right"] = "actual BMP path", ["max_diff"] = "optional max diff percent" }, ["ferro-capture capture-assert-visual --left a.bmp --right b.bmp --json"]),
+        new("capture-annotate", "capture_annotate", "Draw a rectangle annotation onto a BMP image and save output.", "local_write", [], [], new Dictionary<string, string> { ["path"] = "input BMP path", ["out"] = "output BMP path", ["x"] = "rect x", ["y"] = "rect y", ["width"] = "rect width", ["height"] = "rect height" }, ["ferro-capture capture-annotate --path in.bmp --out out.bmp --x 10 --y 10 --width 80 --height 40 --json"]),
+        new("vault-semantic-search", "vault_semantic_search", "Search vault entries with offline synonym expansion and relevance scoring.", "read_only", [], [], new Dictionary<string, string> { ["query"] = "search text", ["limit"] = "optional max results" }, ["ferro-capture vault-semantic-search --query error --json"]),
+        new("vault-dedupe", "vault_dedupe", "Cluster near-duplicate BMP vault captures using 64-bit dHash.", "read_only", [], [], new Dictionary<string, string> { ["max_distance"] = "optional Hamming distance (default 6)" }, ["ferro-capture vault-dedupe --json"]),
+        new("vault-retention", "vault_retention", "Plan or execute age-based vault cleanup (dry-run by default).", "local_write", [], [], new Dictionary<string, string> { ["max_age_days"] = "optional max age (default 90)", ["dry_run"] = "true|false (default true)" }, ["ferro-capture vault-retention --max_age_days 90 --json"]),
+        new("replay-ask-ai", "replay_ask_ai", "Analyze trailing replay notes/transcript offline with PII redaction.", "read_only", [], [], new Dictionary<string, string> { ["prompt"] = "optional question", ["text"] = "optional OCR/transcript context" }, ["ferro-capture replay-ask-ai --prompt \"why did it fail?\" --json"]),
+        new("sop-generate", "sop_generate", "Generate PII-scrubbed Markdown SOP, PR walkthrough, or bug ticket.", "read_only", [], [], new Dictionary<string, string> { ["format"] = "sop-guide|pr-walkthrough|bug-ticket", ["app"] = "optional app name", ["text"] = "optional transcript/notes" }, ["ferro-capture sop-generate --format sop-guide --app FerroCapture --json"]),
     ];
 
     public static readonly IReadOnlyList<HelpWorkflowSpec> Workflows =
@@ -206,30 +214,23 @@ public static class WindowsAiNativeHelp
     }
 
     public static string LlmsCheatSheet() => string.Join('\n',
-        "# ferro-capture Windows CLI & MCP (v0.3.0)",
-        "Local-first capture, recording, replay, OCR, PII redaction, 25 hotkeys, 37 verbs & stdio MCP.",
+        "# ferro-capture Windows CLI & MCP (v0.4.0)",
+        "45 verbs, 26 hotkeys, WGC/MF+OCR+QR, dHash/diff, PII redaction & stdio MCP.",
+        "Discovery: `help --json` (`schema_version:1`), `<cmd> --help --json`, `mcp`.",
         "",
-        "## Discovery",
-        "- `ferro-capture help --json` - schema_version 1 catalog (37 commands)",
-        "- `ferro-capture <cmd> --help --json` - args_schema, side_effects & mcp_tool",
-        "- `ferro-capture mcp` - stdio JSON-RPC 2.0 server enforcing mcp-policy.json",
-        "",
-        "## Commands",
-        "- Discovery: `status`, `permissions`, `list-displays`, `list-windows`",
-        "- Settings: `settings-get [--key]`, `settings-set --key --value`",
-        "- Capture: `capture-region`, `capture-window`, `capture-display`",
-        "- Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `video-reframe`, `video-silence-trim`",
-        "- Studio: `scroll-stitch`, `studio-export`",
+        "## Verbs (45)",
+        "- Info: `status`, `permissions`, `list-displays`, `list-windows`",
+        "- Settings: `settings-get`, `settings-set`",
+        "- Capture: `capture-region`, `capture-window`, `capture-display`, `capture-wait-for-change`, `capture-assert-visual`, `capture-annotate`",
+        "- Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `replay-ask-ai`, `video-reframe`, `video-silence-trim`",
+        "- Studio/Docs: `scroll-stitch`, `studio-export`, `sop-generate`",
         "- Vision/PII: `ocr-extract`, `qr-decode`, `redact-scan-pii`",
-        "- Vault: `vault-search`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`",
+        "- Vault: `vault-search`, `vault-semantic-search`, `vault-dedupe`, `vault-retention`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`",
         "- Storage: `storage-list-providers`, `storage-upload`, `storage-queue-status`, `storage-retry-dlq`",
-        "- Automation: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`",
-        "- AI: `ai-analyze --mode bug-report|stacktrace-pack|design-xray --text`",
+        "- Auto/AI: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `ai-analyze`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`",
         "",
-        "## Policy Gates",
-        "- PII auto-redaction ON by default (`mcp-policy.json`).",
-        "- Cloud uploads & mic/camera OFF by default (`--allow-upload`, `--allow-av`).",
-        "- Errors return `{ ok: false, schema_version: 1, error: { code, message, hint } }`.");
+        "## Policy",
+        "PII auto-redact ON; upload & mic/cam OFF (`--allow-upload`, `--allow-av`).");
 }
 
 public sealed class McpPolicyGuard
@@ -373,14 +374,122 @@ public sealed class WindowsCliDispatcher
                     return CliEnvelope.Success(normalized, payload);
                 }
                 case "permissions":
+                {
+                    var wgc = WgcMediaFoundationProbe.Probe();
                     return CliEnvelope.Success(normalized, new
                     {
                         platform = OperatingSystem.IsWindows() ? "windows" : "non-windows",
                         isWindows = OperatingSystem.IsWindows(),
+                        videoBackend = wgc.SelectedBackend,
+                        wgcSupported = wgc.GraphicsCaptureSupported,
+                        mediaFoundationAvailable = wgc.MediaFoundationAvailable,
                         ffmpegOnPath = IsCommandAvailable("ffmpeg"),
                         tesseractOnPath = IsCommandAvailable("tesseract"),
                         zbarimgOnPath = IsCommandAvailable("zbarimg"),
                     });
+                }
+                case "capture-wait-for-change":
+                case "capture-assert-visual":
+                {
+                    if (!args.TryGetValue("left", out var leftPath) || !File.Exists(leftPath)) return MissingArg(normalized, "left");
+                    if (!args.TryGetValue("right", out var rightPath) || !File.Exists(rightPath)) return MissingArg(normalized, "right");
+                    var maxDiff = args.TryGetValue("max_diff", out var md) && double.TryParse(md, out var mdVal) ? mdVal
+                        : args.TryGetValue("threshold", out var th) && double.TryParse(th, out var thVal) ? thVal : 1.0;
+                    var left = BmpPixelCodec.DecodeToGray(await File.ReadAllBytesAsync(leftPath, ct));
+                    var right = BmpPixelCodec.DecodeToGray(await File.ReadAllBytesAsync(rightPath, ct));
+                    var diff = VisualDiffEngine.Compare(left, right, maxDiffPercent: maxDiff);
+                    return CliEnvelope.Success(normalized, new
+                    {
+                        changed = diff.ChangedPixels > 0,
+                        diffPercent = diff.DiffPercent,
+                        changedPixels = diff.ChangedPixels,
+                        totalPixels = diff.TotalPixels,
+                        passed = normalized == "capture-wait-for-change" ? diff.DiffPercent >= maxDiff : diff.Passed,
+                    });
+                }
+                case "capture-annotate":
+                {
+                    if (!args.TryGetValue("path", out var inPath) || !File.Exists(inPath)) return MissingArg(normalized, "path");
+                    var outPath = args.TryGetValue("out", out var op) && !string.IsNullOrWhiteSpace(op) ? op : inPath;
+                    var x = args.TryGetValue("x", out var xs) && int.TryParse(xs, out var xi) ? xi : 0;
+                    var y = args.TryGetValue("y", out var ys) && int.TryParse(ys, out var yi) ? yi : 0;
+                    var w = args.TryGetValue("width", out var ws) && int.TryParse(ws, out var wi) ? wi : 32;
+                    var h = args.TryGetValue("height", out var hs) && int.TryParse(hs, out var hi) ? hi : 32;
+                    var src = await File.ReadAllBytesAsync(inPath, ct);
+                    var annotated = BmpPixelCodec.DrawAnnotationRect(src, x, y, w, h, 220, 38, 38);
+                    await File.WriteAllBytesAsync(outPath, annotated, ct);
+                    return CliEnvelope.Success(normalized, new { path = outPath, byteCount = annotated.LongLength });
+                }
+                case "vault-semantic-search":
+                {
+                    args.TryGetValue("query", out var q);
+                    var limit = args.TryGetValue("limit", out var ls) && int.TryParse(ls, out var li) ? li : 20;
+                    var hits = SemanticVaultSearcher.Search(q ?? string.Empty, _vaultStore.Load(), limit);
+                    return CliEnvelope.Success(normalized, new { count = hits.Count, hits });
+                }
+                case "vault-dedupe":
+                {
+                    var maxDist = args.TryGetValue("max_distance", out var md) && int.TryParse(md, out var mi) ? mi : 6;
+                    var hashes = new List<(string Id, ulong Hash)>();
+                    foreach (var entry in _vaultStore.Load())
+                    {
+                        if (!File.Exists(entry.FilePath) || !entry.FilePath.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)) continue;
+                        try
+                        {
+                            var gray = BmpPixelCodec.DecodeToGray(await File.ReadAllBytesAsync(entry.FilePath, ct));
+                            hashes.Add((entry.Id, PerceptualHash.ComputeDHash(gray)));
+                        }
+                        catch
+                        {
+                            // Skip unreadable images during dedupe scan.
+                        }
+                    }
+                    var clusters = PerceptualHash.FindNearDuplicates(hashes, maxDist);
+                    return CliEnvelope.Success(normalized, new { scanned = hashes.Count, clusterCount = clusters.Count, clusters });
+                }
+                case "vault-retention":
+                {
+                    var maxAge = args.TryGetValue("max_age_days", out var ma) && int.TryParse(ma, out var mi) ? mi : 90;
+                    var dryRun = !args.TryGetValue("dry_run", out var dr) || !string.Equals(dr, "false", StringComparison.OrdinalIgnoreCase);
+                    var plan = RetentionPlanner.Plan(
+                        _vaultStore.Load(),
+                        new HashSet<string>(StringComparer.Ordinal),
+                        DateTimeOffset.UtcNow,
+                        new RetentionPolicy(MaxAgeDays: maxAge));
+                    var deleted = RetentionPlanner.Execute(plan, dryRun, _vaultStore);
+                    return CliEnvelope.Success(normalized, new
+                    {
+                        dryRun,
+                        keepCount = plan.Keep.Count,
+                        removeCount = plan.Remove.Count,
+                        reclaimBytes = plan.ReclaimBytes,
+                        deletedCount = deleted,
+                    });
+                }
+                case "replay-ask-ai":
+                {
+                    args.TryGetValue("prompt", out var prompt);
+                    args.TryGetValue("text", out var rawCtx);
+                    var scrubbed = PiiScanner.Scan(rawCtx ?? string.Empty);
+                    return CliEnvelope.Success(normalized, new
+                    {
+                        offline = true,
+                        prompt = string.IsNullOrWhiteSpace(prompt) ? "What just happened and why did it fail?" : prompt,
+                        redactedFindingCount = scrubbed.Findings.Count,
+                        summary = scrubbed.RedactedText.Length == 0
+                            ? "No trailing replay OCR context provided."
+                            : $"Analyzed {scrubbed.RedactedText.Length} chars offline ({scrubbed.Findings.Count} sensitive items scrubbed).",
+                        contextPreview = scrubbed.RedactedText,
+                    });
+                }
+                case "sop-generate":
+                {
+                    args.TryGetValue("format", out var fmt);
+                    args.TryGetValue("app", out var app);
+                    args.TryGetValue("text", out var txt);
+                    var doc = WorkflowDocumentGenerator.Generate(fmt ?? "sop-guide", app ?? "FerroCapture", txt);
+                    return CliEnvelope.Success(normalized, doc);
+                }
                 case "settings-get":
                     return HandleSettingsGet(normalized, args);
                 case "settings-set":

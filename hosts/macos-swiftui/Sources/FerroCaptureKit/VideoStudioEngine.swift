@@ -4,9 +4,62 @@ import CoreImage
 import CoreMedia
 import Foundation
 import ImageIO
+import Metal
 import os
 import Speech
 import UniformTypeIdentifiers
+
+// MARK: - Hardware Metal GPU Video Compositor
+
+public final class MetalVideoCompositor: @unchecked Sendable {
+    public static let shared = MetalVideoCompositor()
+
+    private let lock = NSLock()
+    private var initialized = false
+    private var device: (any MTLDevice)?
+    private var context: CIContext?
+
+    private init() {}
+
+    private func ensureInitialized() -> (device: (any MTLDevice)?, context: CIContext) {
+        lock.lock()
+        defer { lock.unlock() }
+        if !initialized {
+            let dev = MTLCreateSystemDefaultDevice()
+            device = dev
+            if let dev {
+                context = CIContext(mtlDevice: dev, options: [.cacheIntermediates: false])
+            } else {
+                context = CIContext(options: [.cacheIntermediates: false])
+            }
+            initialized = true
+        }
+        return (device, context ?? CIContext(options: [.cacheIntermediates: false]))
+    }
+
+    public var isMetalActive: Bool {
+        ensureInitialized().device != nil
+    }
+
+    public var deviceName: String {
+        ensureInitialized().device?.name ?? "CPU CoreImage Fallback"
+    }
+
+    public func ciContext() -> CIContext {
+        ensureInitialized().context
+    }
+
+    public func renderImage(_ image: CIImage, extent: CGRect) -> CGImage? {
+        ensureInitialized().context.createCGImage(image, from: extent)
+    }
+
+    public func clearCaches() {
+        lock.lock()
+        let ctx = context
+        lock.unlock()
+        ctx?.clearCaches()
+    }
+}
 
 // MARK: - Clip Splitting & Speed Multiplier Timeline
 
@@ -15,6 +68,8 @@ public struct ClipSegment: Codable, Sendable, Identifiable, Equatable {
     public var label: String
     public var startSec: Double
     public var endSec: Double
+    public var trimStartOffsetSec: Double
+    public var trimEndOffsetSec: Double
     public var speedMultiplier: Double
     public var isMuted: Bool
 
@@ -23,6 +78,8 @@ public struct ClipSegment: Codable, Sendable, Identifiable, Equatable {
         label: String,
         startSec: Double,
         endSec: Double,
+        trimStartOffsetSec: Double = 0.0,
+        trimEndOffsetSec: Double = 0.0,
         speedMultiplier: Double = 1.0,
         isMuted: Bool = false
     ) {
@@ -30,12 +87,38 @@ public struct ClipSegment: Codable, Sendable, Identifiable, Equatable {
         self.label = label
         self.startSec = max(0, startSec)
         self.endSec = max(self.startSec, endSec)
+        let rawDur = max(0, self.endSec - self.startSec)
+        self.trimStartOffsetSec = min(rawDur, max(0, trimStartOffsetSec))
+        self.trimEndOffsetSec = min(max(0, rawDur - self.trimStartOffsetSec), max(0, trimEndOffsetSec))
         self.speedMultiplier = min(8.0, max(0.25, speedMultiplier))
         self.isMuted = isMuted
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        self.label = try c.decodeIfPresent(String.self, forKey: .label) ?? "Clip"
+        self.startSec = max(0, try c.decode(Double.self, forKey: .startSec))
+        self.endSec = max(self.startSec, try c.decode(Double.self, forKey: .endSec))
+        let rawDur = max(0, self.endSec - self.startSec)
+        let tStart = max(0, try c.decodeIfPresent(Double.self, forKey: .trimStartOffsetSec) ?? 0)
+        let tEnd = max(0, try c.decodeIfPresent(Double.self, forKey: .trimEndOffsetSec) ?? 0)
+        self.trimStartOffsetSec = min(rawDur, tStart)
+        self.trimEndOffsetSec = min(max(0, rawDur - self.trimStartOffsetSec), tEnd)
+        self.speedMultiplier = min(8.0, max(0.25, try c.decodeIfPresent(Double.self, forKey: .speedMultiplier) ?? 1.0))
+        self.isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+    }
+
+    public var trimmedStartSec: Double {
+        min(endSec, startSec + max(0, trimStartOffsetSec))
+    }
+
+    public var trimmedEndSec: Double {
+        max(trimmedStartSec, endSec - max(0, trimEndOffsetSec))
+    }
+
     public var sourceDurationSec: Double {
-        max(0, endSec - startSec)
+        max(0, trimmedEndSec - trimmedStartSec)
     }
 
     public var effectiveDurationSec: Double {
@@ -113,6 +196,37 @@ public struct ClipTimeline: Codable, Sendable, Equatable {
             var copy = seg
             copy.speedMultiplier = clamped
             return copy
+        }
+        return ClipTimeline(sourceDurationSec: sourceDurationSec, segments: updated)
+    }
+
+    public func setSegmentSpeed(id: String, speed: Double) -> ClipTimeline {
+        let clamped = min(4.0, max(0.25, speed))
+        let updated = segments.map { seg -> ClipSegment in
+            guard seg.id == id else { return seg }
+            var copy = seg
+            copy.speedMultiplier = clamped
+            return copy
+        }
+        return ClipTimeline(sourceDurationSec: sourceDurationSec, segments: updated)
+    }
+
+    public func trimSegment(id: String, trimStartOffsetSec: Double, trimEndOffsetSec: Double) -> ClipTimeline {
+        let updated = segments.map { seg -> ClipSegment in
+            guard seg.id == id else { return seg }
+            let rawDur = max(0, seg.endSec - seg.startSec)
+            let safeStart = min(rawDur, max(0, trimStartOffsetSec))
+            let safeEnd = min(max(0, rawDur - safeStart), max(0, trimEndOffsetSec))
+            return ClipSegment(
+                id: seg.id,
+                label: seg.label,
+                startSec: seg.startSec,
+                endSec: seg.endSec,
+                trimStartOffsetSec: safeStart,
+                trimEndOffsetSec: safeEnd,
+                speedMultiplier: seg.speedMultiplier,
+                isMuted: seg.isMuted
+            )
         }
         return ClipTimeline(sourceDurationSec: sourceDurationSec, segments: updated)
     }
@@ -602,6 +716,42 @@ public enum SrtCaptionGenerator {
         return outputURL
     }
 
+    public static func updateCue(
+        _ cues: [CaptionCue],
+        index: Int,
+        startSec: Double? = nil,
+        endSec: Double? = nil,
+        text: String? = nil
+    ) -> [CaptionCue] {
+        cues.map { cue in
+            guard cue.index == index else { return cue }
+            let s = max(0, startSec ?? cue.startSec)
+            let e = max(s, endSec ?? cue.endSec)
+            return CaptionCue(index: cue.index, startSec: s, endSec: e, text: text ?? cue.text)
+        }
+    }
+
+    public static func insertCue(
+        _ cues: [CaptionCue],
+        startSec: Double,
+        endSec: Double,
+        text: String
+    ) -> [CaptionCue] {
+        let s = max(0, startSec)
+        let e = max(s, endSec)
+        var next = cues
+        next.append(CaptionCue(index: cues.count + 1, startSec: s, endSec: e, text: text))
+        return next.sorted { $0.startSec < $1.startSec }.enumerated().map { idx, cue in
+            CaptionCue(index: idx + 1, startSec: cue.startSec, endSec: cue.endSec, text: cue.text)
+        }
+    }
+
+    public static func deleteCue(_ cues: [CaptionCue], index: Int) -> [CaptionCue] {
+        cues.filter { $0.index != index }.enumerated().map { idx, cue in
+            CaptionCue(index: idx + 1, startSec: cue.startSec, endSec: cue.endSec, text: cue.text)
+        }
+    }
+
     public static func parseSrt(_ srt: String) -> [CaptionCue] {
         let normalized = srt.replacingOccurrences(of: "\r\n", with: "\n")
         let blocks = normalized.components(separatedBy: "\n\n")
@@ -951,8 +1101,8 @@ public enum VideoExporter {
         let globalSpeed = min(8.0, max(0.25, playbackSpeedMultiplier))
         var insertCursor = CMTime.zero
         for seg in segments {
-            let start = max(0, min(sourceDurationSec, seg.startSec))
-            let end = max(start, min(sourceDurationSec, seg.endSec))
+            let start = max(0, min(sourceDurationSec, seg.trimmedStartSec))
+            let end = max(start, min(sourceDurationSec, seg.trimmedEndSec))
             let segDur = end - start
             guard segDur > 0.02 else { continue }
 
@@ -1345,7 +1495,7 @@ public enum VideoExporter {
         }
         writer.startSession(atSourceTime: .zero)
 
-        let ciContext: CIContext? = motionBlur ? CIContext(options: [.cacheIntermediates: false]) : nil
+        let ciContext: CIContext? = motionBlur ? MetalVideoCompositor.shared.ciContext() : nil
         let targetRect = CGRect(x: 0, y: 0, width: width, height: height)
 
         let queue = DispatchQueue(label: "ai.ferro.capture.video-writer")

@@ -47,6 +47,51 @@ public struct OrphanSweepReport: Sendable, Equatable {
     }
 }
 
+public struct MemoryPressurePurgeReport: Sendable, Equatable {
+    public let evictedBufferCount: Int
+    public let clearedDirectImageCount: Int
+    public let releasedTrackedBytes: Int
+    public let residentBytesBefore: UInt64
+    public let residentBytesAfter: UInt64
+    public let timestampISO: String
+
+    public init(
+        evictedBufferCount: Int,
+        clearedDirectImageCount: Int,
+        releasedTrackedBytes: Int,
+        residentBytesBefore: UInt64,
+        residentBytesAfter: UInt64,
+        timestampISO: String
+    ) {
+        self.evictedBufferCount = evictedBufferCount
+        self.clearedDirectImageCount = clearedDirectImageCount
+        self.releasedTrackedBytes = releasedTrackedBytes
+        self.residentBytesBefore = residentBytesBefore
+        self.residentBytesAfter = residentBytesAfter
+        self.timestampISO = timestampISO
+    }
+}
+
+/// Reports live resident footprint (`phys_footprint`) and purges idle caches when returning to tray mode.
+public enum TrayMemoryPurger {
+    public static func currentResidentBytes() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let kr: kern_return_t = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), rebound, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else { return 0 }
+        return info.phys_footprint
+    }
+
+    @discardableResult
+    public static func purge(pool: CaptureMemoryPool = .shared) -> MemoryPressurePurgeReport {
+        pool.purgeForTrayIdle()
+    }
+}
+
 // MARK: - RAII Spill File Handle
 
 public final class SpillFileHandle: @unchecked Sendable {
@@ -243,11 +288,15 @@ public final class CaptureMemoryPool: @unchecked Sendable {
     private struct State {
         var usedMemoryBytes: Int = 0
         var buffers: [UUID: WeakBufferBox] = [:]
+        var directImages: [String: CGImage] = [:]
+        var directImageOrder: [String] = []
         var isUnderPressure: Bool = false
         var pressureSource: (any DispatchSourceMemoryPressure)?
         var pressureHandler: (@Sendable () -> Void)?
         var didCreateSessionDir: Bool = false
     }
+
+    private static let maxDirectImages = 8
 
     public let budget: CaptureMemoryBudget
     public let baseDirectory: URL
@@ -278,6 +327,66 @@ public final class CaptureMemoryPool: @unchecked Sendable {
             state.buffers = state.buffers.filter { $0.value.buffer != nil }
             return state.buffers.count
         }
+    }
+
+    public var directImageCount: Int {
+        lock.withLock { $0.directImages.count }
+    }
+
+    /// Zero-copy handoff slot storing a `CGImage` reference directly in memory (zero PNG encode/decode).
+    public func storeDirectImage(_ image: CGImage, key: String) {
+        lock.withLock { state in
+            state.directImages[key] = image
+            state.directImageOrder.removeAll { $0 == key }
+            state.directImageOrder.append(key)
+            while state.directImageOrder.count > Self.maxDirectImages {
+                let oldest = state.directImageOrder.removeFirst()
+                state.directImages.removeValue(forKey: oldest)
+            }
+        }
+    }
+
+    public func fetchDirectImage(key: String) -> CGImage? {
+        lock.withLock { $0.directImages[key] }
+    }
+
+    public func removeDirectImage(key: String) {
+        lock.withLock { state in
+            state.directImages.removeValue(forKey: key)
+            state.directImageOrder.removeAll { $0 == key }
+        }
+    }
+
+    /// Spills live in-memory buffers to disk, clears zero-copy direct images, and releases allocator pages.
+    @discardableResult
+    public func purgeForTrayIdle() -> MemoryPressurePurgeReport {
+        let before = TrayMemoryPurger.currentResidentBytes()
+        let (liveBuffers, trackedBefore, clearedDirect, callback) = lock.withLock { state -> ([SpillableImageBuffer], Int, Int, (@Sendable () -> Void)?) in
+            let alive = state.buffers.values.compactMap(\.buffer)
+            state.buffers = state.buffers.filter { $0.value.buffer != nil }
+            let directCount = state.directImages.count
+            state.directImages.removeAll()
+            state.directImageOrder.removeAll()
+            return (alive, state.usedMemoryBytes, directCount, state.pressureHandler)
+        }
+        var evicted = 0
+        for buffer in liveBuffers where !buffer.isSpilled {
+            if buffer.spillToDisk() {
+                evicted += 1
+            }
+        }
+        callback?()
+        _ = malloc_zone_pressure_relief(nil, 0)
+        let after = TrayMemoryPurger.currentResidentBytes()
+        let trackedAfter = usedMemoryBytes
+        return MemoryPressurePurgeReport(
+            evictedBufferCount: evicted,
+            clearedDirectImageCount: clearedDirect,
+            releasedTrackedBytes: max(0, trackedBefore - trackedAfter),
+            residentBytesBefore: before,
+            residentBytesAfter: after,
+            timestampISO: ISO8601DateFormatter().string(from: Date())
+        )
     }
 
     public func store(_ image: CGImage) -> SpillableImageBuffer {
@@ -359,6 +468,8 @@ public final class CaptureMemoryPool: @unchecked Sendable {
         let (liveBuffers, pressureSource) = lock.withLock { state -> ([SpillableImageBuffer], (any DispatchSourceMemoryPressure)?) in
             let alive = state.buffers.values.compactMap(\.buffer)
             state.buffers.removeAll()
+            state.directImages.removeAll()
+            state.directImageOrder.removeAll()
             let src = state.pressureSource
             state.pressureSource = nil
             state.pressureHandler = nil

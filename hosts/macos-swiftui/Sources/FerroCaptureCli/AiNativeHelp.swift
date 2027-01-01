@@ -56,6 +56,59 @@ public enum AiNativeHelp {
         HelpCommandSpec(command: "capture-window", mcpTool: "capture_window", summary: "Capture a window by window ID or interactively.", sideEffects: "local_write", requiresPermission: ["screen_recording"], requiresPolicy: [], argsSchema: ["window_id": "optional integer", "out": "optional path"], examples: ["ferro-capture capture-window --window-id 42 --json"]),
         HelpCommandSpec(command: "capture-display", mcpTool: "capture_display", summary: "Capture the primary display to the local vault.", sideEffects: "local_write", requiresPermission: ["screen_recording"], requiresPolicy: [], argsSchema: ["out": "optional path"], examples: ["ferro-capture capture-display --json"]),
         HelpCommandSpec(
+            command: "capture-wait-for-change",
+            mcpTool: "capture_wait_for_change",
+            summary: "Poll display/region via VisualDiffEngine until changed >= threshold or stabilized (or compare --left/--right).",
+            sideEffects: "local_write",
+            requiresPermission: ["screen_recording"],
+            requiresPolicy: [],
+            argsSchema: [
+                "left": "optional baseline image path (skips live capture)",
+                "right": "optional candidate image path (skips live capture)",
+                "region": "optional x,y,w,h",
+                "display": "optional display ID integer",
+                "threshold": "optional diff percent threshold (default 0.5)",
+                "stable_ms": "optional stabilization wait ms",
+                "timeout_ms": "optional max wait ms (default 10000)",
+                "interval_ms": "optional poll interval ms (default 250)",
+                "heatmap_out": "optional heatmap PNG path",
+            ],
+            examples: ["ferro-capture capture-wait-for-change --threshold 1.0 --timeout-ms 5000 --json"]
+        ),
+        HelpCommandSpec(
+            command: "capture-assert-visual",
+            mcpTool: "capture_assert_visual",
+            summary: "Assert image/display matches --baseline within pixel diff threshold and return OCR diff + heatmap.",
+            sideEffects: "local_write",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: [
+                "baseline": "required baseline image path",
+                "path": "optional candidate image path (captures display if omitted)",
+                "region": "optional x,y,w,h when capturing live",
+                "max_diff_percent": "optional allowed diff percent (default 0.0)",
+                "pixel_threshold": "optional channel delta threshold 0..255 (default 12)",
+                "heatmap_out": "optional heatmap PNG output path",
+            ],
+            examples: ["ferro-capture capture-assert-visual --baseline base.png --path cand.png --json"]
+        ),
+        HelpCommandSpec(
+            command: "capture-annotate",
+            mcpTool: "capture_annotate",
+            summary: "Apply JSON VectorAnnotation array (incl. magnify_loupe, blur_redact, arrow, text) and export.",
+            sideEffects: "local_write",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: [
+                "path": "required input image path",
+                "annotations": "optional JSON array of VectorAnnotation objects",
+                "out": "optional output file path",
+                "format": "optional png|png-optimized|webp|heic|jpeg|pdf (default png)",
+                "scale": "optional 0.5..3.0 (default 1)",
+            ],
+            examples: ["ferro-capture capture-annotate --path in.png --format webp --out out.webp --json"]
+        ),
+        HelpCommandSpec(
             command: "record-start",
             mcpTool: "record_start",
             summary: "Start ScreenCaptureKit VideoToolbox recording (video-only by default; mic/camera require allow_av).",
@@ -138,7 +191,7 @@ public enum AiNativeHelp {
             argsSchema: [
                 "path": "required input image path",
                 "out": "optional output file path",
-                "format": "optional png|jpeg|pdf|webp (default png)",
+                "format": "optional png|png-optimized|webp|heic|jpeg|pdf (default png)",
                 "scale": "optional 1|2 (default 1)",
                 "auto_redact": "optional bool (default false)",
             ],
@@ -182,6 +235,82 @@ public enum AiNativeHelp {
         ),
         HelpCommandSpec(command: "vault-sessions", mcpTool: "vault_sessions", summary: "Group local vault captures into app-based Smart Sessions.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture vault-sessions --json"]),
         HelpCommandSpec(command: "vault-diff", mcpTool: "vault_diff", summary: "Compute OCR and metadata diff between two vault entries.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["left": "left entry id", "right": "right entry id"], examples: ["ferro-capture vault-diff --left <id1> --right <id2> --json"]),
+        HelpCommandSpec(
+            command: "vault-semantic-search",
+            mcpTool: "vault_semantic_search",
+            summary: "Search vault entries using SemanticVaultIndex (concept synonyms, color, feature print) + FTS5.",
+            sideEffects: "read_only",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: [
+                "query": "required search query",
+                "limit": "optional max hits (default 20)",
+                "image": "optional query image path for visual similarity",
+            ],
+            examples: ["ferro-capture vault-semantic-search --query \"timeout error\" --json"]
+        ),
+        HelpCommandSpec(
+            command: "vault-dedupe",
+            mcpTool: "vault_dedupe",
+            summary: "Detect near-duplicate vault captures via 64-bit dHash (dry-run by default; --apply true removes dupes).",
+            sideEffects: "local_write",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: [
+                "max_distance": "optional Hamming distance threshold (default 6)",
+                "apply": "optional bool (default false; dry-run)",
+            ],
+            examples: ["ferro-capture vault-dedupe --max-distance 6 --json"]
+        ),
+        HelpCommandSpec(
+            command: "vault-retention",
+            mcpTool: "vault_retention",
+            summary: "Plan or apply safe vault retention (dry-run default; protects pinned and tagged entries).",
+            sideEffects: "local_write",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: [
+                "apply": "optional bool (default false; dry-run)",
+                "max_age_days": "optional max age in days (default 30)",
+                "max_total_bytes": "optional vault size cap in bytes",
+                "uploaded_only": "optional bool (default true)",
+                "protect_pinned_and_tagged": "optional bool (default true)",
+                "use_trash": "optional bool (default true)",
+            ],
+            examples: ["ferro-capture vault-retention --max-age-days 30 --json"]
+        ),
+        HelpCommandSpec(
+            command: "replay-ask-ai",
+            mcpTool: "replay_ask_ai",
+            summary: "Analyze trailing replay video clip via ReplayCopilotService with PII redaction.",
+            sideEffects: "read_only",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: [
+                "path": "optional video path (uses latest vault video if omitted)",
+                "last_seconds": "optional trailing seconds (default 30)",
+                "prompt": "optional question about the clip",
+                "offline": "optional bool (default true)",
+            ],
+            examples: ["ferro-capture replay-ask-ai --last-seconds 30 --offline true --json"]
+        ),
+        HelpCommandSpec(
+            command: "sop-generate",
+            mcpTool: "sop_generate",
+            summary: "Generate PII-scrubbed SOP guide, PR walkthrough, or bug ticket Markdown.",
+            sideEffects: "local_write",
+            requiresPermission: [],
+            requiresPolicy: [],
+            argsSchema: [
+                "format": "optional sop|pr|bug-ticket (default sop)",
+                "path": "optional video path for keyframe extraction",
+                "app": "optional app name (default FerroCapture)",
+                "notes": "optional step notes or transcript text",
+                "out": "optional Markdown output path",
+                "assets_dir": "optional keyframe output directory",
+            ],
+            examples: ["ferro-capture sop-generate --format sop --out guide.md --json"]
+        ),
         HelpCommandSpec(command: "ai-build-pipeline", mcpTool: "ai_build_pipeline", summary: "Build a conflict-free ShareX-style pipeline from plain English.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["prompt": "plain-English workflow description"], examples: ["ferro-capture ai-build-pipeline --prompt \"capture window redact secrets upload OneDrive\" --json"]),
         HelpCommandSpec(command: "ocr-extract", mcpTool: "ocr_extract", summary: "Run offline Apple Vision OCR on an image file.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["path": "required image path"], examples: ["ferro-capture ocr-extract --path shot.png --json"]),
         HelpCommandSpec(command: "qr-decode", mcpTool: "qr_decode", summary: "Decode QR codes and barcodes offline using Apple Vision.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["path": "required image path"], examples: ["ferro-capture qr-decode --path code.png --json"]),
@@ -196,7 +325,7 @@ public enum AiNativeHelp {
         HelpCommandSpec(command: "storage-retry-dlq", mcpTool: "storage_retry_dlq", summary: "Retry queued offline uploads through live provider adapters.", sideEffects: "network_upload", requiresPermission: [], requiresPolicy: ["allow_upload"], argsSchema: [:], examples: ["ferro-capture --allow-upload storage-retry-dlq --json"]),
         HelpCommandSpec(command: "pipeline-list", mcpTool: "pipeline_list", summary: "List persisted automation pipelines from pipelines.json (with defaults).", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture pipeline-list --json"]),
         HelpCommandSpec(command: "pipeline-run", mcpTool: "pipeline_run", summary: "Execute a persisted pipeline end-to-end (cloud upload step gated by --allow-upload).", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["id": "required pipeline id", "path": "optional existing image path", "provider": "optional override provider id"], examples: ["ferro-capture pipeline-run --id quick-ocr-clipboard --json"]),
-        HelpCommandSpec(command: "hotkeys-list", mcpTool: "hotkeys_list", summary: "List all 23 global hotkey bindings from persisted hotkeys.json and conflict status.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture hotkeys-list --json"]),
+        HelpCommandSpec(command: "hotkeys-list", mcpTool: "hotkeys_list", summary: "List all 26 global hotkey bindings from persisted hotkeys.json and conflict status.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture hotkeys-list --json"]),
         HelpCommandSpec(command: "hotkeys-set", mcpTool: "hotkeys_set", summary: "Update and persist a global shortcut binding in hotkeys.json.", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["action": "required action id", "shortcut": "required combo"], examples: ["ferro-capture hotkeys-set --action capture_region --shortcut ⇧⌘4 --json"]),
         HelpCommandSpec(command: "hotkeys-preset", mcpTool: "hotkeys_preset", summary: "Switch and persist keymap preset (ferro|macos|cleanshot|sharex) in hotkeys.json.", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["preset": "required preset id"], examples: ["ferro-capture hotkeys-preset --preset cleanshot --json"]),
         HelpCommandSpec(
@@ -233,7 +362,7 @@ public enum AiNativeHelp {
         let payload = RootHelpPayload(
             schemaVersion: 1,
             tool: "ferro-capture",
-            version: "0.3.0",
+            version: "0.4.0",
             coreBinary: "ferro-capture-core",
             externalCompiler: "ferro (read-only Helms-AI/ferro)",
             platform: "macos-arm64",
@@ -266,33 +395,29 @@ public enum AiNativeHelp {
     }
 
     private static let cachedLlmsCard: String = """
-    # ferro-capture CLI & MCP (v0.3.0)
-    Local-first screen capture, H.264/HEVC recording, Vision OCR, PII redaction, 9 OAuth storage providers, 23 hotkeys & stdio MCP.
-    Core binary: `ferro-capture-core` (distinct from external read-only `ferro` compiler).
+    # ferro-capture CLI & MCP (v0.4.0)
+    Local-first screen capture, recording, Vision OCR, PII redaction, 9 OAuth providers, 26 hotkeys, 45 1:1 CLI/MCP verbs.
+    Core binary: `ferro-capture-core` (distinct from external `ferro` compiler).
 
-    ## Discovery (AI-Native)
-    - `ferro-capture help --json` — RFC 8259 command/workflow/capability catalog
-    - `ferro-capture <cmd> --help --json` — exact schema, side_effects & mcp_tool
+    ## Discovery
+    - `ferro-capture help --json` — command/workflow catalog (schema_version: 1)
+    - `ferro-capture <cmd> --help --json` — args, side_effects & mcp_tool
     - `ferro-capture mcp` — stdio JSON-RPC 2.0 server (1:1 with CLI)
-    - `ferro-capture skills list|get|path` — bundled harness workflow guides
 
-    ## Core Commands
+    ## 45 Commands
     - Discovery: `status`, `permissions`, `list-displays`, `list-windows`
-    - Capture: `capture-region`, `capture-window`, `capture-display`
-    - Video: `record-start` (`--duration`), `record-stop`, `record-status`, `replay-save`, `video-reframe`, `video-silence-trim`
-    - Studio: `scroll-stitch --paths`, `studio-export --path --format`
-    - Vision/PII: `ocr-extract --path`, `qr-decode --path`, `redact-scan-pii --text`
-    - Vault: `vault-search`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`
-    - Storage (9 default-enabled): `storage-list-providers`, `storage-upload` (`--allow-upload`), `storage-queue-status`, `storage-retry-dlq`
+    - Capture: `capture-region`, `capture-window`, `capture-display`, `capture-wait-for-change`, `capture-assert-visual`, `capture-annotate`
+    - Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `replay-ask-ai`, `video-reframe`, `video-silence-trim`, `sop-generate`
+    - Studio: `scroll-stitch`, `studio-export` (`png|png-optimized|webp|heic|jpeg|pdf`)
+    - Vision/PII: `ocr-extract`, `qr-decode`, `redact-scan-pii`
+    - Vault: `vault-search`, `vault-semantic-search`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`, `vault-dedupe`, `vault-retention`
+    - Storage: `storage-list-providers`, `storage-upload` (`--allow-upload`), `storage-queue-status`, `storage-retry-dlq`
     - Automation: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`
-    - Settings: `settings-get`, `settings-set`
-    - AI: `ai-analyze --mode bug-report|stacktrace-pack|design-xray --text [--model]`
+    - Settings & AI: `settings-get`, `settings-set`, `ai-analyze`
 
-    ## Process Policy Gates
-    - PII auto-redaction ON by default (`--no-auto-redact-pii` disables).
-    - Cloud uploads & mic/camera OFF by default (`--allow-upload`, `--allow-av`).
-    - Video-only recording works without `--allow-av`.
-    - Errors return `{ ok: false, error: { code, message, hint, fix_command, docs_command } }`.
+    ## Policy Gates
+    - PII redaction ON (`--no-auto-redact-pii` disables). Uploads & mic/camera OFF (`--allow-upload`, `--allow-av`).
+    - Errors: `{ ok: false, error: { code, message, hint, fix_command, docs_command } }`.
     """
 
     public static func llmsCheatSheet() -> String { cachedLlmsCard }

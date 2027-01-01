@@ -5,9 +5,9 @@
     <RollForward>Major</RollForward>
     <AssemblyName>ferro-capture-windows-x86_64</AssemblyName>
     <RootNamespace>FerroCapture.Windows.Cli</RootNamespace>
-    <Version>0.3.0</Version>
-    <AssemblyVersion>0.3.0.0</AssemblyVersion>
-    <FileVersion>0.3.0.0</FileVersion>
+    <Version>0.4.0</Version>
+    <AssemblyVersion>0.4.0.0</AssemblyVersion>
+    <FileVersion>0.4.0.0</FileVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -19,6 +19,9 @@
     <Compile Include="..\HotkeyAndTrayHost.cs" Link="Src\HotkeyAndTrayHost.cs" />
     <Compile Include="..\StorageProviderClient.cs" Link="Src\StorageProviderClient.cs" />
     <Compile Include="..\WindowsCaptureEngine.cs" Link="Src\WindowsCaptureEngine.cs" />
+    <Compile Include="..\NativeWgcMediaFoundation.cs" Link="Src\NativeWgcMediaFoundation.cs" />
+    <Compile Include="..\NativeQrDecoder.cs" Link="Src\NativeQrDecoder.cs" />
+    <Compile Include="..\WindowsVaultAndAutomation.cs" Link="Src\WindowsVaultAndAutomation.cs" />
     <Compile Include="..\WindowsSettingsStore.cs" Link="Src\WindowsSettingsStore.cs" />
     <Compile Include="..\WindowsCliMcpHost.cs" Link="Src\WindowsCliMcpHost.cs" />
   </ItemGroup>

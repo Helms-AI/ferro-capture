@@ -8,9 +8,9 @@ final class FerroCaptureKitTests: XCTestCase {
 
     // MARK: - Hotkeys & Full Tray Menu (@ferro/hotkeys@1)
 
-    func testHotkeyRegistryHasAll25ActionsWithZeroDefaultConflicts() {
+    func testHotkeyRegistryHasAll26ActionsWithZeroDefaultConflicts() {
         let registry = HotkeyRegistry()
-        XCTAssertEqual(registry.bindings.count, 25)
+        XCTAssertEqual(registry.bindings.count, 26)
         XCTAssertTrue(registry.detectConflicts().isEmpty, "Default preset must have zero shortcut conflicts")
         XCTAssertNotNil(registry.binding(for: .askAiRegion))
         XCTAssertEqual(registry.binding(for: .askAiRegion)?.displayString, "⇧⌘A")
@@ -341,7 +341,7 @@ final class FerroCaptureKitTests: XCTestCase {
 
     func testHotkeyRebindConflictsAndShortcutRoundTrip() throws {
         var registry = HotkeyRegistry()
-        XCTAssertEqual(registry.bindings.count, 25)
+        XCTAssertEqual(registry.bindings.count, 26)
 
         let parsed = try XCTUnwrap(HotkeyRegistry.parseShortcut("⇧⌘4"))
         let formatted = HotkeyRegistry.formatShortcut(modifiers: parsed.modifiers, keyToken: parsed.keyToken)
@@ -351,13 +351,13 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertTrue(prospectiveConflicts.contains(.captureRegion))
 
         registry.updateBinding(action: .captureWindow, shortcut: "⌃⌥W")
-        XCTAssertEqual(registry.bindings.count, 25)
+        XCTAssertEqual(registry.bindings.count, 26)
         XCTAssertEqual(registry.binding(for: .captureWindow)?.displayString, "⌃⌥W")
         XCTAssertTrue(registry.detectConflicts().isEmpty)
 
         // Reset back to default preset cleanly
         registry.applyPreset(.ferro)
-        XCTAssertEqual(registry.bindings.count, 25)
+        XCTAssertEqual(registry.bindings.count, 26)
         XCTAssertTrue(registry.detectConflicts().isEmpty)
     }
 
@@ -840,9 +840,11 @@ final class FerroCaptureKitTests: XCTestCase {
             sourceBackingScale: 2.0,
             date: fixedDate
         )
-        XCTAssertTrue(["webp", "heic", "jpg"].contains(webpOut.fileExtension))
-        XCTAssertTrue(webpOut.finalURL.lastPathComponent.hasSuffix(".\(webpOut.fileExtension)"))
-        XCTAssertGreaterThan(webpOut.data.count, 100)
+        XCTAssertEqual(webpOut.fileExtension, "webp")
+        XCTAssertFalse(webpOut.isFallback)
+        XCTAssertTrue(webpOut.finalURL.lastPathComponent.hasSuffix(".webp"))
+        XCTAssertTrue(webpOut.data.starts(with: Data("RIFF".utf8)))
+        XCTAssertGreaterThan(webpOut.data.count, 20)
     }
 
     // MARK: - Slice 03: Zero-Config OAuth Foundation

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`@ferro/hotkeys@1` registry (all 25 actions, 4 presets, conflict detection)
+"""`@ferro/hotkeys@1` registry (all 26 actions, 4 presets, conflict detection)
 and StatusNotifierItem (`org.kde.StatusNotifierItem`) categorized tray menu builder.
 """
 from __future__ import annotations
@@ -43,8 +43,9 @@ class HotkeyAction(Enum):
     PAUSE_RESUME_RECORD = "pause_resume_record"
     PRESENTER_DRAW = "presenter_draw"
     TOGGLE_MIC = "toggle_mic"
-    # Tools, OCR & Pins (6)
+    # Tools, OCR & Pins (7)
     ASK_AI_REGION = "ask_ai_region"
+    ASK_AI_REPLAY = "ask_ai_replay"
     GRAB_TEXT_OCR = "grab_text_ocr"
     DECODE_QR = "decode_qr"
     PIN_CLIPBOARD = "pin_clipboard"
@@ -106,8 +107,9 @@ def _base_bindings() -> tuple[HotkeyBinding, ...]:
         HotkeyBinding(HotkeyAction.PAUSE_RESUME_RECORD, "Pause / Resume Recording", HotkeyCategory.VIDEO, "Ctrl+Shift+Space", "<Control><Shift>space"),
         HotkeyBinding(HotkeyAction.PRESENTER_DRAW, "Presenter Draw & Laser", HotkeyCategory.VIDEO, "Ctrl+Shift+D", "<Control><Shift>d"),
         HotkeyBinding(HotkeyAction.TOGGLE_MIC, "Toggle Microphone", HotkeyCategory.VIDEO, "Ctrl+Shift+M", "<Control><Shift>m"),
-        # Tools, OCR & Pins (6)
+        # Tools, OCR & Pins (7)
         HotkeyBinding(HotkeyAction.ASK_AI_REGION, "Ask AI About Region", HotkeyCategory.TOOLS, "Ctrl+Shift+A", "<Control><Shift>a"),
+        HotkeyBinding(HotkeyAction.ASK_AI_REPLAY, "Ask AI About Last 30s", HotkeyCategory.TOOLS, "Alt+Super+A", "<Alt><Super>a"),
         HotkeyBinding(HotkeyAction.GRAB_TEXT_OCR, "Grab Text (Offline OCR)", HotkeyCategory.TOOLS, "Ctrl+Shift+O", "<Control><Shift>o"),
         HotkeyBinding(HotkeyAction.DECODE_QR, "Decode QR / Barcode", HotkeyCategory.TOOLS, "Ctrl+Shift+Q", "<Control><Shift>q"),
         HotkeyBinding(HotkeyAction.PIN_CLIPBOARD, "Pin Clipboard to Screen", HotkeyCategory.TOOLS, "Ctrl+Alt+P", "<Control><Alt>p"),
@@ -158,7 +160,7 @@ def preset_bindings(preset: HotkeyPreset) -> tuple[HotkeyBinding, ...]:
 
 
 class HotkeyAndTrayRegistry:
-    """Manages all 25 global hotkeys (XDG GlobalShortcuts portal / X11 fallback)
+    """Manages all 26 global hotkeys (XDG GlobalShortcuts portal / X11 fallback)
     and projects the full categorized StatusNotifierItem tray menu.
     """
 
@@ -266,6 +268,7 @@ class HotkeyAndTrayRegistry:
                 heading="Tools & Utilities",
                 items=(
                     TrayMenuItem("ask_ai_region", "Ask AI About Region", self.shortcut_for(HotkeyAction.ASK_AI_REGION)),
+                    TrayMenuItem("ask_ai_replay", "Ask AI About Last 30s", self.shortcut_for(HotkeyAction.ASK_AI_REPLAY)),
                     TrayMenuItem("grab_text_ocr", "Grab Text (Offline OCR)", self.shortcut_for(HotkeyAction.GRAB_TEXT_OCR)),
                     TrayMenuItem("decode_qr", "Decode QR / Barcode", self.shortcut_for(HotkeyAction.DECODE_QR)),
                     TrayMenuItem("pin_clipboard", "Pin Clipboard to Screen", self.shortcut_for(HotkeyAction.PIN_CLIPBOARD)),
@@ -301,7 +304,7 @@ def _atomic_write_json(path: Path, payload: dict[str, object]) -> None:
 
 
 def save_hotkeys_registry(registry: HotkeyAndTrayRegistry, path: Path) -> None:
-    """Persist preset and all 25 shortcut bindings atomically to `hotkeys.json`."""
+    """Persist preset and all 26 shortcut bindings atomically to `hotkeys.json`."""
     payload: dict[str, object] = {
         "schema_version": 1,
         "preset": registry.preset.value,

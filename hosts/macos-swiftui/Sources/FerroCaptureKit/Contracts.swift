@@ -383,8 +383,9 @@ public enum HotkeyAction: String, Codable, Sendable, CaseIterable, Identifiable 
     case pauseResumeRecord = "pause_resume_record"
     case presenterDraw = "presenter_draw"
     case toggleMic = "toggle_mic"
-    // Tools, OCR & Pins (6)
+    // Tools, OCR & Pins (7)
     case askAiRegion = "ask_ai_region"
+    case askAiReplay = "ask_ai_replay"
     case grabTextOcr = "grab_text_ocr"
     case decodeQr = "decode_qr"
     case pinClipboard = "pin_clipboard"
@@ -405,7 +406,7 @@ public enum HotkeyAction: String, Codable, Sendable, CaseIterable, Identifiable 
             return .still
         case .recordVideo, .recordRegionVideo, .recordGif, .saveReplay, .pauseResumeRecord, .presenterDraw, .toggleMic:
             return .video
-        case .askAiRegion, .grabTextOcr, .decodeQr, .pinClipboard, .rulerColorPicker, .hideDesktopIcons:
+        case .askAiRegion, .askAiReplay, .grabTextOcr, .decodeQr, .pinClipboard, .rulerColorPicker, .hideDesktopIcons:
             return .tools
         case .openMainApp, .openVault, .quickUploadLast, .runPipelineSafeShare, .openSettings:
             return .app
@@ -429,6 +430,7 @@ public enum HotkeyAction: String, Codable, Sendable, CaseIterable, Identifiable 
         case .presenterDraw: return "Presenter Draw & Laser"
         case .toggleMic: return "Toggle Microphone"
         case .askAiRegion: return "Ask AI About Region"
+        case .askAiReplay: return "Ask AI About Last 30s"
         case .grabTextOcr: return "Grab Text (Offline OCR)"
         case .decodeQr: return "Decode QR / Barcode"
         case .pinClipboard: return "Pin Clipboard to Screen"

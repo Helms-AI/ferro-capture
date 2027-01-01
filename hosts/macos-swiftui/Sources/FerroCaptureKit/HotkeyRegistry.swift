@@ -323,6 +323,7 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
             ]),
             TrayMenuSection(id: "tools", heading: "Tools & Utilities", items: [
                 TrayMenuItem(id: "ask_ai_region", title: "Ask AI About Region", shortcut: nonEmptyShortcut(for: .askAiRegion)),
+                TrayMenuItem(id: "ask_ai_replay", title: "Ask AI About Last 30s", shortcut: nonEmptyShortcut(for: .askAiReplay)),
                 TrayMenuItem(id: "grab_text_ocr", title: "Grab Text (Offline OCR)", shortcut: nonEmptyShortcut(for: .grabTextOcr), statusSuffix: needsScreenSuffix),
                 TrayMenuItem(id: "decode_qr", title: "Decode QR / Barcode", shortcut: nonEmptyShortcut(for: .decodeQr)),
                 TrayMenuItem(id: "pin_clipboard", title: "Pin Clipboard to Screen", shortcut: nonEmptyShortcut(for: .pinClipboard)),
@@ -357,6 +358,7 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
                 HotkeyBinding(action: .presenterDraw, displayString: "⇧⌘D"),
                 HotkeyBinding(action: .toggleMic, displayString: "⇧⌘M"),
                 HotkeyBinding(action: .askAiRegion, displayString: "⇧⌘A"),
+                HotkeyBinding(action: .askAiReplay, displayString: "⌥⌘A"),
                 HotkeyBinding(action: .grabTextOcr, displayString: "⇧⌘O"),
                 HotkeyBinding(action: .decodeQr, displayString: "⇧⌘Q"),
                 HotkeyBinding(action: .pinClipboard, displayString: "⌘⌥P"),
