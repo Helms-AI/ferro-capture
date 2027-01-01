@@ -1174,6 +1174,28 @@ def run_gtk4_app(
             self.stack.set_vexpand(True)
             self.stack.set_hexpand(True)
 
+            self.shelf_timer_id: Optional[int] = None
+            self.shelf_path: Optional[Path] = None
+            self.shelf_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            self.shelf_box.add_css_class("ferro-topbar")
+            self.shelf_box.set_visible(False)
+            self.shelf_label = Gtk.Label(label="")
+            self.shelf_label.set_xalign(0.0)
+            self.shelf_label.set_hexpand(True)
+            shelf_open = Gtk.Button(label="Open in Studio")
+            shelf_open.add_css_class("ferro-secondary-btn")
+            shelf_open.connect("clicked", lambda _b: self._open_shelf_item())
+            shelf_copy = Gtk.Button(label="Copy")
+            shelf_copy.add_css_class("ferro-secondary-btn")
+            shelf_copy.connect("clicked", lambda _b: self._copy_shelf_item())
+            shelf_dismiss = Gtk.Button(label="Dismiss")
+            shelf_dismiss.add_css_class("ferro-nav-btn")
+            shelf_dismiss.connect("clicked", lambda _b: self._dismiss_quick_shelf())
+            self.shelf_box.append(self.shelf_label)
+            self.shelf_box.append(shelf_open)
+            self.shelf_box.append(shelf_copy)
+            self.shelf_box.append(shelf_dismiss)
+
             self.statusbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             self.statusbar.add_css_class("ferro-statusbar")
             self.status_label = Gtk.Label(label=self.status_text)
@@ -1188,6 +1210,7 @@ def run_gtk4_app(
             self._build_topbar()
             self.outer.append(self.topbar)
             self.outer.append(self.stack)
+            self.outer.append(self.shelf_box)
             self.outer.append(self.statusbar)
             self.win.set_child(self.outer)
 
@@ -1204,8 +1227,10 @@ def run_gtk4_app(
             dispatcher = ht.GlobalHotkeyDispatcher(hotkeys_reg)
             dispatcher.register(ht.HotkeyAction.CAPTURE_DISPLAY, self._action_capture_display)
             dispatcher.register(ht.HotkeyAction.CAPTURE_REGION, self._action_capture_region)
+            dispatcher.register(ht.HotkeyAction.CAPTURE_REGION_IMAGE, self._action_capture_region)
             dispatcher.register(ht.HotkeyAction.CAPTURE_WINDOW, self._action_capture_window)
             dispatcher.register(ht.HotkeyAction.RECORD_VIDEO, self._action_toggle_record)
+            dispatcher.register(ht.HotkeyAction.RECORD_REGION_VIDEO, self._action_toggle_record)
             dispatcher.register(ht.HotkeyAction.OPEN_VAULT, lambda: self.navigate("vault"))
             dispatcher.register(ht.HotkeyAction.OPEN_SETTINGS, lambda: self.navigate("settings"))
             dispatcher.attach_gtk_shortcuts(self.win)
@@ -1331,13 +1356,54 @@ def run_gtk4_app(
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
             return vault_dir / f"{prefix}-{stamp}.{ext.lstrip('.')}"
 
+        def _show_quick_shelf(self, path: Path, byte_count: int) -> None:
+            if not settings.show_quick_shelf_after_capture:
+                return
+            self._dismiss_quick_shelf()
+            self.shelf_path = path
+            self.shelf_label.set_text(f"Quick Shelf · {path.name} ({state.format_bytes(byte_count)})")
+            self.shelf_box.set_visible(True)
+            delay = state.normalize_quick_shelf_auto_dismiss_seconds(settings.quick_shelf_auto_dismiss_seconds)
+            if delay > 0:
+                self.shelf_timer_id = GLib.timeout_add_seconds(delay, self._auto_dismiss_shelf_cb)
+
+        def _auto_dismiss_shelf_cb(self) -> bool:
+            self.shelf_timer_id = None
+            self.shelf_box.set_visible(False)
+            return False
+
+        def _dismiss_quick_shelf(self) -> None:
+            if self.shelf_timer_id is not None:
+                GLib.source_remove(self.shelf_timer_id)
+                self.shelf_timer_id = None
+            self.shelf_box.set_visible(False)
+
+        def _open_shelf_item(self) -> None:
+            if self.shelf_path is not None and self.shelf_path.exists():
+                self.open_file_in_studio(self.shelf_path)
+            self._dismiss_quick_shelf()
+
+        def _copy_shelf_item(self) -> None:
+            if self.shelf_path is None or not self.shelf_path.exists():
+                return
+            if self.shelf_path.suffix.lower() in state.VIDEO_EXTENSIONS:
+                ok, msg = clipboard.copy_file_uri(self.shelf_path)
+            else:
+                ok, msg = clipboard.copy_image(self.shelf_path)
+            self.set_status(msg if ok else f"Clipboard: {msg}")
+
         def _post_image_capture(self, path: Path, app_name: str) -> None:
+            if settings.play_capture_sound:
+                display = Gdk.Display.get_default()
+                if display is not None:
+                    display.beep()
             entry = vault_store.add_file(path, kind="image", app_name=app_name)
             notes = [f"Saved {entry.file_name} ({state.format_bytes(entry.byte_count)})"]
             if settings.auto_copy_to_clipboard:
                 ok, msg = clipboard.copy_image(path)
                 notes.append(msg if ok else f"Clipboard: {msg}")
             self.set_status(" · ".join(notes))
+            self._show_quick_shelf(path, entry.byte_count)
             if settings.open_in_editor_after_capture:
                 self.open_file_in_studio(path)
 
@@ -1348,7 +1414,8 @@ def run_gtk4_app(
                 ok, msg = clipboard.copy_file_uri(path)
                 notes.append(msg if ok else f"Clipboard: {msg}")
             self.set_status(" · ".join(notes))
-            if settings.open_in_editor_after_capture:
+            self._show_quick_shelf(path, entry.byte_count)
+            if settings.open_video_in_editor_after_recording:
                 self.open_file_in_studio(path)
 
         def open_file_in_studio(self, path: Path) -> None:
@@ -2626,10 +2693,37 @@ def run_gtk4_app(
                 row.append(sw)
                 return row
 
-            card.append(_toggle_row("Open captures in Studio editor", "open_in_editor_after_capture"))
+            card.append(_toggle_row("Open screenshots in Image Studio", "open_in_editor_after_capture"))
+            card.append(_toggle_row("Open recordings in Video Studio", "open_video_in_editor_after_recording"))
+            card.append(_toggle_row("Include cursor in still captures", "include_cursor_in_still_capture"))
+            card.append(_toggle_row("Play capture sound", "play_capture_sound"))
+            card.append(_toggle_row("Show Quick Shelf after capture", "show_quick_shelf_after_capture"))
+
+            shelf_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            sl = Gtk.Label(label="Quick Shelf auto-hide")
+            sl.set_xalign(0.0)
+            sl.set_hexpand(True)
+            shelf_vals = list(state.ALLOWED_QUICK_SHELF_AUTO_DISMISS_SECONDS)
+            shelf_labels = [f"{v}s" if v > 0 else "Never" for v in shelf_vals]
+            s_dd = Gtk.DropDown.new_from_strings(shelf_labels)
+            cur_s = state.normalize_quick_shelf_auto_dismiss_seconds(settings.quick_shelf_auto_dismiss_seconds)
+            s_dd.set_selected(shelf_vals.index(cur_s))
+            s_dd.connect(
+                "notify::selected",
+                lambda dd, _p: (
+                    setattr(settings, "quick_shelf_auto_dismiss_seconds", shelf_vals[dd.get_selected()]),
+                    settings_store.save(settings),
+                ),
+            )
+            shelf_row.append(sl)
+            shelf_row.append(s_dd)
+            card.append(shelf_row)
+
+            card.append(_toggle_row("Auto-upload after capture", "auto_upload_after_capture"))
             card.append(_toggle_row("Auto-copy screenshots to clipboard", "auto_copy_to_clipboard"))
             card.append(_toggle_row("Auto-copy recordings & files to clipboard", "auto_copy_video_to_clipboard"))
             card.append(_toggle_row("Include window shadow", "include_window_shadow"))
+            card.append(_toggle_row("Show cursor in video", "show_cursor_in_video"))
             card.append(_toggle_row("Record microphone when starting video", "mic_on"))
             card.append(_toggle_row("Separate audio tracks", "separate_audio_tracks"))
 
@@ -2645,6 +2739,36 @@ def run_gtk4_app(
             fmt_row.append(f_dd)
             card.append(fmt_row)
             box.append(card)
+
+            # Live Privacy Rules card
+            priv_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            priv_card.add_css_class("ferro-card")
+            ph = Gtk.Label(label="Live Privacy Rules")
+            ph.add_css_class("ferro-section-title")
+            ph.set_xalign(0.0)
+            priv_card.append(ph)
+            pdesc = Gtk.Label(label="Exclude matching windows and notification banners during capture and recording.")
+            pdesc.add_css_class("ferro-muted")
+            pdesc.set_xalign(0.0)
+            priv_card.append(pdesc)
+            for idx, rule in enumerate(settings.live_privacy_rules):
+                rrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                rl = Gtk.Label(label=f"{rule.label} ({rule.match_pattern})")
+                rl.set_xalign(0.0)
+                rl.set_hexpand(True)
+                rsw = Gtk.Switch()
+                rsw.set_active(bool(rule.enabled))
+
+                def _on_rule(_s: Any, st: bool, i: int = idx) -> bool:
+                    settings.live_privacy_rules[i].enabled = bool(st)
+                    settings_store.save(settings)
+                    return False
+
+                rsw.connect("state-set", _on_rule)
+                rrow.append(rl)
+                rrow.append(rsw)
+                priv_card.append(rrow)
+            box.append(priv_card)
 
             # Default Image Editor card (`xdg-mime`)
             ed_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
