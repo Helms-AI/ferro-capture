@@ -13,13 +13,17 @@ struct VaultPlaybackSource {
         guard let url, url.isFileURL, FileManager.default.fileExists(atPath: url.path) else { return nil }
         let asset = AVURLAsset(url: url)
         guard (try? await asset.load(.isPlayable)) == true,
-              let tracks = try? await asset.load(.tracks) else { return nil }
-        let audio = tracks.contains { $0.mediaType == .audio }
-        let video = tracks.contains { $0.mediaType == .video }
+              let (audio, video) = await playableTracks(of: asset) else { return nil }
         guard audio || video else { return nil }
         let seconds = try? await asset.load(.duration).seconds
         return VaultPlaybackSource(item: AVPlayerItem(asset: asset), hasAudio: audio, hasVideo: video,
                                    durationSec: seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil })
+    }
+
+    /// Reads the tracks away from the main actor, because `AVAssetTrack` is not `Sendable`.
+    private nonisolated static func playableTracks(of asset: AVURLAsset) async -> (audio: Bool, video: Bool)? {
+        guard let tracks = try? await asset.load(.tracks) else { return nil }
+        return (tracks.contains { $0.mediaType == .audio }, tracks.contains { $0.mediaType == .video })
     }
 }
 
