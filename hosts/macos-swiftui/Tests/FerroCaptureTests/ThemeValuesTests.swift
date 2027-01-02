@@ -133,14 +133,8 @@ final class ThemeValuesTests: XCTestCase {
             (\.terminalFg, \.terminalBg), (\.terminalAnsiMuted, \.terminalBg), (\.terminalAnsiBlue, \.terminalBg),
         ]
         for id in FerroThemeResolver.builtInIDs {
-            let mode: FerroThemePreferences.Mode = switch id {
-            case "ferro-light", "paper", "cobalt-light": .light
-            case "high-contrast": .highContrast
-            default: .dark
-            }
-            let tokens = try FerroThemeResolver.shared.resolve(
-                preferences: .init(theme: id, mode: mode), system: .init(isDark: false)
-            ).tokens
+            let mode = builtInMode(id)
+            let tokens = try builtIn(id).tokens
             for pair in pairs {
                 let text = tokens[keyPath: pair.text], fill = tokens[keyPath: pair.fill]
                 XCTAssertGreaterThanOrEqual(
@@ -148,6 +142,78 @@ final class ThemeValuesTests: XCTestCase {
                 )
             }
         }
+    }
+
+    /// Small words and links use the accent text color. In dark Ferro the plain accent is too dark for them.
+    func testAccentTextComesFromTheThemeAndStaysReadable() throws {
+        for id in FerroThemeResolver.builtInIDs {
+            let snapshot = try builtIn(id)
+            XCTAssertEqual(UiThemeStyle(from: snapshot).accentText, Color(ferroHex: snapshot.accentText), id)
+            for fill in [snapshot.tokens.bgCanvas, snapshot.tokens.bgSurface, snapshot.tokens.bgElevated] {
+                XCTAssertGreaterThanOrEqual(
+                    contrast(snapshot.accentText, fill), 4.5, "\(id): \(snapshot.accentText) on \(fill)"
+                )
+            }
+        }
+        let ferro = UiThemeStyle(from: try builtIn("ferro"))
+        XCTAssertEqual(ferro.accentText, Color(ferroHex: "#ff978b"))
+        XCTAssertEqual(ferro.accent, Color(ferroHex: "#dc2626"), "fills and icons keep the plain accent")
+    }
+
+    /// Reads the app's source, so a new label in the plain accent fails here.
+    func testSmallTextDoesNotUseThePlainAccent() throws {
+        let host = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        let sources = host.appending(path: "Sources/FerroCapture")
+        let files = try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertFalse(files.isEmpty)
+        for file in files {
+            for line in plainAccentText(in: try String(contentsOf: file, encoding: .utf8)) {
+                XCTFail("\(file.lastPathComponent):\(line) draws text in theme.accent. Use theme.accentText.")
+            }
+        }
+    }
+
+    func testThePlainAccentCheckTellsTextFromIcons() {
+        func lines(_ view: String, _ color: String) -> [Int] {
+            plainAccentText(in: "\(view)\n    .font(theme.sansFont(11))\n    .foregroundStyle(\(color))")
+        }
+        XCTAssertEqual(lines("Text(\"Open\")", "theme.accent"), [3])
+        XCTAssertEqual(lines("Button(\"Open\") {\n    open()\n}", "on ? theme.accent : theme.textMuted"), [5])
+        XCTAssertEqual(lines("Text(\"Open\")", "theme.accentText"), [])
+        XCTAssertEqual(lines("Text(\"Open\")", "theme.accentFg"), [])
+        XCTAssertEqual(lines("Image(systemName: \"checkmark\")", "theme.accent"), [])
+        XCTAssertEqual(lines("Text(\"CAPTURE\")", "theme.accent"), [], "the wordmark keeps the accent")
+        XCTAssertEqual(lines("Text(\"\u{25C6}\")", "theme.accent"), [], "the diamond is an icon")
+    }
+
+    /// Line numbers where a text view's `foregroundStyle` names the plain accent.
+    private func plainAccentText(in source: String) -> [Int] {
+        let drawnInAccent = [#"Text("CAPTURE")"#, "Text(\"\u{25C6}\")"]
+        let lines = source.components(separatedBy: "\n")
+        return lines.indices.filter { index in
+            guard lines[index].range(of: #"foreground(Style|Color)\(.*theme\.accent\b"#, options: .regularExpression) != nil,
+                  let view = lines[...index].last(where: {
+                      $0.range(of: #"\b(Text|Button|Label|Link|Image|Circle|Rectangle)\("#, options: .regularExpression) != nil
+                  })
+            else { return false }
+            return view.range(of: #"\b(Image|Circle|Rectangle)\("#, options: .regularExpression) == nil
+                && !drawnInAccent.contains { view.contains($0) }
+        }.map { $0 + 1 }
+    }
+
+    private func builtInMode(_ id: String) -> FerroThemePreferences.Mode {
+        switch id {
+        case "ferro-light", "paper", "cobalt-light": .light
+        case "high-contrast": .highContrast
+        default: .dark
+        }
+    }
+
+    private func builtIn(_ id: String) throws -> FerroThemeSnapshot {
+        try FerroThemeResolver.shared.resolve(
+            preferences: .init(theme: id, mode: builtInMode(id)), system: .init(isDark: false)
+        )
     }
 
     private func contrast(_ first: String, _ second: String) -> Double {

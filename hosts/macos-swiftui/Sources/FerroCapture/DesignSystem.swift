@@ -59,6 +59,8 @@ struct UiThemeStyle: Sendable, Equatable {
     let textSecondary: Color
     let textMuted: Color
     let accent: Color
+    /// For small words and links. Fills, icons and borders use `accent`.
+    let accentText: Color
     let accentFg: Color
     let accentSoft: Color
     let focusRing: Color
@@ -123,6 +125,7 @@ struct UiThemeStyle: Sendable, Equatable {
         textSecondary = color(\.textSecondary, .secondary)
         textMuted = color(\.textMuted, .secondary)
         accent = color(\.accent, .accentColor)
+        accentText = snapshot.map { Color(ferroHex: $0.accentText) } ?? .accentColor
         accentFg = color(\.accentFg, Color(nsColor: .selectedMenuItemTextColor))
         accentSoft = color(\.accentSoft, .accentColor.opacity(0.14))
         focusRing = color(\.focusRing, Color(nsColor: .keyboardFocusIndicatorColor))

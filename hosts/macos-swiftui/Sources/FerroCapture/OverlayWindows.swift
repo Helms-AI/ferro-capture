@@ -1980,7 +1980,7 @@ private struct PinOverlayContentView: View {
                 }
                 .buttonStyle(.plain)
                 .font(theme.sansFont(11.5))
-                .foregroundStyle(ghostMode ? theme.accent : theme.textSecondary)
+                .foregroundStyle(ghostMode ? theme.accentText : theme.textSecondary)
             }
         }
         .padding(12)

@@ -80,7 +80,7 @@ struct CaptureHubScreen: View {
                                     if isRecordingCard {
                                         Text("Recording · Click to Stop")
                                             .font(theme.sansFont(11.5, weight: .semibold))
-                                            .foregroundStyle(theme.accent)
+                                            .foregroundStyle(theme.accentText)
                                     } else {
                                         let sc = model.hotkeys.shortcut(for: mode.hotkeyAction)
                                         Text(sc.isEmpty ? "Not set" : sc)
