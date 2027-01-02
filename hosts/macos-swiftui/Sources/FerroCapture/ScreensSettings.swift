@@ -650,9 +650,9 @@ struct SettingsShellScreen: View {
                     HStack {
                         Text("Watch Folder").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
-                        Text(model.watchFolderConfig.enabled ? "Active" : "Paused")
+                        Text(model.isWatchingFolder ? "On" : "Off")
                             .font(theme.monoFont(11))
-                            .foregroundStyle(model.watchFolderConfig.enabled ? theme.success : theme.textMuted)
+                            .foregroundStyle(model.isWatchingFolder ? theme.success : theme.textMuted)
                     }
                     HStack {
                         Text("Retention Policy").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
