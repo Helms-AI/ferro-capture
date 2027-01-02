@@ -70,7 +70,7 @@ final class ReplayKeeperTests: XCTestCase {
             defaultProviderName: "OneDrive", replaySeconds: 0, isRecording: false, hideDesktopIcons: false, recentCount: 0
         ).flatMap(\.items)
         XCTAssertEqual(items.first { $0.id == "save_replay" }?.statusSuffix, "Off")
-        XCTAssertEqual(items.first { $0.id == "save_replay" }?.title, "Save Rolling Replay")
+        XCTAssertEqual(items.first { $0.id == "save_replay" }?.title, "Save replay")
         XCTAssertEqual(items.first { $0.id == "open_main_app" }?.statusSuffix, "Ready")
     }
 

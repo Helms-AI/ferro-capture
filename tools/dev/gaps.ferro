@@ -54,9 +54,9 @@ priv fn gates_a(r: str, mut g: GapReport) {
         "OAuthLoopbackServer lacks preferredPort or OAuthPkceOrchestrator lacks optional clientSecret")
     gate(mut g, "oauth-real-account-identity", !source_has(r, kit("StorageProviders.swift"), "accountLabel: \"Connected via PKCE\""),
         "StorageProviders.swift still hardcodes accountLabel: \"Connected via PKCE\"")
-    gate(mut g, "storage-default-provider-ui", source_has(r, app("ScreensSettings.swift"), "Set Default")
+    gate(mut g, "storage-default-provider-ui", source_has(r, app("ScreensSettings.swift"), "Make default")
         && exists(join(r, "docs/OAUTH_APP_REGISTRATION.md")),
-        "ScreensSettings.swift missing 'Set Default' action or docs/OAUTH_APP_REGISTRATION.md missing")
+        "ScreensSettings.swift missing 'Make default' action or docs/OAUTH_APP_REGISTRATION.md missing")
     gate(mut g, "onedrive-chunked-upload", source_has(r, kit("StorageProviders.swift"), "createUploadSession"),
         "OneDrive createUploadSession chunked upload missing in StorageProviders.swift")
     gate(mut g, "dropbox-box-share-links", source_has(r, kit("StorageProviders.swift"), "create_shared_link_with_settings")

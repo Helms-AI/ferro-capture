@@ -326,6 +326,15 @@ public enum HotkeyCategory: String, Codable, Sendable, CaseIterable {
     case video = "Video & Replay"
     case tools = "Tools, OCR & Pins"
     case app = "App, Vault & Pipelines"
+
+    public var title: String {
+        switch self {
+        case .still: return "Pictures"
+        case .video: return "Recording and replay"
+        case .tools: return "Tools"
+        case .app: return "App"
+        }
+    }
 }
 
 public enum HotkeyPreset: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -395,32 +404,32 @@ public enum HotkeyAction: String, Codable, Sendable, CaseIterable, Identifiable 
 
     public var title: String {
         switch self {
-        case .captureRegion: return "Capture Region"
-        case .captureRegionImage: return "Capture Region Image"
-        case .captureWindow: return "Smart Window"
-        case .captureDisplay: return "Fullscreen / Display"
-        case .captureScroll: return "Scrolling 2D Capture"
-        case .repeatLastRegion: return "Repeat Last Region"
-        case .selfTimerCapture: return "Self-Timer Capture"
-        case .recordVideo: return "Record Screen"
-        case .recordRegionVideo: return "Record Region Video"
-        case .recordGif: return "Record GIF / WebP"
-        case .saveReplay: return "Save Rolling Replay"
-        case .pauseResumeRecord: return "Pause / Resume Recording"
-        case .presenterDraw: return "Presenter Draw & Laser"
-        case .toggleMic: return "Toggle Microphone"
-        case .askAiRegion: return "Ask AI About Region"
-        case .askAiReplay: return "Ask AI About Last 30s"
-        case .grabTextOcr: return "Grab Text (Offline OCR)"
-        case .decodeQr: return "Decode QR / Barcode"
-        case .pinClipboard: return "Pin Clipboard to Screen"
-        case .rulerColorPicker: return "Ruler & Color Picker"
-        case .hideDesktopIcons: return "Hide Desktop Icons"
+        case .captureRegion: return "Area"
+        case .captureRegionImage: return "Area, picture at once"
+        case .captureWindow: return "Window"
+        case .captureDisplay: return "Whole screen"
+        case .captureScroll: return "Long page"
+        case .repeatLastRegion: return "Last area again"
+        case .selfTimerCapture: return "Picture after a delay"
+        case .recordVideo: return "Screen recording"
+        case .recordRegionVideo: return "Record an area"
+        case .recordGif: return "GIF"
+        case .saveReplay: return "Save replay"
+        case .pauseResumeRecord: return "Pause or resume recording"
+        case .presenterDraw: return "Draw on the screen"
+        case .toggleMic: return "Microphone on or off"
+        case .askAiRegion: return "Ask AI about an area"
+        case .askAiReplay: return "Ask AI about the last 30 seconds"
+        case .grabTextOcr: return "Copy text"
+        case .decodeQr: return "Read a QR code or barcode"
+        case .pinClipboard: return "Pin the clipboard to the screen"
+        case .rulerColorPicker: return "Measure and pick a color"
+        case .hideDesktopIcons: return "Hide desktop icons"
         case .openMainApp: return "Open FerroCapture"
-        case .openVault: return "Open Local Vault"
-        case .quickUploadLast: return "Quick-Upload Last Capture"
-        case .runPipelineSafeShare: return "Pipeline: Share Safe Capture"
-        case .openSettings: return "Open Preferences"
+        case .openVault: return "Open Vault"
+        case .quickUploadLast: return "Upload the last capture"
+        case .runPipelineSafeShare: return "Run Share Safe Capture"
+        case .openSettings: return "Open Settings"
         }
     }
 }

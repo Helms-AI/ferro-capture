@@ -199,11 +199,11 @@ public enum ClipboardFormatPreset: String, Codable, Sendable, CaseIterable, Iden
 
     public var displayName: String {
         switch self {
-        case .rawImage: return "Raw Image"
-        case .markdownImage: return "Markdown Image"
-        case .markdownTable: return "Markdown Table"
-        case .csvTable: return "CSV Table"
-        case .plainOcr: return "Plain OCR Text"
+        case .rawImage: return "Picture"
+        case .markdownImage: return "Markdown link to the file"
+        case .markdownTable: return "Table as Markdown"
+        case .csvTable: return "Table as CSV"
+        case .plainOcr: return "Text in the picture"
         }
     }
 }
@@ -361,7 +361,7 @@ public enum SmartClipboardFormatter {
             return SmartClipboardPayload(preset: preset, text: nil, imageURL: imageURL)
         case .markdownImage:
             let path = imageURL?.path ?? ""
-            return SmartClipboardPayload(preset: preset, text: "![\(altText)](\(path))", imageURL: imageURL)
+            return SmartClipboardPayload(preset: preset, text: "![\(altText)](\(path.contains(" ") ? "<\(path)>" : path))", imageURL: imageURL)
         case .markdownTable:
             if let table = OcrTableDetector.detectTable(blocks: blocks) {
                 return SmartClipboardPayload(preset: preset, text: table.toMarkdown(), imageURL: nil)

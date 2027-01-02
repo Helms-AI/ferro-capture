@@ -4,7 +4,7 @@ Keep captures on your disk, or send them to storage you already have.
 
 FerroCapture has no server, no account and no subscription. An upload goes from your computer straight to the provider you choose.
 
-![The storage settings, with nine providers](../../images/app/storage.avif)
+![The storage settings, with cloud services and your own servers](../../images/app/storage.avif)
 
 ## Providers
 

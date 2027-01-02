@@ -600,6 +600,24 @@ public enum CaptureClipboard {
         }
     }
 
+    /// What to copy instead of the picture, or nil when the picture itself is right.
+    /// Secrets are masked first, because people paste this text elsewhere.
+    public static func payload(for preset: ClipboardFormatPreset, imageURL: URL, blocks: [OcrTextBlock]) -> SmartClipboardPayload? {
+        switch preset {
+        case .rawImage:
+            return nil
+        case .markdownImage:
+            return SmartClipboardFormatter.format(preset: preset, imageURL: imageURL, ocrText: "")
+        case .markdownTable, .csvTable, .plainOcr:
+            let clean = blocks.map {
+                OcrTextBlock(text: PiiScanner.scan(text: $0.text).redactedText, x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+            }
+            let text = clean.map(\.text).joined(separator: "\n")
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return SmartClipboardFormatter.format(preset: preset, imageURL: imageURL, ocrText: text, blocks: clean)
+        }
+    }
+
     /// Writes BOTH image data (PNG/TIFF) AND file URL (`NSURL`) to the pasteboard.
     public static func writeImageCapture(
         url: URL,

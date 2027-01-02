@@ -501,7 +501,7 @@ public enum StorageProviderCatalog {
                 code: "FS",
                 displayName: "Local Folder",
                 defaultDestination: "~/Pictures/\(BuildIdentity.dataFolder)",
-                note: "Offline SQLite vault with filename templates & retention rules.",
+                note: "Your captures stay on this Mac.",
                 authKind: .none,
                 supportsShareLink: false
             ),
@@ -510,7 +510,7 @@ public enum StorageProviderCatalog {
                 code: "GD",
                 displayName: "Google Drive",
                 defaultDestination: "/FerroCapture",
-                note: "Least-privilege drive.file scope with instant share links.",
+                note: "Can only open files that FerroCapture made. Gives a link to share.",
                 authKind: .oauthPkce,
                 supportsShareLink: true,
                 scopes: ["https://www.googleapis.com/auth/drive.file"],
@@ -522,7 +522,7 @@ public enum StorageProviderCatalog {
                 code: "GP",
                 displayName: "Google Photos",
                 defaultDestination: "FerroCapture album",
-                note: "App-album upload (appendonly); opens in Google Photos to share.",
+                note: "Adds pictures to its own album. Share them in Google Photos.",
                 authKind: .oauthPkce,
                 supportsShareLink: false,
                 scopes: [
@@ -537,7 +537,7 @@ public enum StorageProviderCatalog {
                 code: "OD",
                 displayName: "Microsoft OneDrive",
                 defaultDestination: "/Apps/FerroCapture",
-                note: "Personal Microsoft accounts & M365 Work/School tenants.",
+                note: "Personal, work or school account. Gives a link to share.",
                 authKind: .oauthPkce,
                 supportsShareLink: true,
                 scopes: ["Files.ReadWrite.AppFolder", "offline_access"],
@@ -549,7 +549,7 @@ public enum StorageProviderCatalog {
                 code: "DB",
                 displayName: "Dropbox",
                 defaultDestination: "/Apps/FerroCapture",
-                note: "Scoped app folder upload with optional shared link copy.",
+                note: "Uses only its own folder. Can give a link to share.",
                 authKind: .oauthPkce,
                 supportsShareLink: true,
                 scopes: ["files.content.write", "sharing.write"],
@@ -561,7 +561,7 @@ public enum StorageProviderCatalog {
                 code: "BX",
                 displayName: "Box",
                 defaultDestination: "/FerroCapture",
-                note: "Personal & enterprise Box folders via OAuth 2.0 PKCE.",
+                note: "Personal or company account. Gives a link to share.",
                 authKind: .oauthPkce,
                 supportsShareLink: true,
                 scopes: ["root_readwrite"],
@@ -575,7 +575,7 @@ public enum StorageProviderCatalog {
                 code: "iC",
                 displayName: "Apple iCloud Drive / Photos",
                 defaultDestination: "iCloud Drive/FerroCapture",
-                note: "Native macOS sync with zero extra sign-in required.",
+                note: "Uses the iCloud account of this Mac.",
                 authKind: .nativeOs,
                 supportsShareLink: false
             ))
@@ -585,16 +585,16 @@ public enum StorageProviderCatalog {
             code: "NC",
             displayName: "Nextcloud / WebDAV",
             defaultDestination: "Custom server URL",
-            note: "Self-hosted OAuth or app password with OCS share links.",
+            note: "Your own server, with an app password. Gives a link to share.",
             authKind: .appPassword,
             supportsShareLink: true
         ))
         list.append(StorageProviderDescriptor(
             id: .s3,
             code: "S3",
-            displayName: "S3-Compatible BYO",
+            displayName: "S3-compatible bucket",
             defaultDestination: "AWS S3 · R2 · B2 · MinIO",
-            note: "Bucket upload with custom CDN base URL for instant links.",
+            note: "Your own bucket. Gives a link to share.",
             authKind: .accessKey,
             supportsShareLink: true
         ))

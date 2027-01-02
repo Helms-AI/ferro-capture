@@ -450,6 +450,11 @@ public enum CaptureEngine {
 
     /// Offline Apple Vision OCR (`VNRecognizeTextRequest`).
     public static func extractText(fromImageURL url: URL) throws -> String {
+        try textBlocks(fromImageURL: url).map(\.text).joined(separator: "\n")
+    }
+
+    /// The same text with its places, measured from the top left corner from 0 to 1.
+    public static func textBlocks(fromImageURL url: URL) throws -> [OcrTextBlock] {
         guard let image = NSImage(contentsOf: url),
               let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw NSError(domain: "FerroCapture.Vision", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not load image at \(url.path)"])
@@ -459,7 +464,11 @@ public enum CaptureEngine {
         req.usesLanguageCorrection = true
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
         try handler.perform([req])
-        return (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        return (req.results ?? []).compactMap { found in
+            guard let text = found.topCandidates(1).first?.string else { return nil }
+            let box = found.boundingBox
+            return OcrTextBlock(text: text, x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
+        }
     }
 
     /// Offline Apple Vision QR & Barcode Decoder (`VNDetectBarcodesRequest`).

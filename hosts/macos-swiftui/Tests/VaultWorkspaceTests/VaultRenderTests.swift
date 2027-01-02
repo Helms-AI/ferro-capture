@@ -102,6 +102,10 @@ final class VaultRenderTests: XCTestCase {
         try await snapshot("search", width: 1080, height: 680)
         model.activeScreen = "capture_hub"
         try await snapshot("capture-light", width: 1080, height: 680)
+        for tab in ["hotkeys", "security", "capture", "storage", "appearance", "mcp"] {
+            model.activeScreen = "settings_\(tab)"
+            try await snapshot("settings-\(tab)", width: 1080, height: 680)
+        }
         model.activeScreen = "pipelines"
         try await snapshot("pipelines-light", width: 1440, height: 900)
         model.activeScreen = "vault"

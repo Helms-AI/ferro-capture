@@ -26,7 +26,7 @@ The tool checks a value before it saves it, and refuses a name it does not know.
 | Hide desktop icons, until you change it back | `hideDesktopIcons` | Off |
 | Play a sound | `playCaptureSound` | Off |
 | Copy each picture | `autoCopyToClipboard` | On |
-| What goes to the clipboard | `clipboardFormatPreset` | `raw_image` |
+| What goes to the clipboard: the picture, a Markdown link, a table or the text | `clipboardFormatPreset` | `raw_image` |
 | Open the studio after a capture | `openInEditorAfterCapture` | On |
 | Show the small shelf after a capture | `showQuickShelfAfterCapture` | On |
 | Seconds before the shelf closes | `quickShelfAutoDismissSeconds` | `6` |

@@ -342,7 +342,7 @@ final class FerroCaptureAppModel {
     var lastMemoryPurgeReport: MemoryPressurePurgeReport?
 
     // Process-Level MCP Safety Gates & Persisted JSONL Audit Log
-    var selectedPluginHarness: String = "Antigravity"
+    var selectedAgent: AgentConnection = .claudeCode
     var mcpPolicy: McpPolicyConfig = McpPolicyConfig()
     var auditLog: [AuditLogEntry] = []
 
@@ -1211,12 +1211,24 @@ final class FerroCaptureAppModel {
     }
 
     private func copyCaptureToClipboard(url: URL, data: Data, fileExtension: String) {
-        CaptureClipboard.writeImageCapture(
-            url: url,
-            data: data,
-            fileExtension: fileExtension,
-            to: .general
-        )
+        CaptureClipboard.writeImageCapture(url: url, data: data, fileExtension: fileExtension, to: .general)
+        let preset = clipboardFormatPreset
+        guard preset != .rawImage else { return }
+        // The picture is there at once. The text follows, unless something else was copied meanwhile.
+        let copied = NSPasteboard.general.changeCount
+        Task { [weak self] in
+            let payload = await Task.detached(priority: .userInitiated) {
+                let blocks = preset == .markdownImage ? [] : (try? CaptureEngine.textBlocks(fromImageURL: url)) ?? []
+                return CaptureClipboard.payload(for: preset, imageURL: url, blocks: blocks)
+            }.value
+            guard let self, NSPasteboard.general.changeCount == copied else { return }
+            guard let payload else {
+                statusNotice = "Found no text in \(url.lastPathComponent), so the picture was copied."
+                return
+            }
+            CaptureClipboard.writeSmartPayload(payload)
+            statusNotice = "Copied from \(url.lastPathComponent): \(preset.displayName)."
+        }
     }
 
     func setTheme(_ themeId: String?) {
@@ -1254,7 +1266,7 @@ final class FerroCaptureAppModel {
     func triggerCapture(mode: String, skipCountdown: Bool = false) {
         let actionTitle: String = {
             switch mode {
-            case "window": return "Smart Window Capture"
+            case "window": return HotkeyAction.captureWindow.title
             case "display": return "Display Capture"
             default: return "Region Capture"
             }
@@ -1360,9 +1372,9 @@ final class FerroCaptureAppModel {
         let actionTitle: String = {
             switch mode {
             case .interactive: return "Region Capture"
-            case .instantImage: return "Capture Region Image"
+            case .instantImage: return HotkeyAction.captureRegionImage.title
             case .instantRecord: return "Record Region Video"
-            case .instantWindow: return "Smart Window Capture"
+            case .instantWindow: return HotkeyAction.captureWindow.title
             }
         }()
         guard ensurePermissions(for: operation, actionTitle: actionTitle) else { return }
@@ -1434,7 +1446,7 @@ final class FerroCaptureAppModel {
     }
 
     func captureWindowById(_ windowID: Int, fallbackRect: CGRect) {
-        guard ensurePermissions(for: .stillCapture, actionTitle: "Smart Window Capture") else { return }
+        guard ensurePermissions(for: .stillCapture, actionTitle: HotkeyAction.captureWindow.title) else { return }
         guard let vault else { return }
         lastCapturedRegionRect = fallbackRect
         let template = filenameTemplate
@@ -1644,7 +1656,7 @@ final class FerroCaptureAppModel {
     }
 
     func triggerScrollStitch() {
-        guard ensurePermissions(for: .scrollCapture, actionTitle: "Scrolling 2D Capture") else { return }
+        guard ensurePermissions(for: .scrollCapture, actionTitle: HotkeyAction.captureScroll.title) else { return }
         Task { [weak self] in
             let snapshot = try? await CaptureEngine.captureDisplaySnapshot()
             await MainActor.run {
@@ -1679,7 +1691,7 @@ final class FerroCaptureAppModel {
     }
 
     func startScrollingCapture(rect: CGRect) {
-        guard ensurePermissions(for: .scrollCapture, actionTitle: "Scrolling 2D Capture") else { return }
+        guard ensurePermissions(for: .scrollCapture, actionTitle: HotkeyAction.captureScroll.title) else { return }
         lastCapturedRegionRect = rect
         scrollAutoTask?.cancel()
         scrollAutoTask = nil
@@ -2436,12 +2448,6 @@ final class FerroCaptureAppModel {
         applyHotkeyPreset(.ferro)
         hotkeySearchQuery = ""
         statusNotice = "Restored Ferro Default hotkeys"
-    }
-
-    func saveHotkeyProfile() {
-        persistHotkeys()
-        let totalConflicts = hotkeys.detectConflicts().count + hotkeys.detectPipelineConflicts(pipelines: pipelines).count
-        statusNotice = "Saved hotkey profile (\(hotkeys.preset.displayName), \(totalConflicts) conflicts)"
     }
 
     // MARK: - AI Studio (`FerroCaptureAcp` + Ollama Streaming + Proposals)
@@ -4766,6 +4772,13 @@ final class FerroCaptureAppModel {
     func reloadAuditLog() {
         let dir = vault?.rootDirectory ?? StorageProviderCatalog.defaultStateDirectory()
         auditLog = AuditLogReader.load(from: dir, limit: 50)
+    }
+
+    func copyInstallCommand(_ command: String) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(command, forType: .string)
+        mcpTestStatus = "Copied the command. Run it in Terminal."
     }
 
     func copyMcpConfig() {
