@@ -353,4 +353,20 @@ extension VaultWorkspaceTests {
         XCTAssertEqual(value.mcpServers["ferro-capture"]?.args, ["mcp"])
         XCTAssertFalse(config.contains("env"))
     }
+
+    private struct FakeMac: MacStateReading { let opensAtLogin: Bool; let hidesDesktopIcons: Bool }
+
+    func testSwitchesShowWhatTheMacReallyDoes() throws {
+        for value in [true, false] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let model = FerroCaptureAppModel(
+                isolatedVault: try LocalVaultStore(rootDirectory: root),
+                macState: FakeMac(opensAtLogin: value, hidesDesktopIcons: value)
+            )
+            XCTAssertEqual(model.launchAtLogin, value)
+            XCTAssertEqual(model.hideDesktopIcons, value)
+            XCTAssertEqual(model.replaySeconds, 0, "Nothing keeps the screen until someone asks for it")
+        }
+    }
 }

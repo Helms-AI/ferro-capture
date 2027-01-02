@@ -46,7 +46,7 @@ final class FerroCaptureKitTests: XCTestCase {
         let titles = sections.flatMap { $0.items }.map(\.title)
         XCTAssertTrue(titles.contains("Open FerroCapture"))
         XCTAssertTrue(titles.contains("Capture Region"))
-        XCTAssertTrue(titles.contains("Record Video 4K"))
+        XCTAssertTrue(titles.contains("Record Screen"))
         XCTAssertTrue(titles.contains("Save Rolling Replay (60s)"))
         XCTAssertTrue(titles.contains("Ask AI About Region"))
         XCTAssertTrue(titles.contains("Grab Text (Offline OCR)"))
@@ -659,14 +659,14 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertEqual(initial.videoCodec, "H.264 Hardware")
         XCTAssertEqual(initial.videoFps, "60 fps")
         XCTAssertTrue(initial.separateAudioTracks)
-        XCTAssertTrue(initial.launchAtLogin)
+        XCTAssertFalse(initial.launchAtLogin)
         XCTAssertTrue(initial.keepInTray)
         XCTAssertTrue(initial.showTrayShortcuts)
         XCTAssertEqual(initial.themeId, "ferro")
 
         // Round-trip every persisted setting field
         var custom = AppSettings.default
-        custom.launchAtLogin = false
+        custom.launchAtLogin = true
         custom.keepInTray = false
         custom.showTrayShortcuts = false
         custom.defaultImageFormat = "JPEG"
@@ -681,7 +681,7 @@ final class FerroCaptureKitTests: XCTestCase {
         custom.micOn = false
         custom.replaySeconds = 120
         custom.countdownSeconds = 5
-        custom.hideDesktopIcons = false
+        custom.hideDesktopIcons = true
         custom.themeId = "nord"
         custom.defaultProviderId = StorageProviderId.googleDrive.rawValue
         custom.localVaultPath = "/tmp/custom-vault"

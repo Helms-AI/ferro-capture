@@ -83,6 +83,9 @@ final class VaultRenderTests: XCTestCase {
         model.refreshLibrary()
         await model.refreshVaultResults()
         XCTAssertEqual(model.workspace.results.count, examples.count)
+        model.activeScreen = "capture_hub"
+        try await snapshot("capture", width: 1080, height: 680)
+        model.activeScreen = "vault"
         model.workspace.select(source.id)
         try await snapshot("library")
         try await snapshot("compact", width: 1080, height: 680)
@@ -91,6 +94,9 @@ final class VaultRenderTests: XCTestCase {
         await model.refreshVaultResults()
         XCTAssertEqual(model.workspace.results.map(\.id), [source.id])
         try await snapshot("search", width: 1080, height: 680)
+        model.activeScreen = "capture_hub"
+        try await snapshot("capture-light", width: 1080, height: 680)
+        model.activeScreen = "vault"
         model.workspace.filter.query = ""
         model.setTheme("ferro")
         await model.refreshVaultResults()

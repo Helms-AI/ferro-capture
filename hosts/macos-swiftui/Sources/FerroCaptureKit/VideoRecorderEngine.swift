@@ -1443,14 +1443,17 @@ private final class ReplayMonitorBridge: NSObject, SCStreamOutput, SCStreamDeleg
     private let sampleIntervalSec: Double
     private let lock = OSAllocatedUnfairLock(initialState: Double.leastNormalMagnitude)
 
-    init(replayBuffer: RollingReplayBuffer, fps: Int) {
+    private let onStop: @Sendable () -> Void
+
+    init(replayBuffer: RollingReplayBuffer, fps: Int, onStop: @escaping @Sendable () -> Void) {
         self.replayBuffer = replayBuffer
+        self.onStop = onStop
         self.sampleIntervalSec = 1.0 / Double(max(1, min(15, fps)))
         super.init()
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        _ = error
+        onStop()
     }
 
     func stream(
@@ -1515,6 +1518,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         var bridge: StreamWriterBridge?
         var replayStream: SCStream?
         var replayBridge: ReplayMonitorBridge?
+        var onReplayStopped: (@Sendable () -> Void)?
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: SessionState())
@@ -1697,7 +1701,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         scCfg.queueDepth = 3
         scCfg.pixelFormat = kCVPixelFormatType_32BGRA
 
-        let bridge = ReplayMonitorBridge(replayBuffer: replayBuffer, fps: monitorFPS)
+        let bridge = ReplayMonitorBridge(replayBuffer: replayBuffer, fps: monitorFPS) { [weak self] in self?.replayStreamEnded() }
         let scStream = SCStream(filter: filter, configuration: scCfg, delegate: bridge)
         try scStream.addStreamOutput(bridge, type: .screen, sampleHandlerQueue: captureQueue)
         try await scStream.startCapture()
@@ -1707,6 +1711,22 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             state.replayBridge = bridge
             state.isMonitoringReplay = true
         }
+    }
+
+    /// Called when macOS ends the replay stream, not when the app does.
+    public func setReplayStoppedHandler(_ handler: (@Sendable () -> Void)?) {
+        lock.withLock { $0.onReplayStopped = handler }
+    }
+
+    private func replayStreamEnded() {
+        let handler = lock.withLock { state -> (@Sendable () -> Void)? in
+            guard state.isMonitoringReplay else { return nil }
+            state.replayStream = nil
+            state.replayBridge = nil
+            state.isMonitoringReplay = false
+            return state.onReplayStopped
+        }
+        handler?()
     }
 
     public func stopReplayMonitoring() async {
@@ -1995,4 +2015,21 @@ private extension String {
         if count >= length { return self }
         return String(repeating: pad, count: length - count) + self
     }
+}
+
+extension ScreenRecorderCoordinator: ReplaySource {
+    public func startKeeping(_ window: RollingReplayWindow, showCursor: Bool) async throws {
+        setReplayWindow(window)
+        try await startReplayMonitoring(
+            config: RecorderConfig(fps: 10, captureSystemAudio: false, captureMic: false, replayWindow: window, showCursor: showCursor)
+        )
+    }
+
+    public func stopKeeping() async { await stopReplayMonitoring() }
+    public func forget() { replayBuffer.clear() }
+}
+
+extension RollingReplayWindow {
+    /// The nearest length that FerroCapture can keep.
+    public init(seconds: Int) { self = seconds <= 30 ? .sec30 : (seconds >= 120 ? .sec120 : .sec60) }
 }
