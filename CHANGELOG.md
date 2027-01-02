@@ -5,12 +5,13 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-02
+
 ### Added
 
 - On macOS, a rule can run a pipeline on each picture from a certain app or window. You choose the pipeline, and the screen says where it uploads to. Rules from earlier versions never ran, so they start turned off.
 - On macOS, FerroCapture can collect the pictures in a folder, and each new one that arrives. It remembers your choice.
 - The develop build of this product can start with a copy of your data.
-- Fixed: video export no longer crashes on macOS 15 when the app is built with Xcode 26.3.
 - Select captures in order, inspect their text, edit titles, notes and sessions, protect keepers and prepare a redacted Markdown brief on macOS, Linux and Windows.
 - On macOS, browse in list or grid view, save drafts with their sources, save filters, compare chosen screenshots, search timestamped recording captions and review cleanup candidates. Open a saved capture from the Quick Shelf or ask AI about it directly.
 - Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.
@@ -35,6 +36,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Fixed
 
+- On macOS 15, video export no longer crashes on macOS 15 when the app is built with Xcode 26.3.
 - On macOS, **Settings > Capture and audio > Copy as** works. It copies a picture as a Markdown link, a table or its text. The choice was saved but never used. Keys, tokens and email addresses are masked in the text.
 - On macOS, the settings show install commands for Claude Code and Codex that exist. Cursor and Antigravity get the server settings instead.
 - On macOS, notifications stay out of pictures, recordings, replay and GIFs when **Leave out of captures** is on for them. They used to show in all of these, although the switch was on.
