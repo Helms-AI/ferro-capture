@@ -19,6 +19,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Changed
 
+- On macOS, Settings, the shortcuts and the menu bar use the names of the Capture screen, such as **Area** and **Long page**. **Save Profile** is gone, because each change is saved at once.
 - On macOS, the Pipelines screen describes each pipeline in one sentence. The controls for its steps appear when you choose **Edit**.
 - On macOS, the Capture screen groups its buttons into pictures, video and tools, and says in plain words what each one does. The options for recordings sit below the video buttons, and your latest captures sit beside them.
 - On macOS, `settings-set` refuses `launchAtLogin` and `hideDesktopIcons`. macOS keeps both, so the command used to report success without changing anything.
@@ -33,6 +34,8 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Fixed
 
+- On macOS, **Settings > Capture and audio > Copy as** works. It copies a picture as a Markdown link, a table or its text. The choice was saved but never used. Keys, tokens and email addresses are masked in the text.
+- On macOS, the settings show install commands for Claude Code and Codex that exist. Cursor and Antigravity get the server settings instead.
 - On macOS, notifications stay out of pictures, recordings, replay and GIFs when **Leave out of captures** is on for them. They used to show in all of these, although the switch was on.
 - On macOS, Slack and windows with `.env` in the title stay out of replay and GIFs too. They also stay out when they open during a recording. A new `.env` window, or Slack when it starts during a recording, can show for about a second.
 - On macOS, the watch folder switch shows whether the folder is really watched. It used to have no effect.

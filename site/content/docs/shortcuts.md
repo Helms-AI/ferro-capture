@@ -10,51 +10,51 @@ The tables show the default set on macOS. Linux and Windows have the same 26 act
 
 | Action | Keys | Name in commands |
 | --- | --- | --- |
-| Capture a region | Shift-Command-4 | `capture_region` |
-| Capture a region as a picture | Option-Command-4 | `capture_region_image` |
-| Capture a window | Shift-Command-W | `capture_window` |
-| Capture the display | Shift-Command-3 | `capture_display` |
-| Capture a scrolling page | Shift-Command-S | `capture_scroll` |
-| Capture the last region again | Shift-Command-L | `repeat_last_region` |
-| Capture after a countdown | Shift-Command-T | `self_timer_capture` |
+| Area | Shift-Command-4 | `capture_region` |
+| Area, picture at once | Option-Command-4 | `capture_region_image` |
+| Window | Shift-Command-W | `capture_window` |
+| Whole screen | Shift-Command-3 | `capture_display` |
+| Long page | Shift-Command-S | `capture_scroll` |
+| Last area again | Shift-Command-L | `repeat_last_region` |
+| Picture after a delay | Shift-Command-T | `self_timer_capture` |
 
-## Video and replay
+## Recording and replay
 
 | Action | Keys | Name in commands |
 | --- | --- | --- |
-| Record the screen | Shift-Command-5 | `record_video` |
-| Record a region | Option-Command-5 | `record_region_video` |
-| Record a GIF | Shift-Command-G | `record_gif` |
-| Save the replay buffer | Shift-Command-R | `save_replay` |
-| Pause or continue a recording | Shift-Command-Space | `pause_resume_record` |
+| Screen recording | Shift-Command-5 | `record_video` |
+| Record an area | Option-Command-5 | `record_region_video` |
+| GIF | Shift-Command-G | `record_gif` |
+| Save replay | Shift-Command-R | `save_replay` |
+| Pause or resume recording | Shift-Command-Space | `pause_resume_record` |
 | Draw on the screen | Shift-Command-D | `presenter_draw` |
-| Turn the microphone on or off | Shift-Command-M | `toggle_mic` |
+| Microphone on or off | Shift-Command-M | `toggle_mic` |
 
-## Text, pins and tools
+## Tools
 
 | Action | Keys | Name in commands |
 | --- | --- | --- |
-| Ask about a region | Shift-Command-A | `ask_ai_region` |
-| Ask about the last 30 seconds | Option-Command-A | `ask_ai_replay` |
-| Copy the text in a region | Shift-Command-O | `grab_text_ocr` |
+| Ask AI about an area | Shift-Command-A | `ask_ai_region` |
+| Ask AI about the last 30 seconds | Option-Command-A | `ask_ai_replay` |
+| Copy text | Shift-Command-O | `grab_text_ocr` |
 | Read a QR code or barcode | Shift-Command-Q | `decode_qr` |
 | Pin the clipboard to the screen | Option-Command-P | `pin_clipboard` |
-| Measure, or pick a color | Shift-Command-P | `ruler_color_picker` |
-| Hide the desktop icons | Shift-Command-H | `hide_desktop_icons` |
+| Measure and pick a color | Shift-Command-P | `ruler_color_picker` |
+| Hide desktop icons | Shift-Command-H | `hide_desktop_icons` |
 
 ## App
 
 | Action | Keys | Name in commands |
 | --- | --- | --- |
 | Open FerroCapture | Option-Command-F | `open_main_app` |
-| Open the vault | Shift-Command-V | `open_vault` |
+| Open Vault | Shift-Command-V | `open_vault` |
 | Upload the last capture | Shift-Command-U | `quick_upload_last` |
 | Run Share Safe Capture | Shift-Command-1 | `run_pipeline_safe_share` |
-| Open the settings | Command-Comma | `open_settings` |
+| Open Settings | Command-Comma | `open_settings` |
 
 ## Change a shortcut
 
-In **Settings**, open **General & Hotkeys**, select the keys and press the new ones. The app warns you when another action uses them.
+In **Settings**, open **General and shortcuts**, select the keys and press the new ones. The app warns you when another action uses them.
 
 From the terminal:
 
@@ -77,4 +77,4 @@ ferro-capture hotkeys-preset --preset cleanshot
 
 ## A shortcut opens the macOS screenshot tool
 
-macOS uses Shift-Command-3, 4 and 5 itself. In **General & Hotkeys**, select **macOS Shortcuts** to go to the right page of System Settings, and turn off the system ones there.
+macOS uses Shift-Command-3, 4 and 5 itself. In **General and shortcuts**, select **macOS Shortcuts** to go to the right page of System Settings, and turn off the system ones there.

@@ -253,11 +253,11 @@ final class HotkeySystemTests: XCTestCase {
     func testDedicatedRegionImageAndRecordHotkeysAcrossPresetsTrayAndPersistence() {
         XCTAssertEqual(HotkeyAction.captureRegionImage.rawValue, "capture_region_image")
         XCTAssertEqual(HotkeyAction.captureRegionImage.category, .still)
-        XCTAssertEqual(HotkeyAction.captureRegionImage.title, "Capture Region Image")
+        XCTAssertEqual(HotkeyAction.captureRegionImage.title, "Area, picture at once")
 
         XCTAssertEqual(HotkeyAction.recordRegionVideo.rawValue, "record_region_video")
         XCTAssertEqual(HotkeyAction.recordRegionVideo.category, .video)
-        XCTAssertEqual(HotkeyAction.recordRegionVideo.title, "Record Region Video")
+        XCTAssertEqual(HotkeyAction.recordRegionVideo.title, "Record an area")
 
         for preset in HotkeyPreset.allCases {
             let registry = HotkeyRegistry(preset: preset)
