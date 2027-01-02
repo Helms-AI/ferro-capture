@@ -253,6 +253,9 @@ extension UiThemeStyle {
     /// How far one line of text may shrink to fit. Larger or bolder words may need it, the app's own do not.
     var textFit: CGFloat { choices == ThemeStyleChoices() ? 1 : 0.75 }
 
+    /// How many lines a one-line note may take. Larger text from a style wraps.
+    var noteLines: Int { choices == ThemeStyleChoices() ? 1 : 2 }
+
     /// For bars and panels of a fixed size. Larger or bolder words do not fit there.
     var keepingTextSizes: UiThemeStyle {
         var copy = self

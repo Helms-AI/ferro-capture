@@ -52,6 +52,7 @@ struct MacPermissionsPanelContent: View {
                     Text("Capture & recording stay locked until required permissions are granted.")
                         .font(theme.sansFont(12))
                         .foregroundStyle(theme.textMuted)
+                        .lineLimit(theme.noteLines)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 10)

@@ -43,6 +43,7 @@ final class ThemeStyleTests: XCTestCase {
             XCTAssertEqual(look.choices, ThemeStyleChoices(), look.id)
             XCTAssertEqual(look.borderWidth, 1)
             XCTAssertEqual(look.checkboxPlate, .clear)
+            XCTAssertEqual(look.noteLines, 1)
             XCTAssertEqual(look.focusWidth, 1.5)
             XCTAssertEqual([look.radiusMd, look.radiusLg], [look.radiusSm * 2, look.radiusSm * 3])
             for size in [9.5, 11, 12.5, 14, 56] as [CGFloat] {
