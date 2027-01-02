@@ -151,26 +151,6 @@ public enum CaptureEngine {
         listWindows(limit: limit)
     }
 
-    /// Pure testable filter returning IDs of windows matching any enabled `LivePrivacyRule`.
-    public static func matchingPrivacyWindowIDs(
-        windows: [WindowDescriptor],
-        rules: [LivePrivacyRule]
-    ) -> [CGWindowID] {
-        guard rules.contains(where: \.enabled) else { return [] }
-        return windows.compactMap { win in
-            guard LivePrivacyEngine.shouldMaskWindow(title: win.title, ownerName: win.ownerName, rules: rules) != nil else {
-                return nil
-            }
-            return CGWindowID(win.id)
-        }
-    }
-
-    /// Returns on-screen `CGWindowID`s that match active `LivePrivacyRule`s.
-    public static func excludedWindowIDs(for rules: [LivePrivacyRule]) -> [CGWindowID] {
-        guard rules.contains(where: \.enabled) else { return [] }
-        return matchingPrivacyWindowIDs(windows: listWindows(limit: 200), rules: rules)
-    }
-
     /// Fast 16×16 downsample returning the average/dominant `#rrggbb` color of an image file, or `nil` if unreadable.
     public static func sampleDominantHex(at url: URL) -> String? {
         guard FileManager.default.fileExists(atPath: url.path),
@@ -245,10 +225,11 @@ public enum CaptureEngine {
     public static func captureDisplaySnapshot(
         displayID: CGDirectDisplayID? = nil,
         includeCursor: Bool = false,
-        excludedWindowNumbers: [CGWindowID] = []
+        excludedWindowNumbers: [CGWindowID] = [],
+        privacyRules: [LivePrivacyRule] = []
     ) async throws -> CGImage {
         let targetId = displayID ?? CGMainDisplayID()
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let content = try await PrivacyPlan.content()
         guard let display = content.displays.first(where: { $0.displayID == targetId }) ?? content.displays.first else {
             throw NSError(
                 domain: "FerroCapture.ScreenCapture",
@@ -259,9 +240,8 @@ public enum CaptureEngine {
         let scale = max(1.0, CGDisplayCopyDisplayMode(display.displayID).map {
             $0.width > 0 ? Double($0.pixelWidth) / Double($0.width) : 1.0
         } ?? 1.0)
-        let excludedSet = Set(excludedWindowNumbers)
-        let excludedWindows = excludedSet.isEmpty ? [] : content.windows.filter { excludedSet.contains($0.windowID) }
-        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+        let plan = PrivacyPlan(content: content, rules: privacyRules, alsoHidden: excludedWindowNumbers)
+        let filter = plan.filter(display: display, content: content)
         let config = SCStreamConfiguration()
         config.width = max(1, Int((Double(display.width) * scale).rounded()))
         config.height = max(1, Int((Double(display.height) * scale).rounded()))
@@ -274,10 +254,11 @@ public enum CaptureEngine {
     public static func captureRegionImage(
         rect: CGRect,
         includeCursor: Bool = false,
-        excludedWindowNumbers: [CGWindowID] = []
+        excludedWindowNumbers: [CGWindowID] = [],
+        privacyRules: [LivePrivacyRule] = []
     ) async throws -> CGImage {
         let std = rect.standardized
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let content = try await PrivacyPlan.content()
         guard let display = content.displays.first(where: { $0.frame.intersects(std) }) ?? content.displays.first else {
             throw NSError(
                 domain: "FerroCapture.ScreenCapture",
@@ -292,9 +273,8 @@ public enum CaptureEngine {
         let localY = max(0, std.origin.y - display.frame.origin.y)
         let w = max(1, min(Double(display.width) - localX, std.size.width))
         let h = max(1, min(Double(display.height) - localY, std.size.height))
-        let excludedSet = Set(excludedWindowNumbers)
-        let excludedWindows = excludedSet.isEmpty ? [] : content.windows.filter { excludedSet.contains($0.windowID) }
-        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+        let plan = PrivacyPlan(content: content, rules: privacyRules, alsoHidden: excludedWindowNumbers)
+        let filter = plan.filter(display: display, content: content)
         let config = SCStreamConfiguration()
         config.sourceRect = CGRect(x: localX, y: localY, width: w, height: h)
         config.width = max(1, Int((w * scale).rounded()))

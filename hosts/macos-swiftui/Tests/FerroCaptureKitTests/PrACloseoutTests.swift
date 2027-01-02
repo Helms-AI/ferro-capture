@@ -31,30 +31,6 @@ final class PrACloseoutTests: XCTestCase {
         XCTAssertEqual(legacy.livePrivacyRules, LivePrivacyEngine.defaultRules)
     }
 
-    func testCaptureEngineMatchingPrivacyWindowIDsHonorsEnabledRules() {
-        let windows = [
-            WindowDescriptor(id: 101, ownerName: "Terminal", title: "vim .env.local", x: 0, y: 0, width: 800, height: 600),
-            WindowDescriptor(id: 102, ownerName: "Slack", title: "Direct Message", x: 0, y: 0, width: 800, height: 600),
-            WindowDescriptor(id: 103, ownerName: "Xcode", title: "ContentView.swift", x: 0, y: 0, width: 1200, height: 800),
-            WindowDescriptor(id: 104, ownerName: "NotificationCenter", title: "Alert", x: 0, y: 0, width: 320, height: 80),
-        ]
-        let allEnabled = LivePrivacyEngine.defaultRules
-        XCTAssertEqual(CaptureEngine.matchingPrivacyWindowIDs(windows: windows, rules: allEnabled), [101, 102, 104])
-
-        var slackDisabled = allEnabled
-        if let idx = slackDisabled.firstIndex(where: { $0.id == "slack-dms" }) {
-            slackDisabled[idx].enabled = false
-        }
-        XCTAssertEqual(CaptureEngine.matchingPrivacyWindowIDs(windows: windows, rules: slackDisabled), [101, 104])
-
-        let noneEnabled = allEnabled.map { rule -> LivePrivacyRule in
-            var copy = rule
-            copy.enabled = false
-            return copy
-        }
-        XCTAssertTrue(CaptureEngine.matchingPrivacyWindowIDs(windows: windows, rules: noneEnabled).isEmpty)
-    }
-
     func testRecorderConfigExcludedWindowIDsAlias() {
         var cfg = RecorderConfig(excludedWindowIDs: [42, 99])
         XCTAssertEqual(cfg.excludedWindowIDs, [42, 99])

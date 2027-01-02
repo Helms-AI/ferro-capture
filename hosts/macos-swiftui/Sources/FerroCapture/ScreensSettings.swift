@@ -540,12 +540,12 @@ struct SettingsShellScreen: View {
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                     VStack(alignment: .leading, spacing: theme.spaceSm) {
-                        Text("Live Privacy Exclusions")
+                        Text("Leave out of captures")
                             .font(theme.sansFont(12, weight: .semibold))
                             .foregroundStyle(theme.textPrimary)
                         ForEach(model.livePrivacyRules) { rule in
                             HStack {
-                                Text(rule.label)
+                                Text(rule.title)
                                     .font(theme.sansFont(12))
                                     .foregroundStyle(theme.textPrimary)
                                     .lineLimit(1)

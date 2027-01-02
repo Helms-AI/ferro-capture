@@ -376,7 +376,12 @@ final class FerroCaptureAppModel {
     var videoSystemWaveformPeaks: [Float] = []
     var videoMicWaveformPeaks: [Float] = []
     var clipTimeline = ClipTimeline(sourceDurationSec: 0, segments: [])
-    var livePrivacyRules: [LivePrivacyRule] = LivePrivacyEngine.defaultRules { didSet { persistSettingsIfReady() } }
+    var livePrivacyRules: [LivePrivacyRule] = LivePrivacyEngine.defaultRules {
+        didSet {
+            recorder.setPrivacyRules(livePrivacyRules)
+            persistSettingsIfReady()
+        }
+    }
     private var replayIpcObserver: NSObjectProtocol?
     var pendingPipelineProposal: PipelineDefinition?
     let cursorTelemetry = CursorTelemetryLog()
@@ -492,6 +497,7 @@ final class FerroCaptureAppModel {
         let orch = OAuthPkceOrchestrator(secretStore: secretStore, connectionStore: connStore)
         self.oauthOrchestrator = orch
         self.uploadService = StorageUploadService(orchestrator: orch, stateDirectory: stateDir)
+        recorder.setPrivacyRules(livePrivacyRules)
         refreshMacState()
         startWatchFolder()
         guard isolatedVault == nil else { return }
@@ -609,15 +615,8 @@ final class FerroCaptureAppModel {
     func toggleLivePrivacyRule(id: String) {
         guard let idx = livePrivacyRules.firstIndex(where: { $0.id == id }) else { return }
         livePrivacyRules[idx].enabled.toggle()
-        statusNotice = livePrivacyRules[idx].enabled
-            ? "Privacy rule enabled: \(livePrivacyRules[idx].label)"
-            : "Privacy rule disabled: \(livePrivacyRules[idx].label)"
-    }
-
-    private func combinedExcludedWindowIDs() -> [CGWindowID] {
-        var ids = overlays.activeOverlayWindowNumbers()
-        ids.append(contentsOf: CaptureEngine.excludedWindowIDs(for: livePrivacyRules))
-        return Array(Set(ids))
+        let title = livePrivacyRules[idx].title
+        statusNotice = livePrivacyRules[idx].enabled ? "Left out of captures: \(title)." : "Shown in captures: \(title)."
     }
 
     private func installReplaySaveIpcListener() {
@@ -1294,7 +1293,7 @@ final class FerroCaptureAppModel {
         let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let excludedIDs = combinedExcludedWindowIDs()
+        let excludedIDs = overlays.activeOverlayWindowNumbers()
         _ = includeShadow // Window shadow preference applies to Smart Window captures.
         let captureSession = workspace.activeSession
         let sourceApp = "Display"
@@ -1305,7 +1304,8 @@ final class FerroCaptureAppModel {
                 let cgImage = try await CaptureEngine.captureDisplaySnapshot(
                     displayID: nil,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: excludedIDs
+                    excludedWindowNumbers: excludedIDs,
+                    privacyRules: self?.livePrivacyRules ?? LivePrivacyEngine.defaultRules
                 )
                 let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
                     try CaptureDefaultsProcessor.finalizeImage(
@@ -1445,7 +1445,7 @@ final class FerroCaptureAppModel {
         let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let excludedIDs = combinedExcludedWindowIDs()
+        let excludedIDs = overlays.activeOverlayWindowNumbers()
         let captureSession = workspace.activeSession
         let sourceWindow = CaptureEngine.listWindows(limit: 100).first { $0.id == windowID }
         let sourceApp = sourceWindow?.ownerName ?? "Window"
@@ -1464,7 +1464,8 @@ final class FerroCaptureAppModel {
                     cgImage = try await CaptureEngine.captureRegionImage(
                         rect: fallbackRect,
                         includeCursor: includeCursor,
-                        excludedWindowNumbers: excludedIDs
+                        excludedWindowNumbers: excludedIDs,
+                        privacyRules: self?.livePrivacyRules ?? LivePrivacyEngine.defaultRules
                     )
                 }
                 let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
@@ -1523,7 +1524,7 @@ final class FerroCaptureAppModel {
         let playSound = playCaptureSound
         let autoCopy = autoCopyToClipboard
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let excludedIDs = combinedExcludedWindowIDs()
+        let excludedIDs = overlays.activeOverlayWindowNumbers()
         let captureSession = workspace.activeSession
         let (sourceApp, sourceTitle) = Self.captureSource(for: rect)
         Task { @MainActor [weak self] in
@@ -1534,7 +1535,8 @@ final class FerroCaptureAppModel {
                 let cgImage = try await CaptureEngine.captureRegionImage(
                     rect: rect,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: excludedIDs
+                    excludedWindowNumbers: excludedIDs,
+                    privacyRules: self?.livePrivacyRules ?? LivePrivacyEngine.defaultRules
                 )
                 let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
                     try CaptureDefaultsProcessor.finalizeImage(
@@ -1739,10 +1741,10 @@ final class FerroCaptureAppModel {
 
     private func captureNextScrollFrame() {
         guard let rect = scrollTargetRect, let session = scrollSession else { return }
-        let excludedWindowNumbers = combinedExcludedWindowIDs()
+        let excludedWindowNumbers = overlays.activeOverlayWindowNumbers()
         Task { [weak self] in
             do {
-                let frame = try await CaptureEngine.captureRegionImage(rect: rect, excludedWindowNumbers: excludedWindowNumbers)
+                let frame = try await CaptureEngine.captureRegionImage(rect: rect, excludedWindowNumbers: excludedWindowNumbers, privacyRules: self?.livePrivacyRules ?? LivePrivacyEngine.defaultRules)
                 let added = session.appendFrame(frame)
                 await MainActor.run {
                     guard let self else { return }
@@ -2145,7 +2147,7 @@ final class FerroCaptureAppModel {
         isRecording = true
         isRecordingPaused = false
         recordingElapsedSec = 0
-        var excludedWindowNumbers = overlays.showRecordingOverlays(
+        let excludedWindowNumbers = overlays.showRecordingOverlays(
             target: resolvedTarget,
             theme: theme,
             onTogglePause: { [weak self] in
@@ -2155,8 +2157,6 @@ final class FerroCaptureAppModel {
                 self?.toggleRecordingState()
             }
         )
-        excludedWindowNumbers.append(contentsOf: CaptureEngine.excludedWindowIDs(for: livePrivacyRules))
-        excludedWindowNumbers = Array(Set(excludedWindowNumbers))
         onRecordingTick?()
         if videoClickRipples {
             recorder.setCursorEventHandler { [weak self] event in
@@ -3143,7 +3143,7 @@ final class FerroCaptureAppModel {
                         self.statusNotice = "Pipeline '\(pipe.name)' failed: Local Vault unavailable"
                         return
                     }
-                    let excludedIDs = self.combinedExcludedWindowIDs()
+                    let excludedIDs = self.overlays.activeOverlayWindowNumbers()
                     if lower.contains("window") || lower.contains("display") {
                         let mode = lower.contains("window") ? "window" : "display"
                         do {
@@ -3160,14 +3160,16 @@ final class FerroCaptureAppModel {
                                     cgImage = try await CaptureEngine.captureDisplaySnapshot(
                                         displayID: nil,
                                         includeCursor: false,
-                                        excludedWindowNumbers: excludedIDs
+                                        excludedWindowNumbers: excludedIDs,
+                                        privacyRules: livePrivacyRules
                                     )
                                 }
                             } else {
                                 cgImage = try await CaptureEngine.captureDisplaySnapshot(
                                     displayID: nil,
                                     includeCursor: false,
-                                    excludedWindowNumbers: excludedIDs
+                                    excludedWindowNumbers: excludedIDs,
+                                    privacyRules: livePrivacyRules
                                 )
                             }
                             let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
@@ -3202,7 +3204,8 @@ final class FerroCaptureAppModel {
                             let cgImage = try await CaptureEngine.captureRegionImage(
                                 rect: rect,
                                 includeCursor: false,
-                                excludedWindowNumbers: excludedIDs
+                                excludedWindowNumbers: excludedIDs,
+                                privacyRules: livePrivacyRules
                             )
                             let finalized = try await Task.detached(priority: .userInitiated) { () throws -> FinalizedCapture in
                                 try CaptureDefaultsProcessor.finalizeImage(

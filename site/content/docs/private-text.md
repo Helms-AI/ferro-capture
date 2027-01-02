@@ -58,4 +58,6 @@ The reply gives the kind and place of each find, and a copy of the text that is 
 
 ## Keep windows out of recordings
 
-Three rules are on by default: windows with `.env` in the title, Slack windows, and system notifications. Change them in **Settings**, under **Capture & Audio**.
+Three rules are on by default. They keep windows with `.env` in the title, Slack and system notifications out of pictures, recordings, replay and GIFs. Change them in **Settings**, under **Capture & Audio**.
+
+On macOS, this works for windows that open during a recording too. A new `.env` window, or Slack when it starts during a recording, can show for about a second. Version 0.6.0 and earlier still show notifications in every capture, so turn on a Focus before you record with them.
