@@ -1,3 +1,4 @@
+import FerroCaptureKit
 import Foundation
 
 public struct HelpCommandSpec: Codable, Sendable {
@@ -48,7 +49,7 @@ public struct RootHelpPayload: Codable, Sendable {
 /// Zero-allocation cached AI-native CLI help (`help --json`, `<cmd> --help --json`, `help --llms`).
 public enum AiNativeHelp {
     public static let commandSpecs: [HelpCommandSpec] = [
-        HelpCommandSpec(command: "status", mcpTool: "capture_status", summary: "Return runtime version, vault counts, replay state, and policy flags.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture status --json"]),
+        HelpCommandSpec(command: "status", mcpTool: "capture_status", summary: "Return runtime status or check the active Vault without listing content.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["scope": "optional vault"], examples: ["ferro-capture status --json", "ferro-capture status --scope vault --json"]),
         HelpCommandSpec(command: "permissions", mcpTool: "capture_permissions", summary: "Check macOS Screen Recording and audio permissions.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture permissions --json"]),
         HelpCommandSpec(command: "list-displays", mcpTool: "capture_list_displays", summary: "List active displays with logical dimensions and Retina scale.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture list-displays --json"]),
         HelpCommandSpec(command: "list-windows", mcpTool: "capture_list_windows", summary: "List visible on-screen windows with IDs and bounds.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["limit": "optional integer"], examples: ["ferro-capture list-windows --limit 15 --json"]),
@@ -233,26 +234,29 @@ public enum AiNativeHelp {
                 "ferro-capture video-reframe --path in.mp4 --out out.mp4 --aspect 9:16 --json",
             ]
         ),
-        HelpCommandSpec(command: "vault-sessions", mcpTool: "vault_sessions", summary: "Group local vault captures into app-based Smart Sessions.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture vault-sessions --json"]),
+        HelpCommandSpec(command: "vault-sessions", mcpTool: "vault_sessions", summary: "List named sessions and capture bursts within the permitted selection.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture vault-sessions --json"]),
         HelpCommandSpec(command: "vault-diff", mcpTool: "vault_diff", summary: "Compute OCR and metadata diff between two vault entries.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["left": "left entry id", "right": "right entry id"], examples: ["ferro-capture vault-diff --left <id1> --right <id2> --json"]),
         HelpCommandSpec(
             command: "vault-semantic-search",
             mcpTool: "vault_semantic_search",
-            summary: "Search vault entries using SemanticVaultIndex (concept synonyms, color, feature print) + FTS5.",
+            summary: "Find related terms in reviewed excerpts. The interactive CLI also supports image similarity and full-text search.",
             sideEffects: "read_only",
             requiresPermission: [],
             requiresPolicy: [],
             argsSchema: [
                 "query": "required search query",
                 "limit": "optional max hits (default 20)",
-                "image": "optional query image path for visual similarity",
+                "image": "optional CLI-only query image path for visual similarity",
+                "app": "optional source app", "session": "optional session name",
+                "type": "optional image|video|gif|ocr", "provider": "optional provider id",
+                "cursor": "optional result offset",
             ],
             examples: ["ferro-capture vault-semantic-search --query \"timeout error\" --json"]
         ),
         HelpCommandSpec(
             command: "vault-dedupe",
             mcpTool: "vault_dedupe",
-            summary: "Detect near-duplicate vault captures via 64-bit dHash (dry-run by default; --apply true removes dupes).",
+            summary: "Detect near-duplicate captures. MCP can preview duplicate groups in the reviewed selection.",
             sideEffects: "local_write",
             requiresPermission: [],
             requiresPolicy: [],
@@ -265,7 +269,7 @@ public enum AiNativeHelp {
         HelpCommandSpec(
             command: "vault-retention",
             mcpTool: "vault_retention",
-            summary: "Plan or apply safe vault retention (dry-run default; protects pinned and tagged entries).",
+            summary: "Plan Vault cleanup. MCP can preview candidates in the reviewed selection.",
             sideEffects: "local_write",
             requiresPermission: [],
             requiresPolicy: [],
@@ -315,14 +319,14 @@ public enum AiNativeHelp {
         HelpCommandSpec(command: "ocr-extract", mcpTool: "ocr_extract", summary: "Run offline Apple Vision OCR on an image file.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["path": "required image path"], examples: ["ferro-capture ocr-extract --path shot.png --json"]),
         HelpCommandSpec(command: "qr-decode", mcpTool: "qr_decode", summary: "Decode QR codes and barcodes offline using Apple Vision.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["path": "required image path"], examples: ["ferro-capture qr-decode --path code.png --json"]),
         HelpCommandSpec(command: "redact-scan-pii", mcpTool: "redact_scan_pii", summary: "Detect and mask API keys, tokens, emails, and IPv4 addresses locally.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["text": "required string"], examples: ["ferro-capture redact-scan-pii --text \"token=<your-api-token>\" --json"]),
-        HelpCommandSpec(command: "vault-search", mcpTool: "vault_search", summary: "Search local vault entries by filename, app, OCR text, or tag.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["query": "optional string", "type": "optional image|video|gif|ocr", "provider": "optional provider id"], examples: ["ferro-capture vault-search --query onedrive --json"]),
-        HelpCommandSpec(command: "vault-get", mcpTool: "vault_get", summary: "Fetch a single local vault entry by ID.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["id": "required entry id"], examples: ["ferro-capture vault-get --id <id> --json"]),
-        HelpCommandSpec(command: "vault-tag", mcpTool: "vault_tag", summary: "Attach comma-separated tags to a local vault entry.", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["id": "required entry id", "tags": "required csv tags"], examples: ["ferro-capture vault-tag --id <id> --tags docs,oauth --json"]),
-        HelpCommandSpec(command: "vault-delete", mcpTool: "vault_delete", summary: "Move a vault entry to Trash and remove from index.", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["id": "required entry id"], examples: ["ferro-capture vault-delete --id <id> --json"]),
+        HelpCommandSpec(command: "vault-search", mcpTool: "vault_search", summary: "Search text, titles, apps and tags. MCP returns approved snippets with match reasons.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["query": "optional string", "type": "optional image|video|gif|ocr", "provider": "optional provider id", "app": "optional source app", "session": "optional session name", "limit": "optional result count 1–100", "cursor": "optional result offset"], examples: ["ferro-capture vault-search --query timeout --limit 10 --json"]),
+        HelpCommandSpec(command: "vault-get", mcpTool: "vault_get", summary: "Fetch an approved excerpt by ID or a reviewed Markdown brief by source references.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["id": "entry ID, unless sources supplied", "revision": "optional expected revision", "sources": "ordered array of id and revision pairs for a redacted brief"], examples: ["ferro-capture vault-get --id <id> --json"]),
+        HelpCommandSpec(command: "vault-tag", mcpTool: "vault_tag", summary: "Suggest tags for review in Vault. The interactive CLI applies tags directly.", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["id": "required entry id", "revision": "required MCP revision", "tags": "list of 1–10 short tags", "propose": "MCP requires true to queue a suggestion"], examples: ["ferro-capture vault-tag --id <id> --tags docs,oauth --json"]),
+        HelpCommandSpec(command: "vault-delete", mcpTool: "vault_delete", summary: "Suggest moving a capture to Trash for review in Vault. The interactive CLI moves it directly.", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["id": "required entry id", "revision": "required MCP revision", "propose": "MCP requires true to queue a suggestion"], examples: ["ferro-capture vault-delete --id <id> --json"]),
         HelpCommandSpec(command: "storage-list-providers", mcpTool: "storage_list_providers", summary: "List all 9 default-enabled @ferro/storage@1 providers and scopes.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture storage-list-providers --json"]),
-        HelpCommandSpec(command: "storage-upload", mcpTool: "storage_upload", summary: "Upload a vault entry via StorageUploadService and Keychain credentials (opt-in policy).", sideEffects: "network_upload", requiresPermission: [], requiresPolicy: ["allow_upload"], argsSchema: ["provider": "required provider id", "id": "required entry id"], examples: ["ferro-capture --allow-upload storage-upload --provider onedrive --id <id> --json"]),
+        HelpCommandSpec(command: "storage-upload", mcpTool: "storage_upload", summary: "Upload a Vault original from the interactive CLI with explicit opt-in. MCP requires review in the app.", sideEffects: "network_upload", requiresPermission: [], requiresPolicy: ["allow_upload"], argsSchema: ["provider": "required provider id", "id": "required entry id"], examples: ["ferro-capture --allow-upload storage-upload --provider onedrive --id <id> --json"]),
         HelpCommandSpec(command: "storage-queue-status", mcpTool: "storage_queue_status", summary: "Inspect pending offline DLQ upload count and recent receipts.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture storage-queue-status --json"]),
-        HelpCommandSpec(command: "storage-retry-dlq", mcpTool: "storage_retry_dlq", summary: "Retry queued offline uploads through live provider adapters.", sideEffects: "network_upload", requiresPermission: [], requiresPolicy: ["allow_upload"], argsSchema: [:], examples: ["ferro-capture --allow-upload storage-retry-dlq --json"]),
+        HelpCommandSpec(command: "storage-retry-dlq", mcpTool: "storage_retry_dlq", summary: "Retry queued uploads from the interactive CLI. MCP requires review in the app.", sideEffects: "network_upload", requiresPermission: [], requiresPolicy: ["allow_upload"], argsSchema: [:], examples: ["ferro-capture --allow-upload storage-retry-dlq --json"]),
         HelpCommandSpec(command: "pipeline-list", mcpTool: "pipeline_list", summary: "List persisted automation pipelines from pipelines.json (with defaults).", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture pipeline-list --json"]),
         HelpCommandSpec(command: "pipeline-run", mcpTool: "pipeline_run", summary: "Execute a persisted pipeline end-to-end (cloud upload step gated by --allow-upload).", sideEffects: "local_write", requiresPermission: [], requiresPolicy: [], argsSchema: ["id": "required pipeline id", "path": "optional existing image path", "provider": "optional override provider id"], examples: ["ferro-capture pipeline-run --id quick-ocr-clipboard --json"]),
         HelpCommandSpec(command: "hotkeys-list", mcpTool: "hotkeys_list", summary: "List all 26 global hotkey bindings from persisted hotkeys.json and conflict status.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: [:], examples: ["ferro-capture hotkeys-list --json"]),
@@ -348,7 +352,7 @@ public enum AiNativeHelp {
             argsSchema: ["key": "required setting key", "value": "required typed value"],
             examples: ["ferro-capture settings-set --key defaultImageFormat --value PNG --json"]
         ),
-        HelpCommandSpec(command: "ai-analyze", mcpTool: "ai_analyze", summary: "Analyze text or image via local Ollama with deterministic offline fallback.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["mode": "bug-report|stacktrace-pack|design-xray", "text": "required text", "app": "optional app name", "model": "optional Ollama model (default qwen2.5vl)", "path": "optional image path for vision", "offline": "optional bool"], examples: ["ferro-capture ai-analyze --mode stacktrace-pack --text \"fatal error\" --model qwen2.5vl --json"]),
+        HelpCommandSpec(command: "ai-analyze", mcpTool: "ai_analyze", summary: "Analyze submitted text or use reviewed source references for cited text analysis.", sideEffects: "read_only", requiresPermission: [], requiresPolicy: [], argsSchema: ["mode": "bug-report|stacktrace-pack|design-xray", "sources": "ordered array of id and revision pairs instead of text or image", "text": "text unless sources supplied", "app": "optional app name", "model": "optional Ollama model (default qwen2.5vl)", "path": "optional image path for vision", "offline": "optional bool"], examples: ["ferro-capture ai-analyze --mode stacktrace-pack --text \"fatal error\" --model qwen2.5vl --json"]),
     ]
 
     public static let workflows: [HelpWorkflowSpec] = [
@@ -362,7 +366,7 @@ public enum AiNativeHelp {
         let payload = RootHelpPayload(
             schemaVersion: 1,
             tool: "ferro-capture",
-            version: "0.6.0",
+            version: BuildIdentity.version,
             coreBinary: "ferro-capture-core",
             externalCompiler: "ferro (read-only Helms-AI/ferro)",
             platform: "macos-arm64",
@@ -395,7 +399,7 @@ public enum AiNativeHelp {
     }
 
     private static let cachedLlmsCard: String = """
-    # ferro-capture CLI & MCP (v0.6.0)
+    # ferro-capture CLI & MCP (v\(BuildIdentity.version))
     Local-first screen capture, recording, Vision OCR, PII redaction, 9 OAuth providers, 26 hotkeys, 45 1:1 CLI/MCP verbs.
     Core binary: `ferro-capture-core` (distinct from external `ferro` compiler).
 
@@ -416,6 +420,7 @@ public enum AiNativeHelp {
     - Settings & AI: `settings-get`, `settings-set`, `ai-analyze`
 
     ## Policy Gates
+    - MCP uses a 30-minute Vault selection. For a redacted brief, pass vault_search id and revision pairs in vault_get sources. Review edits and cleanup in Vault.
     - PII redaction ON (`--no-auto-redact-pii` disables). Uploads & mic/camera OFF (`--allow-upload`, `--allow-av`).
     - Errors: `{ ok: false, error: { code, message, hint, fix_command, docs_command } }`.
     """

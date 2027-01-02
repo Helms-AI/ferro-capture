@@ -349,10 +349,12 @@ final class TrayMenuController: NSObject {
         let accentTint = model.map { NSColor($0.theme.accent) } ?? .controlAccentColor
         button.image?.isTemplate = false
         button.contentTintColor = accentTint
-        button.alphaValue = 0.42
+        // Without motion, the accent tint alone shows the activity.
+        let pulseSeconds = model?.theme.slowSeconds ?? 0
+        button.alphaValue = pulseSeconds > 0 ? 0.42 : 1
 
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.36
+            context.duration = pulseSeconds
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             button.animator().alphaValue = 1.0
         }
@@ -370,7 +372,7 @@ final class TrayMenuController: NSObject {
             }
         }
         pulseResetWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.45, pulseSeconds + 0.09), execute: work)
     }
 
     func prepareForTermination() {

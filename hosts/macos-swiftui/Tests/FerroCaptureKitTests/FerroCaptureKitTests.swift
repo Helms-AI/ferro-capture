@@ -45,13 +45,13 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertEqual(sections.count, 5)
         let titles = sections.flatMap { $0.items }.map(\.title)
         XCTAssertTrue(titles.contains("Open FerroCapture"))
-        XCTAssertTrue(titles.contains("Capture Region"))
-        XCTAssertTrue(titles.contains("Record Video 4K"))
-        XCTAssertTrue(titles.contains("Save Rolling Replay (60s)"))
-        XCTAssertTrue(titles.contains("Ask AI About Region"))
-        XCTAssertTrue(titles.contains("Grab Text (Offline OCR)"))
-        XCTAssertTrue(titles.contains("Hide Desktop Icons"))
-        XCTAssertTrue(titles.contains("Save Target"))
+        XCTAssertTrue(titles.contains("Area"))
+        XCTAssertTrue(titles.contains("Screen recording"))
+        XCTAssertTrue(titles.contains("Save replay (60s)"))
+        XCTAssertTrue(titles.contains("Ask AI about an area"))
+        XCTAssertTrue(titles.contains("Copy text"))
+        XCTAssertTrue(titles.contains("Hide desktop icons"))
+        XCTAssertTrue(titles.contains("Save to"))
         XCTAssertTrue(titles.contains("Quit"))
     }
 
@@ -326,9 +326,6 @@ final class FerroCaptureKitTests: XCTestCase {
         let sessions = VaultAnalyticsEngine.groupSessions(entries: [a, b])
         XCTAssertEqual(sessions.count, 1)
         XCTAssertEqual(sessions.first?.entryIds.count, 2)
-
-        let match = LivePrivacyEngine.shouldMaskWindow(title: "DM from Alex", ownerName: "Slack", rules: LivePrivacyEngine.defaultRules)
-        XCTAssertNotNil(match)
 
         let pipe = PipelineBuilder.build(from: "Capture window, redact secrets, add dark frame, upload to OneDrive and copy link")
         XCTAssertTrue(pipe.steps.contains("Capture Window"))
@@ -659,14 +656,14 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertEqual(initial.videoCodec, "H.264 Hardware")
         XCTAssertEqual(initial.videoFps, "60 fps")
         XCTAssertTrue(initial.separateAudioTracks)
-        XCTAssertTrue(initial.launchAtLogin)
+        XCTAssertFalse(initial.launchAtLogin)
         XCTAssertTrue(initial.keepInTray)
         XCTAssertTrue(initial.showTrayShortcuts)
         XCTAssertEqual(initial.themeId, "ferro")
 
         // Round-trip every persisted setting field
         var custom = AppSettings.default
-        custom.launchAtLogin = false
+        custom.launchAtLogin = true
         custom.keepInTray = false
         custom.showTrayShortcuts = false
         custom.defaultImageFormat = "JPEG"
@@ -681,7 +678,7 @@ final class FerroCaptureKitTests: XCTestCase {
         custom.micOn = false
         custom.replaySeconds = 120
         custom.countdownSeconds = 5
-        custom.hideDesktopIcons = false
+        custom.hideDesktopIcons = true
         custom.themeId = "nord"
         custom.defaultProviderId = StorageProviderId.googleDrive.rawValue
         custom.localVaultPath = "/tmp/custom-vault"

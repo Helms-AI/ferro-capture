@@ -1,8 +1,10 @@
 // The shared ferro-capture front end. plugin/runtime/ferro-capture starts it on macOS, and the Windows program starts it itself.
 //
 //   help --json                                      the command definition
+//   --version                                        the version of this build
 //   plan STATE_DIR HOME ARGS                         check a typed command (see command_line.ferro)
 //   route HOME ARGS                                  how the launcher should start (see command_line.ferro)
+//   folder HOME                                      the Vault folder chosen in the macOS app, or this build's own folder
 //   relay --state-dir DIR [--allow-upload] [--allow-av]   check MCP requests on stdin (see mcp.ferro)
 namespace capture;
 
@@ -75,11 +77,21 @@ priv fn run_with_home(verb: str) -> u8 {
     0u8
 }
 
+priv fn run_folder() -> u8 {
+    if std.sys.Env.raw_argc().to_u64() != 3u64 || !is_absolute(std.sys.Env.raw_arg(2u64)) { std.sys.Stdio.write_err("folder needs one full folder path\n"); return 2u8 }
+    let usual: str = usual_folder(std.sys.Env.raw_arg(2u64), build_data_folder())
+    let file: str = "${usual}/settings.json"
+    std.sys.Stdio.write_out("${chosen_folder(if std.sys.Fs.exists(file) { std.sys.Fs.read_str(file) } else { "" }, usual, std.sys.Env.raw_arg(2u64))}\n")
+    0u8
+}
+
 pub fn main() -> u8 {
     let verb: str = if std.sys.Env.raw_argc().to_u64() > 1u64 { std.sys.Env.raw_arg(1u64) } else { "help" }
+    if verb == "--version" { std.sys.Stdio.write_out("ferro-capture-shared ${version()}\n"); return 0u8 }
     if verb == "relay" { return run_relay() }
+    if verb == "folder" { return run_folder() }
     if verb == "plan" || verb == "route" { return run_with_home(verb) }
-    if verb != "help" { std.sys.Stdio.write_err("Unknown command: ${verb}. Use help, plan, route or relay.\n"); return 2u8 }
+    if verb != "help" { std.sys.Stdio.write_err("Unknown command: ${verb}. Use help, plan, route, folder or relay.\n"); return 2u8 }
     std.sys.Stdio.write_out("${help_json()}\n")
     0u8
 }

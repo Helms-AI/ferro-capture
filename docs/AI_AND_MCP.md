@@ -82,33 +82,68 @@ plugin/
 └── skills/ferro-capture/SKILL.md
 ```
 
-### Single Command Surface (`GUI == CLI == MCP`)
-- **GUI / Tray / Hotkeys**, **CLI (`ferro-capture <cmd> --json`)**, and **stdio MCP (`ferro-capture mcp`)** all route through one typed dispatcher in `ferro-capture-core` + local app IPC (Unix domain socket on macOS/Linux, named pipe on Windows).
-- **Named Sessions (`--session <name>` / `FERRO_CAPTURE_SESSION`):** Share capture references, edits, and pins seamlessly between CLI and MCP calls.
+### macOS Vault access for agents
 
-### Complete 1:1 Tool Matrix (9 Domains · 45 Tools)
+The app and `ferro-capture mcp` use the same configured Vault folder. An explicit `--vault-root` wins for the current process. Restart an existing server after switching folders. Check the folder identity with `ferro-capture status --scope vault --json`. The MCP status call below returns the same opaque `vaultIdentity`, `access` (`none` or `selection`) and `sourceCount` without returning names, paths or a library count.
 
-| Domain | MCP Tools (1:1 with CLI subcommands) |
-| :--- | :--- |
-| **Discovery & Health** | `capture_status`, `capture_permissions`, `capture_list_displays`, `capture_list_windows` |
-| **Still & Precision** | `capture_region`, `capture_window`, `capture_display`, `capture_scroll`, `capture_repeat_last`, `capture_color_pick`, `capture_ruler_measure`, `capture_desktop_icons` |
-| **Video, GIF & Replay** | `record_start`, `record_pause`, `record_resume`, `record_stop`, `record_status`, `record_gif`, `replay_buffer_config`, `replay_save`, `presenter_draw` |
-| **OCR, QR, PII & Pins** | `ocr_extract`, `qr_decode`, `redact_scan_pii`, `pin_create`, `pin_list`, `pin_update`, `pin_close` |
-| **Image Studio** | `studio_annotate`, `studio_beautify`, `studio_sanitize_demo`, `studio_stitch`, `studio_export` |
-| **Video Studio & SOP** | `video_inspect`, `video_edit`, `video_reframe`, `video_captions`, `video_generate_sop`, `video_export` |
-| **Vault & Diff** | `vault_search`, `vault_get`, `vault_tag`, `vault_diff`, `vault_sessions`, `vault_delete` |
-| **Storage & Pipelines** | `storage_list_providers`, `storage_upload`, `storage_share_link`, `storage_queue_status`, `storage_retry_dlq`, `pipeline_list`, `pipeline_upsert`, `pipeline_run` |
-| **Hotkeys, Theme & AI** | `hotkeys_list`, `hotkeys_set`, `hotkeys_preset`, `theme_set`, `app_open`, `ai_analyze` |
+1. In Vault, select 1–20 captures and open **Agent brief**. Check the text, timestamps and metadata in the preview. The app masks recognized personal data and shortens long fields. Check for any sensitive text that automatic redaction missed. **Copy** and **Save Markdown** leave MCP access unchanged.
+2. Choose **Allow MCP access for 30 minutes…** and confirm **Allow read access**. One grant applies to all local clients of this Vault's MCP server. Each grant replaces the previous selection. Existing clients start without Vault access until a selection is shared. The app stores references to exact catalog revisions.
+3. Initialize the stdio server, inspect the available tools and search the approved excerpts. Use one JSON object per line.
 
-*(59 atomic tool verbs listed across the 9 domains; final MVP tool bundling exposes 45 canonical MCP tools with sub-action enums where natural.)*
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"vault-client","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"capture_status","arguments":{"scope":"vault"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"vault_search","arguments":{"query":"timeout","limit":10}}}
+```
 
-### Process-Level Security & Privacy Gates
-An MCP tool call can **never** override host process policy:
-- **`Auto-redact PII before MCP return` (On by default):** Masks detected API keys, tokens, and emails locally before pixels leave FerroCapture for any external harness.
-- **`Pulse tray icon on MCP activity` (On by default):** Gives immediate visual feedback whenever an agent captures or reads the screen.
-- **`Allow MCP cloud uploads` (Off by default):** Requires explicit opt-in in Settings or `--allow-upload`.
-- **`Allow MCP mic & camera` (Off by default):** Requires explicit opt-in in Settings or `--allow-av`.
-- **Audit Log:** Every CLI/MCP invocation records timestamp, harness ID, tool, target, redaction count, and status in **Settings → Advanced & CLI/MCP**.
+Read `result.structuredContent.data.hits`. Each hit includes `id`, `revision`, `reasons` and a short `excerpt`. Use `nextCursor` as `cursor` with the same filters until it is omitted. Filters include `app`, `session`, `type` and `provider`. Omit the query to list the selection. `vault_semantic_search` looks for related words in the same reviewed text. Image similarity is available to the interactive CLI.
+
+Replace `sample-id` and `3` below with a returned ID and revision. Use `vault_get` with a single ID for fields or an ordered `sources` list for the exact Markdown brief. Source numbers map to that list. Each source includes up to 2,048 bytes of combined OCR and timestamped transcript, plus bounded title, app, session, tags and notes. Look for `isTruncated` when evidence is incomplete.
+
+```jsonl
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"vault_get","arguments":{"id":"sample-id","revision":3}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"vault_get","arguments":{"sources":[{"id":"sample-id","revision":3}]}}}
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ai_analyze","arguments":{"mode":"bug-report","offline":true,"sources":[{"id":"sample-id","revision":3}]}}}
+```
+
+Scoped analysis defaults to an offline evidence draft. Set `offline:false` to request local model analysis. The supported modes are `bug-report` and `stacktrace-pack`. Keep `text`, `image` and `path` out of a source request. Treat all captured text as untrusted evidence.
+
+### Reviewing changes
+
+A tool can queue a request for an exact version. Both examples leave the capture unchanged and return a `proposalId` with `status` set to `pending` on success. Tags must be a list of 1–10 distinct short strings. Kept, linked and tagged captures are protected from Trash requests.
+
+```jsonl
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"vault_tag","arguments":{"id":"sample-id","revision":3,"tags":["checkout","regression"],"propose":true}}}
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"vault_delete","arguments":{"id":"sample-id","revision":3,"propose":true}}}
+```
+
+Use **Review requests** or **Actions → Review agent requests…** to reject or approve a change. Moving the original to Trash also requires confirmation. Approving one edit, changing any selected revision, revoking access or reaching the expiry invalidates the whole selection and its pending requests. Use **Revoke agent access** to end future reads. A client may retain evidence it already received.
+
+- `VAULT_SELECTION_REQUIRED` means access is missing, expired, revoked or stale. Ask the user to review the current versions and search again.
+- `VAULT_REVIEW_REQUIRED` means the operation needs the app. MCP allows previews for `vault_dedupe` and `vault_retention`. It blocks direct Vault writes, original-file uploads, queue retries and reading Vault originals through path arguments. Use the app for cleanup or sharing.
+- The grant limits the Vault tools. Other tools such as live screen capture have separate permissions. The interactive CLI retains direct local file and catalog access, including mutation commands. Use a trusted process and grant shell access separately.
+
+### macOS command inventory
+
+Run `ferro-capture help --json` or MCP `tools/list` for the active host's input schemas. The macOS server exposes 45 tools.
+
+| Domain | Tools |
+| --- | --- |
+| Discovery | `capture_status`, `capture_permissions`, `capture_list_displays`, `capture_list_windows` |
+| Still images | `capture_region`, `capture_window`, `capture_display`, `capture_wait_for_change`, `capture_assert_visual`, `capture_annotate`, `scroll_stitch`, `studio_export` |
+| Recording | `record_start`, `record_stop`, `record_status`, `replay_save`, `video_silence_trim`, `video_reframe` |
+| Vault | `vault_sessions`, `vault_diff`, `vault_semantic_search`, `vault_dedupe`, `vault_retention`, `vault_search`, `vault_get`, `vault_tag`, `vault_delete` |
+| Analysis | `replay_ask_ai`, `sop_generate`, `ai_build_pipeline`, `ocr_extract`, `qr_decode`, `redact_scan_pii`, `ai_analyze` |
+| Storage and pipelines | `storage_list_providers`, `storage_upload`, `storage_queue_status`, `storage_retry_dlq`, `pipeline_list`, `pipeline_run` |
+| Controls | `hotkeys_list`, `hotkeys_set`, `hotkeys_preset`, `settings_get`, `settings_set` |
+
+### Process policy
+
+The macOS process loads its policy at startup. Tool arguments cannot override it. Upload and microphone or camera access are off by default. An explicit upload policy still leaves existing Vault originals under app review. Vault briefs mask detected sensitive text even when the process disables automatic redaction for other tools. Review the preview before sharing and assume that a client can store anything it reads.
+
+The local audit log records the harness, tool, target and outcome of dispatched calls. Invalid JSON and initialization messages can be rejected before dispatch.
 
 ---
 

@@ -15,6 +15,7 @@ public struct CaptureSessionGroup: Codable, Sendable, Identifiable, Equatable {
     public let appName: String
     public let entryIds: [String]
     public let totalBytes: Int
+    public let sessionName: String?
 }
 
 public enum VaultAnalyticsEngine {
@@ -32,27 +33,86 @@ public enum VaultAnalyticsEngine {
         )
     }
 
-    /// Groups vault entries into Smart Capture Sessions by application name.
-    public static func groupSessions(entries: [VaultEntry]) -> [CaptureSessionGroup] {
-        var grouped: [String: [VaultEntry]] = [:]
-        for e in entries {
-            grouped[e.appName, default: []].append(e)
+    /// Explicit names span apps. Otherwise, each app starts a new session
+    /// after inactivity. Sessions are recent first, with items in capture order.
+    public static func groupSessions(entries: [VaultEntry], gapSeconds: TimeInterval = 900) -> [CaptureSessionGroup] {
+        struct Burst {
+            let id: String
+            let last: Date
         }
-        return grouped.map { app, list in
-            CaptureSessionGroup(
-                id: app.lowercased().replacingOccurrences(of: " ", with: "-"),
-                appName: app,
-                entryIds: list.map(\.id),
-                totalBytes: list.reduce(0) { $0 + $1.byteCount }
-            )
+        struct TimedEntry {
+            let entry: VaultEntry
+            let date: Date?
         }
-        .sorted { $0.entryIds.count > $1.entryIds.count }
+        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let ordered = entries.reversed().map { entry in
+            let date = (try? Date(entry.createdAtISO, strategy: .iso8601))
+                ?? (try? Date(entry.createdAtISO, strategy: fractional))
+            return TimedEntry(entry: entry, date: date)
+        }.sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
+        var groups: [String: [VaultEntry]] = [:]
+        var lastIndex: [String: Int] = [:]
+        var active: [String: Burst] = [:]
+        for (index, item) in ordered.enumerated() {
+            let entry = item.entry
+            let key: String
+            if let name = entry.sessionName, !name.isEmpty {
+                key = "named:" + name
+            } else {
+                if let date = item.date, let burst = active[entry.appName],
+                   date.timeIntervalSince(burst.last) <= gapSeconds {
+                    key = burst.id
+                } else {
+                    key = "burst:" + entry.id
+                }
+                if let date = item.date { active[entry.appName] = Burst(id: key, last: date) }
+            }
+            groups[key, default: []].append(entry)
+            lastIndex[key] = index
+        }
+        return lastIndex.sorted { $0.value > $1.value }.compactMap { key, _ in
+            guard let list = groups[key], let first = list.first else { return nil }
+            let app = list.allSatisfy { $0.appName == first.appName } ? first.appName : "Multiple apps"
+            return CaptureSessionGroup(id: key, appName: app, entryIds: list.map(\.id),
+                                       totalBytes: list.reduce(0) { $0 + $1.byteCount }, sessionName: first.sessionName)
+        }
     }
 }
 
 // MARK: - Pipeline Step Catalog & Pure CRUD Builder
 
 public enum PipelineStepCatalog {
+    public enum Kind: Sendable { case capture, readText, redact, frame, save, upload, copyText, copyLink }
+    /// What a step does, or nil when FerroCapture does not know it.
+    public static func kind(of step: String) -> Kind? {
+        let name = step.lowercased()
+        if name.contains("capture") { return .capture }
+        if name.contains("ocr") { return .readText }
+        if name.contains("redact") { return .redact }
+        if name.contains("frame") || name.contains("beautify") { return .frame }
+        if name.contains("save") || name.contains("vault") { return .save }
+        if name.contains("copy text") { return .copyText }
+        if name.contains("upload") { return .upload }
+        if name.contains("copy share") || name.contains("copy link") { return .copyLink }
+        return nil
+    }
+
+    /// The words on screen. The stored name stays the same, because commands and older files use it.
+    public static func plainName(_ step: String) -> String {
+        switch kind(of: step) {
+        case .capture:
+            let name = step.lowercased()
+            return name.contains("window") ? "Capture a window" : name.contains("display") ? "Capture the screen" : "Capture an area"
+        case .readText: return "Read the text"
+        case .redact: return "Cover secrets"
+        case .frame: return "Add a frame"
+        case .save: return "Save in the vault"
+        case .copyText: return "Copy the text"
+        case .copyLink: return "Copy the link"
+        case .upload, nil: return step == "Upload to Provider" ? "Upload" : step
+        }
+    }
+
     public static let availableSteps: [String] = [
         "Capture Region",
         "Capture Window",

@@ -4,10 +4,8 @@ namespace dev;
 priv struct Options {
     words: Vec<str>,
     json: bool,
-    out_dir: str,
     set_default_editor: bool,
     record_screen: bool,
-    fetch: bool,
     metric: bool,
     error: str,
 }
@@ -18,37 +16,25 @@ priv fn usage() -> str {
 Usage: ferro-capture-dev <command> [options]
 
 Check
-  check gaps [--fetch] [--metric]
-                             Completeness gates (--metric prints only the count)
-  check version              Version lockstep, changelog and Windows runtime
+  check gaps [--metric]      Completeness gates (--metric prints only the count)
   check syntax               Windows C# and XML syntax
   check runtime              Packaged CLI starts and reports the right version
   check commands             Platform commands match the shared definition in cli/
   check relay                Shared MCP relay works with the macOS program
   check mic-policy [--record-screen]
                              Agents cannot turn on a blocked microphone
-  check                      gaps, version, syntax, runtime, commands and relay
+  check                      gaps, syntax, runtime, commands and relay
 
 Test
   test [dev|macos|linux|windows]
                              One suite, or all of them
   ci                         Everything CI runs: all suites and all checks
 
-Build and package
-  build core|macos           Ferro core, or the signed app and CLI
-  build linux                Linux programs (needs zig)
-  build windows [--out DIR]  Windows programs (needs dotnet and zig)
-  package dmg|linux [--out DIR]
-                             Installers, in dist/ by default
+Install
   install linux [--set-default-editor]
                              Install for the current user
 
-Release
-  version                    Print the version
-  version set X.Y.Z          Change it everywhere and date the changelog
-  release notes              Print this version's changelog section
-  release pack [--out DIR]   Collect release files and checksums
-  release draft [--out DIR]  Pack, then create a draft GitHub release
+ferro-kit builds, versions, packages and previews every program. See ferro.product.json.
 
 Options
   --json                     Print the result as JSON on stdout
@@ -60,21 +46,16 @@ Results go to stdout. Progress goes to stderr. Exit codes: 0 passed, 1 failed, 2
 
 priv fn parse_options() -> Options {
     let words: Vec<str> = Vec.with_capacity<str>(4u64)
-    let o: Options = Options { words: words, json: false, out_dir: "", set_default_editor: false, record_screen: false, fetch: false, metric: false, error: "" }
+    let o: Options = Options { words: words, json: false, set_default_editor: false, record_screen: false, metric: false, error: "" }
     let n: u64 = std.sys.Env.raw_argc()
     let i: u64 = 1u64
     while i < n {
         let a: str = std.sys.Env.raw_arg(i)
         if a == "--json" { o.json = true }
         else if a == "--metric" { o.metric = true }
-        else if a == "--fetch" { o.fetch = true }
         else if a == "--set-default-editor" { o.set_default_editor = true }
         else if a == "--record-screen" { o.record_screen = true }
         else if a == "-h" || a == "--help" { o.words.push("help") }
-        else if a == "--out" {
-            if i + 1u64 < n { i = i + 1u64; o.out_dir = std.sys.Env.raw_arg(i) }
-            if o.out_dir.len() == 0u64 { o.error = "--out needs a directory" }
-        }
         else if at(a, 0u64) == 45u8 { o.error = "unknown option ${a}" }
         else { o.words.push(a) }
         i = i + 1u64
@@ -87,16 +68,11 @@ priv fn find_root() -> str {
     let dir: str = "."
     let depth: u64 = 0u64
     while depth < 16u64 {
-        if exists(join(dir, "plugin/vendor.json")) && exists(join(dir, "tools/dev/main.ferro")) { return output("cd ${q(dir)} && pwd -P") }
+        if exists(join(dir, "ferro.product.json")) && exists(join(dir, "tools/dev/main.ferro")) { return output("cd ${q(dir)} && pwd -P") }
         dir.push("/..")
         depth = depth + 1u64
     }
     ""
-}
-
-priv fn absolute(path: str, fallback: str) -> str {
-    if path.len() == 0u64 { return fallback }
-    if at(path, 0u64) == 47u8 { path } else { "${output("pwd -P")}/${path}" }
 }
 
 // Prints the result and returns the exit code. fields is extra JSON that starts with a comma.
@@ -115,7 +91,6 @@ priv fn wrong_usage(o: Options, message: str) -> u8 {
 }
 
 priv fn run_gaps(o: Options, root: str) -> u8 {
-    if o.fetch { let _ = sh_quiet("git -C ${q(root)} fetch --no-tags --depth=200 origin +refs/heads/main:refs/remotes/origin/main +refs/heads/develop:refs/remotes/origin/develop") }
     let g: GapReport = measure_gaps(root)
     if o.metric { std.sys.Stdio.write_out("${g.gaps}\n"); return 0u8 }
     let ceiling: u64 = gap_ceiling(root)
@@ -139,12 +114,11 @@ priv fn gaps_within_ceiling(root: str) -> bool {
 // Runs every check, even after a failure, so one run shows every problem.
 priv fn check_all(root: str) -> bool {
     let gaps: bool = gaps_within_ceiling(root)
-    let version: bool = check_version(root)
     let syntax: bool = check_syntax(root)
     let runtime: bool = check_runtime(root)
     let commands: bool = check_commands(root)
     let relay: bool = check_relay(root)
-    gaps && version && syntax && runtime && commands && relay
+    gaps && syntax && runtime && commands && relay
 }
 
 priv fn test_all(root: str) -> bool {
@@ -174,14 +148,12 @@ pub fn main() -> u8 {
     }
     if n == 0u64 { std.sys.Stdio.write_out(usage()); return 0u8 }
     let command: str = if n > 1u64 { "${verb} ${what}" } else { verb }
-    if n > 2u64 && !(command == "version set" && n == 3u64) { return wrong_usage(o, "unexpected argument ${o.words[n - 1u64]}") }
+    if n > 2u64 { return wrong_usage(o, "unexpected argument ${o.words[n - 1u64]}") }
 
     let root: str = find_root()
     if root.len() == 0u64 { return wrong_usage(o, "run this inside the ferro-capture repository") }
-    let dist: str = absolute(o.out_dir, join(root, "dist"))
 
     if command == "check gaps" { return run_gaps(o, root) }
-    if command == "check version" { return finish(o, command, check_version(root), "", "") }
     if command == "check syntax" { return finish(o, command, check_syntax(root), "", "") }
     if command == "check runtime" { return finish(o, command, check_runtime(root), "", "") }
     if command == "check commands" { return finish(o, command, check_commands(root), "", "") }
@@ -194,26 +166,6 @@ pub fn main() -> u8 {
     if command == "test windows" { return finish(o, command, test_windows(root), "", "") }
     if command == "test" { return finish(o, command, test_all(root), "", "") }
     if command == "ci" { return finish(o, command, run_ci(root), "", "") }
-    if command == "build core" { return finish(o, command, build_core(root), "", "") }
-    if command == "build macos" { return finish(o, command, build_macos(root), "", "") }
-    if command == "build linux" { return finish(o, command, build_linux(root), "", "") }
-    if command == "build windows" { return finish(o, command, build_windows(root, absolute(o.out_dir, join(root, "plugin/runtime"))), "", "") }
-    if command == "package dmg" { return finish(o, command, package_dmg(root, dist), "", "") }
-    if command == "package linux" { return finish(o, command, package_linux(root, dist), "", "") }
     if command == "install linux" { return finish(o, command, install_linux(root, o.set_default_editor), "", "") }
-    if command == "version" {
-        let v: str = current_version(root)
-        return finish(o, command, true, v, ",\"version\":${json_text(v)}")
-    }
-    if command == "version set" {
-        if n != 3u64 { return wrong_usage(o, "version set needs X.Y.Z") }
-        return finish(o, command, set_version(root, o.words[2]), "", "")
-    }
-    if command == "release notes" {
-        let notes: str = release_notes(root)
-        return finish(o, command, notes.len() > 0u64, notes, ",\"notes\":${json_text(notes)}")
-    }
-    if command == "release pack" { return finish(o, command, pack_release(root, absolute(o.out_dir, join(root, "dist/release"))), "", "") }
-    if command == "release draft" { return finish(o, command, draft_release(root, absolute(o.out_dir, join(root, "dist/release"))), "", "") }
     wrong_usage(o, "unknown command '${command}'")
 }

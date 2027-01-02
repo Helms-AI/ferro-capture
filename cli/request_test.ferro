@@ -76,3 +76,11 @@ test "every_boolean_spelling_reads_the_same" {
     i = 0u64
     while i < no.len() { assert value_of(build_request("record-start", given("mic", no[i])), "mic") == "false"; i = i + 1u64 }
 }
+
+test "typed_commands_reach_the_reviewed_vault_arguments" {
+    assert value_of(build_request("vault-get", given("sources", "[{\"id\":\"a\",\"revision\":1}]")), "sources").len() > 0u64
+    assert value_of(build_request("status", given("scope", "vault")), "scope") == "vault"
+    assert value_of(build_request("vault-tag", given("propose", "yes")), "propose") == "true"
+    assert code("vault-delete", given("propose", "maybe")) == "INVALID_BOOLEAN"
+    assert is_switch("vault-tag", "propose")
+}

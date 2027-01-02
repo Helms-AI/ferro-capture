@@ -989,13 +989,11 @@ final class VideoLiveTests: XCTestCase {
         }
         session.outputURL = outURL
         session.outputFileType = .mov
-        if #available(macOS 15.0, *) {
-            try await session.export(to: outURL, as: .mov)
-        } else {
-            await withCheckedContinuation { cont in
-                session.exportAsynchronously { cont.resume() }
-            }
+        // export(to:as:) crashes on macOS 15 when built with Xcode 26.3.
+        await withCheckedContinuation { cont in
+            session.exportAsynchronously { cont.resume() }
         }
+        XCTAssertEqual(session.status, .completed, session.error?.localizedDescription ?? "")
         return outURL
     }
 

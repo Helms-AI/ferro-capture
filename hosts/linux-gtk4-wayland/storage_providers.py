@@ -23,6 +23,8 @@ from threading import Lock
 from typing import Any, Callable, Optional, Protocol
 from urllib.parse import quote, urlencode, urlparse
 
+from ferro_capture_identity import DATA_FOLDER, IS_PREVIEW
+
 
 class StorageAuthKind(Enum):
     NONE = "none"
@@ -175,12 +177,17 @@ class InMemorySecretStore:
             self._values.pop(account, None)
 
 
+def secret_service(data_folder: str, is_preview: bool) -> str:
+    """The normal program keeps its first name, so saved sign-ins stay valid. A preview never reads them."""
+    return f"{data_folder}.oauth" if is_preview else "ai.helms.ferro-capture.oauth"
+
+
 class LibsecretSecretStore:
     """Secret Service (`libsecret`) adapter backed by `secret-tool` (never passes secrets in argv)."""
 
     def __init__(
         self,
-        service: str = "ai.helms.ferro-capture.oauth",
+        service: str = secret_service(DATA_FOLDER, IS_PREVIEW),
         runner: Optional[Callable[..., subprocess.CompletedProcess[str]]] = None,
         availability_check: Optional[Callable[[], bool]] = None,
     ) -> None:
@@ -245,7 +252,7 @@ ALL_PROVIDER_CONTRACTS: tuple[StorageProviderDescriptor, ...] = (
         id="local",
         code="FS",
         display_name="Local Folder",
-        default_destination="~/Pictures/FerroCapture",
+        default_destination=f"~/Pictures/{DATA_FOLDER}",
         note="Offline SQLite vault with filename templates & retention rules.",
         auth_kind=StorageAuthKind.NONE,
         enabled_by_default=True,
@@ -523,7 +530,7 @@ class IdempotentUploadRouter:
     ) -> None:
         self._secret_store: SecretStore = secret_store if secret_store is not None else InMemorySecretStore()
         self._http: HttpOpener = http_opener if http_opener is not None else _default_http_opener
-        self._local_dir: Path = local_dir if local_dir is not None else (Path.home() / "Pictures" / "FerroCapture")
+        self._local_dir: Path = local_dir if local_dir is not None else (Path.home() / "Pictures" / DATA_FOLDER)
         self._custom_configs: dict[str, CustomProviderConfig] = dict(custom_configs or {})
         self._completed: set[str] = set()
         self._receipts: list[UploadReceipt] = []

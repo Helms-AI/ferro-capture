@@ -697,6 +697,9 @@ internal static partial class WindowsNativeMethods
 /// </summary>
 public sealed class WindowsCaptureEngine : IWindowsCaptureEngine
 {
+    public static string NewOutputStamp(DateTimeOffset timestamp)
+        => $"{timestamp.UtcDateTime:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid().ToString("N")[..8]}";
+
     public static readonly IReadOnlyList<string> AllProviderContractIds =
         StorageProviderCatalog.AllContracts.Select(p => p.Id).ToArray();
 
@@ -861,7 +864,7 @@ public sealed class WindowsCaptureEngine : IWindowsCaptureEngine
         {
             Directory.CreateDirectory(request.OutputDirectory);
             var stamp = DateTimeOffset.UtcNow;
-            var fileName = $"FerroCapture-{stamp:yyyyMMdd-HHmmss}.bmp";
+            var fileName = $"FerroCapture-{NewOutputStamp(stamp)}.bmp";
             var fullPath = Path.Combine(request.OutputDirectory, fileName);
 
             int x = 0;
@@ -1011,8 +1014,8 @@ public sealed class WindowsCaptureEngine : IWindowsCaptureEngine
         var outDir = WindowsAppPaths.GetDefaultCapturesDirectory();
         Directory.CreateDirectory(outDir);
 
-        var sessionId = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss");
-        _activeRecordingSessionDir = Path.Combine(Path.GetTempPath(), "FerroCapture", $"rec-{sessionId}");
+        var sessionId = NewOutputStamp(DateTimeOffset.UtcNow);
+        _activeRecordingSessionDir = Path.Combine(Path.GetTempPath(), BuildIdentity.DataFolder, $"rec-{sessionId}");
         Directory.CreateDirectory(_activeRecordingSessionDir);
         _activeRecordingOutputPath = Path.Combine(outDir, $"FerroCapture-{sessionId}.mp4");
         _activeRecording = config;
@@ -1153,7 +1156,7 @@ public sealed class WindowsCaptureEngine : IWindowsCaptureEngine
         if (IsRollingReplayActive) return Task.CompletedTask;
 
         _replayBuffer.SetWindowSeconds(config.ReplayBufferSeconds);
-        _replayDir = Path.Combine(Path.GetTempPath(), "FerroCapture", "replay-ring");
+        _replayDir = Path.Combine(Path.GetTempPath(), BuildIdentity.DataFolder, "replay-ring");
         Directory.CreateDirectory(_replayDir);
         _replayBuffer.Clear();
 
@@ -1221,7 +1224,7 @@ public sealed class WindowsCaptureEngine : IWindowsCaptureEngine
         }
 
         Directory.CreateDirectory(outputDirectory);
-        var outPath = Path.Combine(outputDirectory, $"FerroReplay-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.mp4");
+        var outPath = Path.Combine(outputDirectory, $"FerroReplay-{NewOutputStamp(DateTimeOffset.UtcNow)}.mp4");
         var workDir = _replayDir ?? Path.GetTempPath();
         var existingPaths = segments.Select(s => s.FilePath).Where(File.Exists).ToArray();
         if (existingPaths.Length == 0)

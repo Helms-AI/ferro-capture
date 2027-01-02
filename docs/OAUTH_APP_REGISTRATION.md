@@ -6,9 +6,9 @@ End users who download a release build built with these secrets click **Sign In*
 
 ## How Injection Works
 
-1. **Build-time injection (`ferro-capture-dev build macos`)**
-   - Reads `FERRO_OAUTH_*` environment variables (in CI from GitHub Actions Secrets).
-   - For any unset variable, falls back to `.env.oauth.local` (gitignored) at the repo root.
+1. **Build-time injection (`ferro-kit build`)**
+   - Reads `FERRO_OAUTH_*` environment variables . In CI, only the signing job receives them, from GitHub secrets.
+   - A local build reads them from your shell. See [Local testing](#local-testing-with-envoauthlocal).
    - Injects non-empty provider credentials into `FerroCapture.app/Contents/Info.plist` under the `FerroOAuthApps` dictionary.
    - Values are **never echoed** to stdout or build logs.
 2. **Runtime resolution (`OAuthAppConfig` in `StorageProviders.swift`)**
@@ -125,11 +125,12 @@ Add these repository/organization secrets for release builds (omit `*_CLIENT_SEC
 2. Fill in the Client ID (and optional Client Secret) for any provider you are testing.
 3. Build and bundle the macOS app:
    ```sh
-   .build/ferro-capture-dev build macos
+   set -a; . ./.env.oauth.local; set +a
+   ferro-kit build
    ```
 4. Confirm keys were injected without printing values:
    ```sh
-   /usr/libexec/PlistBuddy -c "Print :FerroOAuthApps" dist/FerroCapture.app/Contents/Info.plist | grep -E "^\s+[a-z]+ = Dict"
+   /usr/libexec/PlistBuddy -c "Print :FerroOAuthApps" dist/ferro-capture/FerroCapture.app/Contents/Info.plist | grep -E "^\s+[a-z]+ = Dict"
    ```
 5. Alternatively, for running directly via `swift run` or unit tests without bundling, export the `FERRO_OAUTH_*` variables in your shell session.
 

@@ -308,7 +308,10 @@ pub fn main() -> u8 {
     let i: u64 = 1u64
     while i < argc {
         let a: str = arg_at(i)
-        if a == "--stdio" {
+        if a == "--version" {
+            std.sys.Stdio.write_out("ferro-capture-core ${build_version()}\n")
+            return 0u8
+        } else if a == "--stdio" {
             stdio_mode = true
             i = i + 1u64
         } else if a == "--screen" && i + 1u64 < argc {

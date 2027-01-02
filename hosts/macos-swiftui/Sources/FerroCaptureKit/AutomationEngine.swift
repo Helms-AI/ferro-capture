@@ -39,6 +39,8 @@ public struct PipelineTriggerRule: Codable, Sendable, Identifiable, Equatable {
     public var appBundleIds: [String]
     public var appNameContains: String?
     public var windowTitlePattern: String?
+    /// Plain text, for rules that someone writes in the app. `windowTitlePattern` is a regular expression.
+    public var windowTitleContains: String?
     public var displayIds: [UInt32]
     public var modes: [CaptureMode]
     public var requirePiiDetected: Bool
@@ -52,6 +54,7 @@ public struct PipelineTriggerRule: Codable, Sendable, Identifiable, Equatable {
         appBundleIds: [String] = [],
         appNameContains: String? = nil,
         windowTitlePattern: String? = nil,
+        windowTitleContains: String? = nil,
         displayIds: [UInt32] = [],
         modes: [CaptureMode] = [],
         requirePiiDetected: Bool = false,
@@ -64,6 +67,7 @@ public struct PipelineTriggerRule: Codable, Sendable, Identifiable, Equatable {
         self.appBundleIds = appBundleIds
         self.appNameContains = appNameContains
         self.windowTitlePattern = windowTitlePattern
+        self.windowTitleContains = windowTitleContains
         self.displayIds = displayIds
         self.modes = modes
         self.requirePiiDetected = requirePiiDetected
@@ -74,6 +78,7 @@ public struct PipelineTriggerRule: Codable, Sendable, Identifiable, Equatable {
         var score = 0
         if !appBundleIds.isEmpty { score += 1 }
         if let sub = appNameContains, !sub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { score += 1 }
+        if let text = windowTitleContains, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { score += 1 }
         if let pat = windowTitlePattern, !pat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { score += 1 }
         if !displayIds.isEmpty { score += 1 }
         if !modes.isEmpty { score += 1 }
@@ -84,6 +89,11 @@ public struct PipelineTriggerRule: Codable, Sendable, Identifiable, Equatable {
 
 public enum AutoPipelineRouter {
     public static func rulesFileURL(in stateDirectory: URL) -> URL {
+        stateDirectory.appendingPathComponent("pipeline-rules.json")
+    }
+
+    /// Rules in this file were saved before any rule ran. Nobody has seen them work, so they start turned off.
+    private static func oldRulesFileURL(in stateDirectory: URL) -> URL {
         stateDirectory.appendingPathComponent("auto-pipelines.json")
     }
 
@@ -101,13 +111,24 @@ public enum AutoPipelineRouter {
         match(context: context, rules: rules).first
     }
 
+    /// The pipeline that should run for this capture, or nil.
+    public static func pipeline(
+        for context: CaptureContext, rules: [PipelineTriggerRule], in pipelines: [PipelineDefinition]
+    ) -> PipelineDefinition? {
+        let usable = pipelines.filter { $0.enabled && !$0.steps.isEmpty }
+        return match(context: context, rules: rules).lazy.compactMap { rule in usable.first { $0.id == rule.pipelineId } }.first
+    }
+
     public static func loadRules(from stateDirectory: URL) -> [PipelineTriggerRule] {
-        let url = rulesFileURL(in: stateDirectory)
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([PipelineTriggerRule].self, from: data) else {
-            return []
+        func read(_ url: URL) -> [PipelineTriggerRule]? {
+            (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([PipelineTriggerRule].self, from: $0) }
         }
-        return decoded
+        if let rules = read(rulesFileURL(in: stateDirectory)) { return rules }
+        return (read(oldRulesFileURL(in: stateDirectory)) ?? []).map { old in
+            var rule = old
+            rule.enabled = false
+            return rule
+        }
     }
 
     public static func saveRules(_ rules: [PipelineTriggerRule], to stateDirectory: URL) throws {
@@ -122,7 +143,8 @@ public enum AutoPipelineRouter {
     }
 
     private static func matches(context: CaptureContext, rule: PipelineTriggerRule) -> Bool {
-        guard rule.enabled else { return false }
+        // A rule without a condition would run on every capture.
+        guard rule.enabled, rule.specificity > 0 else { return false }
 
         if rule.requirePiiDetected && !context.detectedPii {
             return false
@@ -137,6 +159,9 @@ public enum AutoPipelineRouter {
             guard context.appName.localizedCaseInsensitiveContains(needle) else {
                 return false
             }
+        }
+        if let text = rule.windowTitleContains?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            guard context.windowTitle.localizedCaseInsensitiveContains(text) else { return false }
         }
         if let pattern = rule.windowTitlePattern?.trimmingCharacters(in: .whitespacesAndNewlines), !pattern.isEmpty {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
@@ -174,11 +199,11 @@ public enum ClipboardFormatPreset: String, Codable, Sendable, CaseIterable, Iden
 
     public var displayName: String {
         switch self {
-        case .rawImage: return "Raw Image"
-        case .markdownImage: return "Markdown Image"
-        case .markdownTable: return "Markdown Table"
-        case .csvTable: return "CSV Table"
-        case .plainOcr: return "Plain OCR Text"
+        case .rawImage: return "Picture"
+        case .markdownImage: return "Markdown link to the file"
+        case .markdownTable: return "Table as Markdown"
+        case .csvTable: return "Table as CSV"
+        case .plainOcr: return "Text in the picture"
         }
     }
 }
@@ -336,7 +361,7 @@ public enum SmartClipboardFormatter {
             return SmartClipboardPayload(preset: preset, text: nil, imageURL: imageURL)
         case .markdownImage:
             let path = imageURL?.path ?? ""
-            return SmartClipboardPayload(preset: preset, text: "![\(altText)](\(path))", imageURL: imageURL)
+            return SmartClipboardPayload(preset: preset, text: "![\(altText)](\(path.contains(" ") ? "<\(path)>" : path))", imageURL: imageURL)
         case .markdownTable:
             if let table = OcrTableDetector.detectTable(blocks: blocks) {
                 return SmartClipboardPayload(preset: preset, text: table.toMarkdown(), imageURL: nil)
@@ -664,17 +689,20 @@ public struct WatchIngestReport: Sendable, Equatable {
     public let skippedDuplicateCount: Int
     public let piiFindingCount: Int
     public let failedFiles: [String]
+    public let waitingCount: Int
 
     public init(
         ingestedEntryIds: [String],
         skippedDuplicateCount: Int,
         piiFindingCount: Int,
-        failedFiles: [String]
+        failedFiles: [String],
+        waitingCount: Int = 0
     ) {
         self.ingestedEntryIds = ingestedEntryIds
         self.skippedDuplicateCount = skippedDuplicateCount
         self.piiFindingCount = piiFindingCount
         self.failedFiles = failedFiles
+        self.waitingCount = waitingCount
     }
 }
 
@@ -687,9 +715,6 @@ public final class WatchFolderIngestor: @unchecked Sendable {
     private let ocrProvider: @Sendable (URL) throws -> String
     private let lock = OSAllocatedUnfairLock()
     private var seenHashes: Set<String> = []
-    private var directoryFD: Int32 = -1
-    private var source: (any DispatchSourceFileSystemObject)?
-    private let queue = DispatchQueue(label: "ai.helms.ferrocapture.watch-folder", qos: .utility)
 
     public init(
         config: WatchFolderConfig,
@@ -710,54 +735,15 @@ public final class WatchFolderIngestor: @unchecked Sendable {
         loadSeenHashesLocked()
     }
 
-    deinit {
-        stop()
-    }
-
-    public func start() {
-        let folderURL = URL(fileURLWithPath: config.folderPath, isDirectory: true)
-        guard config.enabled, FileManager.default.fileExists(atPath: folderURL.path) else { return }
-        let shouldStart = lock.withLock { source == nil }
-        guard shouldStart else { return }
-
-        let fd = open(folderURL.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-
-        let fsSource = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename],
-            queue: queue
-        )
-        fsSource.setEventHandler { [weak self] in
-            _ = self?.scanOnce()
-        }
-        fsSource.setCancelHandler {
-            close(fd)
-        }
-        lock.withLock {
-            self.directoryFD = fd
-            self.source = fsSource
-        }
-        fsSource.resume()
-    }
-
-    public func stop() {
-        let existing = lock.withLock { () -> (any DispatchSourceFileSystemObject)? in
-            let s = source
-            source = nil
-            directoryFD = -1
-            return s
-        }
-        existing?.cancel()
-    }
-
     @discardableResult
-    public func scanOnce() -> WatchIngestReport {
+    /// - Parameter settledFor: Files that changed less than this many seconds ago wait, because a program may still write them.
+    public func scanOnce(settledFor: TimeInterval = 0) -> WatchIngestReport {
+        var waiting = 0
         let folderURL = URL(fileURLWithPath: config.folderPath, isDirectory: true)
         let allowed = Set(config.allowedExtensions.map { $0.lowercased() })
         guard let items = try? FileManager.default.contentsOfDirectory(
             at: folderURL,
-            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else {
             return WatchIngestReport(ingestedEntryIds: [], skippedDuplicateCount: 0, piiFindingCount: 0, failedFiles: [])
@@ -767,19 +753,26 @@ public final class WatchFolderIngestor: @unchecked Sendable {
         var skippedDupes = 0
         var totalPiiFindings = 0
         var failed: [String] = []
+        // The vault knows its own pictures, so a lost list of hashes adds nothing twice.
+        let linked = Dictionary(
+            vault.allEntries().filter(\.isLinked).map { ($0.filePath, $0.byteCount) }, uniquingKeysWith: { first, _ in first })
 
         for url in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let ext = url.pathExtension.lowercased()
             guard allowed.contains(ext) else { continue }
-            guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey]),
+            guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
                   vals.isRegularFile == true else { continue }
+            if settledFor > 0, let changed = vals.contentModificationDate, (0..<settledFor).contains(Date().timeIntervalSince(changed)) {
+                waiting += 1
+                continue
+            }
 
             guard let data = try? Data(contentsOf: url) else {
                 failed.append(url.lastPathComponent)
                 continue
             }
             let sha = CaptureEngine.sha256Hex(of: data)
-            let alreadySeen = lock.withLock { seenHashes.contains(sha) }
+            let alreadySeen = lock.withLock { seenHashes.contains(sha) } || linked[url.path].map { Int($0) == data.count } == true
             if alreadySeen {
                 skippedDupes += 1
                 continue
@@ -813,7 +806,8 @@ public final class WatchFolderIngestor: @unchecked Sendable {
                     ocrText: ocrText,
                     providerId: .local,
                     tags: tags,
-                    windowTitle: folderURL.lastPathComponent
+                    windowTitle: folderURL.lastPathComponent,
+                    isLinked: true
                 )
                 lock.withLock {
                     seenHashes.insert(sha)
@@ -840,7 +834,8 @@ public final class WatchFolderIngestor: @unchecked Sendable {
             ingestedEntryIds: ingestedIds,
             skippedDuplicateCount: skippedDupes,
             piiFindingCount: totalPiiFindings,
-            failedFiles: failed
+            failedFiles: failed,
+            waitingCount: waiting
         )
     }
 
@@ -895,12 +890,14 @@ public struct RetentionCandidate: Codable, Sendable, Equatable {
     public let fileName: String
     public let byteCount: Int
     public let reason: String
+    public let revision: Int?
 
-    public init(entryId: String, fileName: String, byteCount: Int, reason: String) {
+    public init(entryId: String, fileName: String, byteCount: Int, reason: String, revision: Int? = nil) {
         self.entryId = entryId
         self.fileName = fileName
         self.byteCount = byteCount
         self.reason = reason
+        self.revision = revision
     }
 }
 
@@ -950,16 +947,13 @@ public enum RetentionPlanner {
         var eligible: [(entry: VaultEntry, date: Date)] = []
 
         for entry in entries {
-            let isProtected = policy.protectPinnedAndTagged && (
-                !entry.tags.isEmpty ||
-                entry.tags.contains(where: { $0.caseInsensitiveCompare("pinned") == .orderedSame })
-            )
+            let isProtected = entry.isLinked || entry.isKept || (policy.protectPinnedAndTagged && !entry.tags.isEmpty)
             if isProtected {
                 protectedCount += 1
                 continue
             }
             if policy.uploadedOnly {
-                let isUploaded = uploadedEntryIds.contains(entry.id) || entry.providerId != .local
+                let isUploaded = uploadedEntryIds.contains(entry.id) || entry.hasVerifiedUpload
                 if !isUploaded { continue }
             }
             eligible.append((entry, parseIsoDate(entry.createdAtISO)))
@@ -977,7 +971,8 @@ public enum RetentionPlanner {
                         entryId: item.entry.id,
                         fileName: item.entry.fileName,
                         byteCount: item.entry.byteCount,
-                        reason: "Older than \(maxAgeDays) days"
+                        reason: "Older than \(maxAgeDays) days",
+                        revision: item.entry.revision
                     )
                 )
             }
@@ -985,7 +980,7 @@ public enum RetentionPlanner {
 
         if let maxBytes = policy.maxTotalBytes, maxBytes >= 0 {
             var remainingBytes = entries.reduce(Int64(0)) { acc, entry in
-                selectedIds.contains(entry.id) ? acc : acc + Int64(max(0, entry.byteCount))
+                entry.isLinked || selectedIds.contains(entry.id) ? acc : acc + Int64(max(0, entry.byteCount))
             }
             if remainingBytes > maxBytes {
                 let oldestFirst = eligible
@@ -1000,7 +995,8 @@ public enum RetentionPlanner {
                             entryId: item.entry.id,
                             fileName: item.entry.fileName,
                             byteCount: item.entry.byteCount,
-                            reason: "Exceeds vault size cap"
+                            reason: "Exceeds vault size cap",
+                            revision: item.entry.revision
                         )
                     )
                 }
@@ -1032,8 +1028,17 @@ public enum RetentionPlanner {
         }
         var deleted: [String] = []
         var reclaimed: Int64 = 0
+        // Reject a stale review before modifying even the first candidate. Each
+        // deletion also checks the revision in its own writer transaction.
         for candidate in plan.candidates {
-            if try vault.removeEntry(withId: candidate.entryId, deleteFile: true, permanent: !plan.useTrash) {
+            guard let entry = vault.entry(withId: candidate.entryId),
+                  entry.revision == candidate.revision, !entry.isKept, !entry.isLinked else {
+                throw VaultCatalogError.staleRevision
+            }
+        }
+        for candidate in plan.candidates {
+            if try vault.removeEntry(withId: candidate.entryId, deleteFile: true, permanent: !plan.useTrash,
+                                     expectedRevision: candidate.revision) {
                 deleted.append(candidate.entryId)
                 reclaimed += Int64(max(0, candidate.byteCount))
             }

@@ -52,8 +52,8 @@ priv fn check_hidden_flag(server: str, work: str) -> bool {
 
 // The launcher that users and agents start, or "" when this machine cannot run the macOS program.
 priv fn mac_launcher(root: str) -> str {
-    if output("uname -s") != "Darwin" || !exists(join(root, "plugin/runtime/ferro-capture-macos-arm64")) { return "" }
-    q(join(root, "plugin/runtime/ferro-capture"))
+    let folder: str = mac_plugin(root)
+    if folder.len() == 0u64 { "" } else { q(join(folder, "ferro-capture")) }
 }
 
 priv fn check_typed_commands(launcher: str, work: str) -> bool {
@@ -75,16 +75,20 @@ priv fn check_typed_commands(launcher: str, work: str) -> bool {
 // Runs the real launcher, which puts the shared front end before the macOS program.
 pub fn check_relay(root: str) -> bool {
     let launcher: str = mac_launcher(root)
-    if launcher.len() == 0u64 { say("SKIPPED: relay check (run ferro-capture-dev build macos on a Mac first)"); return true }
+    if launcher.len() == 0u64 { say("SKIPPED: relay check (needs a Mac with Swift)"); return true }
     let work: str = make_temp_dir()
     let input: str = join(work, "relay.jsonl")
-    let text: str = call_line(1u64, "vault_retention", "{\"dry_run\":true}")
+    let text: str = call_line(1u64, "capture_status", "{\"scope\":\"vault\"}")
     text.push(call_line(2u64, "vault_retention", "{\"dry_run\":\"maybe\"}"))
     text.push(call_line(3u64, "storage_upload", "{\"id\":\"x\",\"provider\":\"box\"}"))
+    // Without captures shared in Vault, an agent can neither read them nor plan their removal.
+    text.push(call_line(4u64, "vault_retention", "{\"dry_run\":true}"))
+    text.push(call_line(5u64, "vault_get", "{\"sources\":[{\"id\":\"x\",\"revision\":1}]}"))
     let server: str = "${launcher} --vault-root ${q(work)} mcp"
     let ok: bool = write(input, text) && check_refusals(server, work) && check_typed_commands(launcher, work)
     let replies: str = output("${server} < ${q(input)}")
     let ran: bool = line_has(replies, 1u64, "\"isError\":false") && line_has(replies, 2u64, "INVALID_BOOLEAN") && line_has(replies, 3u64, "POLICY_UPLOAD_DISABLED")
+        && line_has(replies, 4u64, "VAULT_SELECTION_REQUIRED") && line_has(replies, 5u64, "VAULT_SELECTION_REQUIRED")
     let audited: bool = has(read(join(work, "audit.jsonl")), "Blocked (policy)")
     drop_temp_dir(work)
     if ok && !ran { return fail_with("the launcher gave unexpected replies to agent requests") }

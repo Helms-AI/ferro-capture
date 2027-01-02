@@ -16,22 +16,15 @@ pub fn check_llms_help(label: str, command: str, version: str) -> bool {
 
 pub fn check_runtime(root: str) -> bool {
     if !check_linux_runtime(root) { return false }
-    let wrapper: str = join(root, "plugin/runtime/ferro-capture")
-    let platform: str = output("echo $(uname -s)-$(uname -m)")
-    if platform == "Darwin-arm64" && !exists(join(root, "plugin/runtime/ferro-capture-macos-arm64")) {
-        say("SKIPPED: runtime check (run ferro-capture-dev build macos first)")
-        return true
-    }
-    if platform != "Darwin-arm64" && platform != "Linux-x86_64" {
-        say("SKIPPED: runtime check (no packaged runtime for ${platform})")
-        return true
-    }
-    check_llms_help("Plugin runtime", q(wrapper), current_version(root))
+    if output("uname -s") != "Darwin" { say("SKIPPED: macOS runtime check (needs a Mac)"); return true }
+    let folder: str = mac_plugin(root)
+    folder.len() > 0u64 && check_llms_help("macOS runtime", q(join(folder, "ferro-capture")), current_version(root))
 }
 
 pub fn test_macos(root: str) -> bool {
     if !have("swift") { say("SKIPPED: macOS tests (swift is not installed)"); return output("uname -s") != "Darwin" }
-    sh("swift test --package-path ${q(join(root, "hosts/macos-swiftui"))}")
+    let host: str = join(root, "hosts/macos-swiftui")
+    sh("swift test -j 2 --package-path ${q(host)}") && check_swift_resources(join(host, ".build/debug"))
 }
 
 pub fn test_linux(root: str) -> bool {

@@ -1,261 +1,74 @@
-// Builds, signs and packages the macOS app.
+// Checks the files that the macOS app needs beside its program. ferro-kit builds the app.
 namespace dev;
 
-priv fn app_path(root: str) -> str { join(root, "dist/FerroCapture.app") }
-
-// Writes plugger.lock for the pinned ferro-ui release unless a usable one exists.
-priv fn prepare_lock(root: str) -> bool {
-    let lock: str = join(root, "plugger.lock")
-    let marker: str = "/src/ui/version.ferro"
-    if exists(lock) {
-        let text: str = read(lock)
-        let end: u64 = index_from(text, marker, 0u64)
-        let start: u64 = end
-        while start > 0u64 && at(text, start - 1u64) != 34u8 { start = start - 1u64 }
-        if end < text.len() && exists(slice(text, start, end + marker.len())) { return true }
-    }
-    let cache: str = join(root, ".build/ferro-ui-v0.4.0")
-    if !exists("${cache}${marker}") {
-        say("Fetching ferro-ui v0.4.0...")
-        if !sh("rm -rf ${q(cache)} && git clone --quiet --depth 1 --branch v0.4.0 https://github.com/Helms-AI/ferro-ui.git ${q(cache)}") { return false }
-    }
-    write(lock, replace_all(read(join(root, "plugger.lock.example")), "<FERRO_UI_ROOT>", cache))
+priv fn stage_swift_bundle(release: str, resources: str, name: str) -> bool {
+    let bundle: str = join(release, name)
+    std.sys.Fs.is_dir(bundle) && sh("test ! -L ${q(bundle)} && cp -R ${q(bundle)} ${q(resources)}")
 }
 
-// Oldest macOS that runs the app and CLI. Keep in step with Package.swift and Info.plist.
-priv fn oldest_macos() -> str { "14.0" }
-
-// Without a target, the linker marks the program as needing the macOS version of the build machine.
-priv fn mac_ferro() -> str { "MACOSX_DEPLOYMENT_TARGET=${oldest_macos()} ${q(ferro_bin())}" }
-
-pub fn needs_macos(load_commands: str) -> str {
-    let lines: Vec<str> = lines_of(load_commands)
-    let i: u64 = 0u64
-    while i < lines.len() {
-        let line: str = trim_ws(lines[i])
-        if matches_at(line, 0u64, "minos ") { return slice(line, 6u64, line.len()) }
-        i = i + 1u64
-    }
-    ""
+priv fn verified_theme_engine(engine: str) -> bool {
+    // ferro-theme v0.5.0 SHA256SUMS.txt
+    let digest: str = "6b20b335369b7f7365f55ced8547ac6a2da7933b0e8b02bdc334ad6b16fe5fac"
+    sh_quiet("test -f ${q(engine)} && test ! -L ${q(engine)}")
+        && output("shasum -a 256 < ${q(engine)}") == "${digest}  -"
 }
 
-priv fn check_oldest_macos(path: str) -> bool {
-    let found: str = needs_macos(output("otool -l ${q(path)}"))
-    found == oldest_macos() || fail_with("${path} needs macOS '${found}', expected ${oldest_macos()}")
+priv fn theme_bundle() -> str { "ferro-ui_FerroUIThemeKit.bundle" }
+
+// Preserve SwiftPM's bundle names so Bundle.module resolves inside the installed app.
+priv fn stage_swift_resources(products: str, resources: str) -> bool {
+    let kit: str = theme_bundle()
+    stage_swift_bundle(products, resources, "FerroCapture_FerroCapture.bundle")
+        && stage_swift_bundle(products, resources, kit)
+        && verified_theme_engine(join(join(resources, kit), "Contents/Resources/theme.wasm"))
 }
 
-// The shared front end that the launcher puts before the macOS program.
-priv fn build_front(root: str) -> bool {
-    say("Building the shared front end...")
-    let out: str = join(root, ".build/ferro-capture-shared-macos-arm64")
-    let runtime: str = join(root, "plugin/runtime/ferro-capture-shared-macos-arm64")
-    let identity: str = signing_identity()
-    let options: str = if is_developer_id(identity) { "--options runtime --timestamp " } else { "" }
-    sh("${mac_ferro()} build ${q(join(root, "cli"))} -o ${q(out)}") && check_oldest_macos(out)
-        && sh("codesign --force ${options}--sign ${q(identity)} ${q(out)}")
-        && (!is_developer_id(identity) || check_front_signature(out))
-        && sh("rm -f ${q(runtime)} && cp ${q(out)} ${q(runtime)} && chmod 755 ${q(runtime)}")
-}
-
-pub fn build_core(root: str) -> bool {
-    say("Building the Ferro core...")
-    sh("mkdir -p ${q(join(root, ".build"))}") && prepare_lock(root)
-        && sh("${mac_ferro()} build --plugger ${q(join(root, "plugger.lock"))} --target macos-arm64 ${q(join(root, "src/main.ferro"))} -o ${q(join(root, ".build/ferro-capture-core"))}")
-        && check_oldest_macos(join(root, ".build/ferro-capture-core"))
-}
-
-// Value of KEY=value in a dotenv file, without surrounding quotes. Empty when unset.
-pub fn dotenv_value(text: str, key: str) -> str {
-    let lines: Vec<str> = lines_of(text)
-    let i: u64 = 0u64
-    while i < lines.len() {
-        let eq: u64 = index_from(lines[i], "=", 0u64)
-        if eq < lines[i].len() && trim_ws(slice(lines[i], 0u64, eq)) == key {
-            let v: str = trim_ws(slice(lines[i], eq + 1u64, lines[i].len()))
-            let n: u64 = v.len()
-            let quoted: bool = n >= 2u64 && v.byte(0u64) == v.byte(n - 1u64) && (v.byte(0u64) == 34u8 || v.byte(0u64) == 39u8)
-            return if quoted { slice(v, 1u64, n - 1u64) } else { v }
-        }
-        i = i + 1u64
-    }
-    ""
-}
-
-priv fn xml_text(s: str) -> str { replace_all(replace_all(replace_all(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;") }
-
-priv fn oauth_value(dotenv: str, name: str) -> str {
-    let from_env: str = env(name)
-    if from_env.len() > 0u64 { from_env } else { dotenv_value(dotenv, name) }
-}
-
-// One <key>provider</key><dict> entry. Empty when the provider has no client ID.
-pub fn oauth_entry(provider: str, client_id: str, client_secret: str) -> str {
-    if client_id.len() == 0u64 { return "" }
-    let out: str = "\t\t<key>${provider}</key>\n\t\t<dict>\n\t\t\t<key>clientId</key>\n\t\t\t<string>${xml_text(client_id)}</string>\n"
-    if client_secret.len() > 0u64 { out.push("\t\t\t<key>clientSecret</key>\n\t\t\t<string>${xml_text(client_secret)}</string>\n") }
-    out.push("\t\t</dict>\n")
-    out
-}
-
-pub fn with_oauth(plist: str, entries: str) -> str {
-    if entries.len() == 0u64 { return plist }
-    let end: u64 = index_from(plist, "</dict>\n</plist>", 0u64)
-    let out: str = slice(plist, 0u64, end)
-    out.push("\t<key>FerroOAuthApps</key>\n\t<dict>\n${entries}\t</dict>\n")
-    out.push(slice(plist, end, plist.len()))
-    out
-}
-
-// Credentials go straight into the file, so they never appear in output or in a process list.
-priv fn write_info_plist(root: str, contents: str) -> bool {
-    let dotenv: str = read(join(root, ".env.oauth.local"))
-    let names: Vec<str> = "google,onedrive,dropbox,box".split(",")
-    let vars: Vec<str> = "GOOGLE,ONEDRIVE,DROPBOX,BOX".split(",")
-    let entries: str = ""
-    let added: str = ""
-    let i: u64 = 0u64
-    while i < names.len() {
-        let entry: str = oauth_entry(names[i], oauth_value(dotenv, "FERRO_OAUTH_${vars[i]}_CLIENT_ID"), oauth_value(dotenv, "FERRO_OAUTH_${vars[i]}_CLIENT_SECRET"))
-        if entry.len() > 0u64 { added.push(" ${names[i]}") }
-        entries.push(entry)
-        i = i + 1u64
-    }
-    if added.len() > 0u64 { say("OAuth app credentials added for:${added}") } else { say("No OAuth app credentials found; the app will use the user's own") }
-    let path: str = join(contents, "Info.plist")
-    write(path, with_oauth(read(join(root, "hosts/macos-swiftui/Info.plist")), entries)) && sh_quiet("plutil -lint ${q(path)}")
-}
-
-// FERRO_CODESIGN_IDENTITY, or a local Apple Development identity with FERRO_AUTO_DEV_SIGN=1, or "-" (ad hoc).
-priv fn signing_identity() -> str {
-    let chosen: str = env("FERRO_CODESIGN_IDENTITY")
-    if chosen.len() > 0u64 { return chosen }
-    if env("FERRO_AUTO_DEV_SIGN") == "1" {
-        let found: str = output("security find-identity -v -p codesigning 2>/dev/null | awk '/\"Apple Development:/{print $2; exit}'")
-        if found.len() > 0u64 { return found }
-    }
-    "-"
-}
-
-priv fn is_developer_id(identity: str) -> bool {
-    matches_at(identity, 0u64, "Developer ID Application")
-        || sh_quiet("security find-identity -v -p codesigning | grep -F ${q(identity)} | grep -q 'Developer ID Application'")
-}
-
-// The shared front end never records, so it must not ask for the microphone or camera.
-pub fn front_signature_problem(report: str) -> str {
-    if !has(report, "Authority=Developer ID Application") { return "no Developer ID signature" }
-    if !has(report, "(runtime)") { return "no hardened runtime" }
-    ""
-}
-
-// Names the first thing missing from a codesign report, or returns "" for a complete Developer ID signature.
-// The hardened runtime blocks the microphone and camera unless the program declares both entitlements.
-pub fn signature_problem(report: str) -> str {
-    let basic: str = front_signature_problem(report)
-    if basic.len() > 0u64 { return basic }
-    if !has(report, "com.apple.security.device.audio-input") { return "no microphone entitlement" }
-    if !has(report, "com.apple.security.device.camera") { return "no camera entitlement" }
-    ""
-}
-
-pub fn check_front_signature(path: str) -> bool { signature_ok(path, front_signature_problem(signature_report(path))) }
-pub fn check_signature(path: str) -> bool { signature_ok(path, signature_problem(signature_report(path))) }
-
-priv fn signature_report(path: str) -> str { output("codesign -dvv --entitlements - ${q(path)} 2>&1") }
-
-priv fn signature_ok(path: str, problem: str) -> bool {
-    if !sh("codesign --verify --strict ${q(path)}") { return false }
-    if problem.len() > 0u64 { return fail_with("${path}: ${problem}. Set FERRO_CODESIGN_IDENTITY and run: ferro-capture-dev build macos") }
+// Exercise packaging without launching or signing the app. Older swift test
+// produces flat bundles, which are suitable only for the test runner.
+pub fn check_swift_resources(products: str) -> bool {
+    let flat: str = join(join(products, theme_bundle()), "theme.wasm")
+    if exists(flat) { return verified_theme_engine(flat) }
+    let work: str = make_temp_dir()
+    if work.len() == 0u64 { return false }
+    let resources: str = join(work, "FerroCapture.app/Contents/Resources")
+    let ok: bool = sh("mkdir -p ${q(resources)}") && stage_swift_resources(products, resources)
+    drop_temp_dir(work)
+    if !ok { return fail_with("Missing SwiftPM resources or incorrect theme.wasm digest in ${products}") }
+    say("Verified SwiftPM bundles and ferro-theme v0.5.0")
     true
 }
 
-priv fn sign_app(root: str, app: str) -> bool {
-    let identity: str = signing_identity()
-    if identity == "-" {
-        say("Signing ad hoc...")
-        return sh("codesign --force --deep --sign - ${q(app)}") && sh("codesign --verify --deep --strict ${q(app)}")
-    }
-    let options: str = if is_developer_id(identity) { "--options runtime --timestamp " } else { "" }
-    let sign: str = "codesign --force ${options}--sign ${q(identity)}"
-    let granted: str = "${sign} --entitlements ${q(join(root, "hosts/macos-swiftui/FerroCapture.entitlements"))}"
-    let cli: str = join(app, "Contents/Resources/ferro-capture")
-    say("Signing with the configured identity...")
-    sh("${sign} ${q(join(app, "Contents/Resources/ferro-capture-core"))} && ${granted} ${q(cli)} && ${granted} --deep ${q(app)}")
-        && sh("codesign --verify --deep --strict ${q(app)}")
-        && (!is_developer_id(identity) || (check_signature(app) && check_signature(cli)))
+test "only_requested_swift_bundles_are_staged_and_missing_resources_fail" {
+    let work: str = make_temp_dir()
+    let release: str = join(work, "release build")
+    let resources: str = join(work, "app's resources")
+    let app: str = "FerroCapture_FerroCapture.bundle"
+    let kit: str = theme_bundle()
+    let token: str = join(kit, "Contents/Resources/theme.wasm")
+    assert sh("mkdir -p ${q(join(release, app))} ${q(join(release, "Unused.bundle"))} ${q(resources)}")
+    let copied: bool = stage_swift_bundle(release, resources, app)
+    let missing: bool = stage_swift_bundle(release, resources, kit)
+    assert sh("mkdir -p ${q(join(release, join(kit, "Contents/Resources")))}")
+    assert write(join(release, token), "{}")
+    let ready: bool = stage_swift_bundle(release, resources, kit)
+        && read(join(resources, token)) == "{}" && std.sys.Fs.is_dir(join(resources, app))
+        && !exists(join(resources, "Unused.bundle"))
+    drop_temp_dir(work)
+    assert copied && ready
+    assert !missing
 }
 
-// Builds dist/FerroCapture.app and refreshes the plugin's macOS runtime.
-pub fn build_macos(root: str) -> bool {
-    if !build_core(root) || !build_front(root) { return false }
-    let host: str = join(root, "hosts/macos-swiftui")
-    let release: str = join(host, ".build/release")
-    let app: str = app_path(root)
-    let contents: str = join(app, "Contents")
-    let resources: str = join(contents, "Resources")
-    let bundle: str = join(release, "FerroCapture_FerroCapture.bundle")
-    let runtime: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
-    say("Building the SwiftUI app and CLI...")
-    if !sh("swift build -c release --package-path ${q(host)}") { return false }
-    say("Assembling dist/FerroCapture.app...")
-    let copied: bool = sh("rm -rf ${q(app)} && mkdir -p ${q(join(contents, "MacOS"))} ${q(resources)}")
-        && sh("cp ${q(join(release, "FerroCapture"))} ${q(join(contents, "MacOS/FerroCapture"))}")
-        && sh("cp ${q(join(root, ".build/ferro-capture-core"))} ${q(join(release, "ferro-capture"))} ${q(join(root, "branding/AppIcon.icns"))} ${q(resources)}")
-        && sh("if [ -d ${q(bundle)} ]; then cp -R ${q(bundle)} ${q(resources)}; fi")
-    if !copied || !write_info_plist(root, contents) || !sign_app(root, app) { return false }
-    // The plugin ships the same signed CLI as the app.
-    if !sh("rm -f ${q(runtime)} && cp ${q(join(resources, "ferro-capture"))} ${q(runtime)} && chmod 755 ${q(runtime)}") { return false }
-    say("Built ${app}")
-    true
-}
-
-// Creates a DMG from the built app. Signs it with FERRO_CODESIGN_IDENTITY and notarizes it with FERRO_NOTARY_PROFILE.
-pub fn package_dmg(root: str, out_dir: str) -> bool {
-    let app: str = app_path(root)
-    if !exists(join(app, "Contents/Info.plist")) { return fail_with("${app} not found. Run: ferro-capture-dev build macos") }
-    let dmg: str = join(out_dir, "FerroCapture-${current_version(root)}-macos-arm64.dmg")
-    let stage: str = make_temp_dir()
-    let made: bool = sh("mkdir -p ${q(out_dir)} && cp -R ${q(app)} ${q(stage)} && ln -s /Applications ${q(join(stage, "Applications"))}")
-        && sh("hdiutil create -quiet -volname FerroCapture -srcfolder ${q(stage)} -ov -format UDZO ${q(dmg)}")
-    drop_temp_dir(stage)
-    if !made { return false }
-    let identity: str = env("FERRO_CODESIGN_IDENTITY")
-    if identity.len() > 0u64 && identity != "-" {
-        let stamp: str = if is_developer_id(identity) { "--timestamp " } else { "" }
-        if !sh("codesign --force ${stamp}--sign ${q(identity)} ${q(dmg)}") { return false }
-    } else { say("SKIPPED: DMG signature (FERRO_CODESIGN_IDENTITY is not set)") }
-    let profile: str = env("FERRO_NOTARY_PROFILE")
-    if profile.len() > 0u64 {
-        if !sh("xcrun notarytool submit ${q(dmg)} --keychain-profile ${q(profile)} --wait && xcrun stapler staple ${q(dmg)}") { return false }
-    } else { say("SKIPPED: notarization (FERRO_NOTARY_PROFILE is not set)") }
-    say("Built ${dmg}")
-    true
-}
-
-test "dotenv_values" {
-    let text: str = "# C=no\n A = \"x y\" \nB='q'\nC=a=b\r\nD=\n"
-    assert dotenv_value(text, "A") == "x y" && dotenv_value(text, "B") == "q" && dotenv_value(text, "C") == "a=b"
-    assert dotenv_value(text, "D") == "" && dotenv_value(text, "E") == "" && dotenv_value("", "A") == ""
-}
-
-test "oauth_entries_are_escaped_and_placed" {
-    assert oauth_entry("box", "", "s") == ""
-    assert has(oauth_entry("box", "a&<b>", ""), "<string>a&amp;&lt;b&gt;</string>") && !has(oauth_entry("box", "a", ""), "clientSecret")
-    let plist: str = "<plist>\n<dict>\n\t<key>A</key>\n</dict>\n</plist>\n"
-    assert with_oauth(plist, "") == plist
-    assert with_oauth(plist, "X\n") == "<plist>\n<dict>\n\t<key>A</key>\n\t<key>FerroOAuthApps</key>\n\t<dict>\nX\n\t</dict>\n</dict>\n</plist>\n"
-}
-
-test "signature_report_needs_developer_id_runtime_and_entitlements" {
-    let good: str = "flags=0x10000(runtime)\nAuthority=Developer ID Application: X (Y)\ncom.apple.security.device.audio-input\ncom.apple.security.device.camera\n"
-    assert signature_problem(good) == ""
-    assert has(signature_problem(replace_all(good, "Developer ID Application", "Apple Development")), "Developer ID")
-    assert has(signature_problem(replace_all(good, "(runtime)", "(none)")), "hardened runtime")
-    assert has(signature_problem(replace_all(good, "device.audio-input", "x")), "microphone")
-    assert has(signature_problem(replace_all(good, "device.camera", "x")), "camera")
-    assert signature_problem("") != ""
-}
-
-test "the_oldest_macos_comes_from_the_load_commands" {
-    assert needs_macos(" cmd LC_BUILD_VERSION\n platform 1\n    minos 14.0\n      sdk 27.0\n") == "14.0" && needs_macos("") == ""
+test "packaging_rejects_missing_or_damaged_theme_engine" {
+    let work: str = make_temp_dir()
+    let release: str = join(work, "release")
+    let resources: str = join(work, "Resources")
+    let app: str = join(release, "FerroCapture_FerroCapture.bundle")
+    let engine: str = join(release, "ferro-ui_FerroUIThemeKit.bundle/Contents/Resources")
+    assert sh("mkdir -p ${q(app)} ${q(resources)}")
+    let missing: bool = stage_swift_resources(release, resources)
+    assert sh("mkdir -p ${q(engine)}")
+    assert write(join(engine, "theme.wasm"), "damaged")
+    let damaged: bool = stage_swift_resources(release, resources)
+    drop_temp_dir(work)
+    assert !missing && !damaged
 }

@@ -3,6 +3,56 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
+## [Unreleased]
+
+## [0.7.0] - 2027-01-02
+
+### Added
+
+- On macOS, a rule can run a pipeline on each picture from a certain app or window. You choose the pipeline, and the screen says where it uploads to. Rules from earlier versions never ran, so they start turned off.
+- On macOS, FerroCapture can collect the pictures in a folder, and each new one that arrives. It remembers your choice.
+- The develop build of this product can start with a copy of your data.
+- Select captures in order, inspect their text, edit titles, notes and sessions, protect keepers and prepare a redacted Markdown brief on macOS, Linux and Windows.
+- On macOS, browse in list or grid view, save drafts with their sources, save filters, compare chosen screenshots, search timestamped recording captions and review cleanup candidates. Open a saved capture from the Quick Shelf or ask AI about it directly.
+- Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.
+- **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
+- **Installed themes change more than colors on macOS** — A theme now sets corners, spacing, motion, body and code fonts, status fills, focus rings and terminal colors. A theme with square corners makes buttons, fields and cards square. Spacing stops at twice the default so that content fits the window. Annotations and captured media keep their own look.
+
+### Changed
+
+- On macOS, Settings, the shortcuts and the menu bar use the names of the Capture screen, such as **Area** and **Long page**. **Save Profile** is gone, because each change is saved at once.
+- On macOS, three video and AI settings say what they really do: **Smooth zooming**, **Blur movement** and **Let AI suggest changes**.
+- On macOS, the Pipelines screen describes each pipeline in one sentence. The controls for its steps appear when you choose **Edit**.
+- On macOS, the Capture screen groups its buttons into pictures, video and tools, and says in plain words what each one does. The options for recordings sit below the video buttons, and your latest captures sit beside them.
+- On macOS, `settings-set` refuses `launchAtLogin` and `hideDesktopIcons`. macOS keeps both, so the command used to report success without changing anything.
+- Cards on macOS have slightly rounder corners in the default theme, to match the shared corner scale.
+- On macOS, the capture cards and the Studio options scroll when the window is short. The capture controls and export buttons stay in view.
+- FerroCapture builds and releases with `ferro-kit`, like every other Ferro product. Built programs are no longer committed.
+- A preview runs beside the normal app, with its own captures, settings and saved sign-ins.
+- The plugin includes a program for Linux on ARM.
+- Every program reports its version with `--version`.
+- Vault reads through MCP require a time-limited selection. Every local client of the same server can read the approved excerpts for up to 30 minutes. Editing a source or revoking access invalidates the selection. Existing automations that relied on unrestricted Vault reads need a grant.
+- macOS migrates the legacy catalog to SQLite on first open and retains the JSON file as a backup. Use the updated app and CLI together. Older versions cannot see new writes.
+
+### Fixed
+
+- On macOS 15, video export no longer crashes on macOS 15 when the app is built with Xcode 26.3.
+- On macOS, **Settings > Capture and audio > Copy as** works. It copies a picture as a Markdown link, a table or its text. The choice was saved but never used. Keys, tokens and email addresses are masked in the text.
+- On macOS, the settings show install commands for Claude Code and Codex that exist. Cursor and Antigravity get the server settings instead.
+- On macOS, notifications stay out of pictures, recordings, replay and GIFs when **Leave out of captures** is on for them. They used to show in all of these, although the switch was on.
+- On macOS, Slack and windows with `.env` in the title stay out of replay and GIFs too. They also stay out when they open during a recording. A new `.env` window, or Slack when it starts during a recording, can show for about a second.
+- On macOS, the watch folder switch shows whether the folder is really watched. It used to have no effect.
+- On macOS, a pipeline stops at a step it does not know, or when there is no text to copy. It used to report success. A pipeline that runs on an existing picture no longer takes a second one.
+- On macOS, **Launch at login** and **Hide desktop icons** show what macOS really does. Both used to show On in a new installation, although neither was.
+- On macOS, replay shows Off until you turn it on. The app used to say that it kept the last 60 seconds while it kept nothing. Replay also continues after a recording, shows Off when macOS stops it, and forgets what it kept when you turn it off.
+- On macOS, screen recordings are no longer called 4K. They are 1920 × 1080.
+- AI uses the attached captures even when more recent items exist. A missing or changed source requires reselection.
+- Concurrent edits no longer overwrite the full catalog. A failed Trash move on macOS preserves the file and its entry. Linked imports and protected captures stay out of cleanup.
+- The command line and agents follow the Vault folder chosen in Settings on macOS, including its permissions.
+- On Linux, cleanup skips captures linked from other folders. One linked capture used to stop the whole cleanup.
+- The macOS app shows each theme's own fonts. It read the theme's list of fonts as the name of one font, so the wordmark and headings used a fallback font.
+- On macOS, the region capture help text is readable in light themes. Click ripples stay visible when animation is off.
+
 ## [0.6.0] - 2027-01-01
 
 ### Changed

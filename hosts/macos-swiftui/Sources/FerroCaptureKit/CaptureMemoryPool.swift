@@ -278,7 +278,7 @@ public final class CaptureMemoryPool: @unchecked Sendable {
 
     public static var defaultBaseDirectory: URL {
         FileManager.default.temporaryDirectory
-            .appendingPathComponent("ai.helms.ferrocapture", isDirectory: true)
+            .appendingPathComponent(BuildIdentity.bundleID, isDirectory: true)
     }
 
     private struct WeakBufferBox {

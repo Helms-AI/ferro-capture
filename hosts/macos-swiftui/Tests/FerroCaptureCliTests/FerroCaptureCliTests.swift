@@ -15,7 +15,7 @@ final class FerroCaptureCliTests: XCTestCase {
         let data = try XCTUnwrap(jsonStr.data(using: .utf8))
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(root["schema_version"] as? Int, 1)
-        XCTAssertEqual(root["version"] as? String, "0.6.0")
+        XCTAssertEqual(root["version"] as? String, BuildIdentity.version)
         let commands = try XCTUnwrap(root["commands"] as? [[String: Any]])
         XCTAssertGreaterThanOrEqual(commands.count, 35)
         XCTAssertTrue(commands.contains { ($0["mcp_tool"] as? String) == "capture_region" })
@@ -37,7 +37,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let llms = AiNativeHelp.llmsCheatSheet()
         XCTAssertLessThan(llms.utf8.count, 2048, "help --llms must stay strictly under 2 KB (got \(llms.utf8.count) bytes)")
-        XCTAssertTrue(llms.contains("v0.6.0"))
+        XCTAssertTrue(llms.contains("v\(BuildIdentity.version)"))
         XCTAssertTrue(llms.contains("ferro-capture help --json"))
     }
 
@@ -137,7 +137,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let initOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#))
         XCTAssertTrue(initOut.contains("ferro-capture"))
-        XCTAssertTrue(initOut.contains("0.6.0"))
+        XCTAssertTrue(initOut.contains(BuildIdentity.version))
 
         let listOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#))
         XCTAssertTrue(listOut.contains("capture_region"))
@@ -688,6 +688,13 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertTrue(reloadedFmt.toJSONString().contains("JPEG"))
 
         // Unknown key fails closed
+        // macOS owns these two. Writing them to a file would report success and change nothing.
+        for key in ["launchAtLogin", "hide_desktop_icons"] {
+            let owned = dispatcher.dispatch(command: "settings-set", args: ["key": key, "value": "true"])
+            XCTAssertFalse(owned.ok, key)
+            XCTAssertEqual(owned.error?.code, "SETTING_BELONGS_TO_MACOS")
+        }
+
         let badKey = dispatcher.dispatch(command: "settings-set", args: ["key": "doesNotExist", "value": "123"])
         XCTAssertFalse(badKey.ok)
         XCTAssertEqual(badKey.error?.code, "UNKNOWN_SETTING_KEY")
@@ -760,6 +767,9 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertEqual(data["filePath"] as? String, outURL.path)
         XCTAssertGreaterThan(data["byteCount"] as? Int ?? 0, 0)
         XCTAssertGreaterThan(data["durationSec"] as? Double ?? 0, 0.2)
+        let capture = try XCTUnwrap(dispatcher.vault.allEntries().first)
+        XCTAssertEqual(capture.durationSec, data["durationSec"] as? Double)
+        XCTAssertTrue(capture.ocrText.isEmpty)
         XCTAssertNotNil(data["crop"] as? [String: Any])
         XCTAssertNotNil(data["vaultEntryId"] as? String)
     }

@@ -1114,7 +1114,8 @@ class LinuxCliAndMcpTests(unittest.TestCase):
             vault = dispatcher.vault  # type: ignore[attr-defined]
             ids = {}
             for name in ("uploaded", "failed", "never"):
-                file = Path(tmp) / f"{name}.png"
+                file = vault.vault_dir / f"{name}.png"
+                file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_bytes(name.encode())
                 ids[name] = vault.add_file(file, kind="image").id
             vault.set_remote_link(ids["uploaded"], "box", "https://example.com/a")
@@ -1127,8 +1128,14 @@ class LinuxCliAndMcpTests(unittest.TestCase):
             preview = run()
             self.assertEqual((preview["dry_run"], preview["delete_ids"]), (True, [ids["uploaded"]]))
             self.assertEqual(len(run(max_total_bytes="0")["delete_ids"]), 1)
-            self.assertEqual(run(apply="true")["deleted_count"], 1)
-            self.assertEqual(run(apply="true", uploaded_only="false")["deleted_count"], 2)
+
+            def trash(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                Path(command[-1]).unlink()
+                return subprocess.CompletedProcess(command, 0)
+
+            with mock.patch("shutil.which", return_value="gio"), mock.patch("subprocess.run", side_effect=trash):
+                self.assertEqual(run(apply="true")["deleted_count"], 1)
+                self.assertEqual(run(apply="true", uploaded_only="false")["deleted_count"], 2)
 
     def test_policy_file_must_say_true_exactly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

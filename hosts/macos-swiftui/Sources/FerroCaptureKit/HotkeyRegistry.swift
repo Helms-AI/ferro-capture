@@ -255,7 +255,7 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
             appItems.append(
                 TrayMenuItem(
                     id: "stop_recording",
-                    title: "Stop Recording",
+                    title: "Stop recording",
                     shortcut: nonEmptyShortcut(for: .recordVideo),
                     statusSuffix: "Active"
                 )
@@ -263,7 +263,7 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
             appItems.append(
                 TrayMenuItem(
                     id: "pause_resume_record",
-                    title: "Pause / Resume Recording",
+                    title: HotkeyAction.pauseResumeRecord.title,
                     shortcut: nonEmptyShortcut(for: .pauseResumeRecord)
                 )
             )
@@ -273,23 +273,23 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
                 id: "open_main_app",
                 title: "Open FerroCapture",
                 shortcut: nonEmptyShortcut(for: .openMainApp),
-                statusSuffix: isRecording ? "Recording" : (screenRecordingGranted ? "Replay \(replaySeconds)s · Ready" : "Permissions needed")
+                statusSuffix: isRecording ? "Recording" : (!screenRecordingGranted ? "Permissions needed" : (replaySeconds > 0 ? "Replay \(replaySeconds)s · Ready" : "Ready"))
             )
         )
         if !screenRecordingGranted {
             appItems.append(
                 TrayMenuItem(
                     id: "open_permissions",
-                    title: "Setup Privacy & Security…",
+                    title: "Allow access…",
                     statusSuffix: "Required"
                 )
             )
         }
 
         var footerItems: [TrayMenuItem] = [
-            TrayMenuItem(id: "save_target", title: "Save Target", statusSuffix: "\(defaultProviderName) ▸"),
-            TrayMenuItem(id: "recent_captures", title: "Recent Captures", statusSuffix: "\(recentCount) items ▸"),
-            TrayMenuItem(id: "run_pipeline", title: "Run Pipeline", statusSuffix: "▸"),
+            TrayMenuItem(id: "save_target", title: "Save to", statusSuffix: "\(defaultProviderName) ▸"),
+            TrayMenuItem(id: "recent_captures", title: "Recent captures", statusSuffix: "\(recentCount) items ▸"),
+            TrayMenuItem(id: "run_pipeline", title: "Run a pipeline", statusSuffix: "▸"),
             TrayMenuItem(id: "open_vault", title: "Vault", shortcut: nonEmptyShortcut(for: .openVault)),
         ]
         if screenRecordingGranted {
@@ -304,38 +304,38 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
 
         return [
             TrayMenuSection(id: "app", heading: "FerroCapture", items: appItems),
-            TrayMenuSection(id: "still", heading: "Capture Still", items: [
-                TrayMenuItem(id: "capture_region", title: "Capture Region", shortcut: nonEmptyShortcut(for: .captureRegion), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "capture_region_image", title: "Capture Region Image", shortcut: nonEmptyShortcut(for: .captureRegionImage), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "capture_window", title: "Smart Window", shortcut: nonEmptyShortcut(for: .captureWindow), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "capture_display", title: "Fullscreen / Display", shortcut: nonEmptyShortcut(for: .captureDisplay), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "capture_scroll", title: "Scrolling 2D Capture", shortcut: nonEmptyShortcut(for: .captureScroll), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "repeat_last_region", title: "Repeat Last Region", shortcut: nonEmptyShortcut(for: .repeatLastRegion), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "self_timer_capture", title: "Self-Timer Capture", shortcut: "3s / 5s ▸", statusSuffix: needsScreenSuffix),
+            TrayMenuSection(id: "still", heading: "Pictures", items: [
+                TrayMenuItem(id: "capture_region", title: HotkeyAction.captureRegion.title, shortcut: nonEmptyShortcut(for: .captureRegion), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_region_image", title: HotkeyAction.captureRegionImage.title, shortcut: nonEmptyShortcut(for: .captureRegionImage), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_window", title: HotkeyAction.captureWindow.title, shortcut: nonEmptyShortcut(for: .captureWindow), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_display", title: HotkeyAction.captureDisplay.title, shortcut: nonEmptyShortcut(for: .captureDisplay), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "capture_scroll", title: HotkeyAction.captureScroll.title, shortcut: nonEmptyShortcut(for: .captureScroll), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "repeat_last_region", title: HotkeyAction.repeatLastRegion.title, shortcut: nonEmptyShortcut(for: .repeatLastRegion), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "self_timer_capture", title: HotkeyAction.selfTimerCapture.title, shortcut: "3s / 5s ▸", statusSuffix: needsScreenSuffix),
             ]),
-            TrayMenuSection(id: "video", heading: "Video & Motion", items: [
-                TrayMenuItem(id: "record_video", title: "Record Video 4K", shortcut: nonEmptyShortcut(for: .recordVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
-                TrayMenuItem(id: "record_region_video", title: "Record Region Video", shortcut: nonEmptyShortcut(for: .recordRegionVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
-                TrayMenuItem(id: "record_gif", title: "Record GIF / WebP", shortcut: nonEmptyShortcut(for: .recordGif), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "save_replay", title: "Save Rolling Replay (\(replaySeconds)s)", shortcut: nonEmptyShortcut(for: .saveReplay), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "pause_resume_record", title: "Pause / Resume Recording", shortcut: nonEmptyShortcut(for: .pauseResumeRecord)),
-                TrayMenuItem(id: "presenter_draw", title: "Presenter Draw & Laser", shortcut: nonEmptyShortcut(for: .presenterDraw)),
+            TrayMenuSection(id: "video", heading: "Recording and replay", items: [
+                TrayMenuItem(id: "record_video", title: HotkeyAction.recordVideo.title, shortcut: nonEmptyShortcut(for: .recordVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
+                TrayMenuItem(id: "record_region_video", title: HotkeyAction.recordRegionVideo.title, shortcut: nonEmptyShortcut(for: .recordRegionVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
+                TrayMenuItem(id: "record_gif", title: HotkeyAction.recordGif.title, shortcut: nonEmptyShortcut(for: .recordGif), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "save_replay", title: replaySeconds > 0 ? "\(HotkeyAction.saveReplay.title) (\(replaySeconds)s)" : HotkeyAction.saveReplay.title, shortcut: nonEmptyShortcut(for: .saveReplay), statusSuffix: needsScreenSuffix ?? (replaySeconds > 0 ? nil : "Off")),
+                TrayMenuItem(id: "pause_resume_record", title: HotkeyAction.pauseResumeRecord.title, shortcut: nonEmptyShortcut(for: .pauseResumeRecord)),
+                TrayMenuItem(id: "presenter_draw", title: HotkeyAction.presenterDraw.title, shortcut: nonEmptyShortcut(for: .presenterDraw)),
             ]),
-            TrayMenuSection(id: "tools", heading: "Tools & Utilities", items: [
-                TrayMenuItem(id: "ask_ai_region", title: "Ask AI About Region", shortcut: nonEmptyShortcut(for: .askAiRegion)),
-                TrayMenuItem(id: "ask_ai_replay", title: "Ask AI About Last 30s", shortcut: nonEmptyShortcut(for: .askAiReplay)),
-                TrayMenuItem(id: "grab_text_ocr", title: "Grab Text (Offline OCR)", shortcut: nonEmptyShortcut(for: .grabTextOcr), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "decode_qr", title: "Decode QR / Barcode", shortcut: nonEmptyShortcut(for: .decodeQr)),
-                TrayMenuItem(id: "pin_clipboard", title: "Pin Clipboard to Screen", shortcut: nonEmptyShortcut(for: .pinClipboard)),
-                TrayMenuItem(id: "ruler_color_picker", title: "Ruler & Color Picker", shortcut: nonEmptyShortcut(for: .rulerColorPicker), statusSuffix: needsScreenSuffix),
+            TrayMenuSection(id: "tools", heading: "Tools", items: [
+                TrayMenuItem(id: "ask_ai_region", title: HotkeyAction.askAiRegion.title, shortcut: nonEmptyShortcut(for: .askAiRegion)),
+                TrayMenuItem(id: "ask_ai_replay", title: HotkeyAction.askAiReplay.title, shortcut: nonEmptyShortcut(for: .askAiReplay)),
+                TrayMenuItem(id: "grab_text_ocr", title: HotkeyAction.grabTextOcr.title, shortcut: nonEmptyShortcut(for: .grabTextOcr), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "decode_qr", title: HotkeyAction.decodeQr.title, shortcut: nonEmptyShortcut(for: .decodeQr)),
+                TrayMenuItem(id: "pin_clipboard", title: HotkeyAction.pinClipboard.title, shortcut: nonEmptyShortcut(for: .pinClipboard)),
+                TrayMenuItem(id: "ruler_color_picker", title: HotkeyAction.rulerColorPicker.title, shortcut: nonEmptyShortcut(for: .rulerColorPicker), statusSuffix: needsScreenSuffix),
                 TrayMenuItem(
                     id: "hide_desktop_icons",
-                    title: "Hide Desktop Icons",
+                    title: HotkeyAction.hideDesktopIcons.title,
                     shortcut: nonEmptyShortcut(for: .hideDesktopIcons),
                     statusSuffix: hideDesktopIcons ? "On" : "Off"
                 ),
             ]),
-            TrayMenuSection(id: "footer", heading: "Destinations & App", items: footerItems),
+            TrayMenuSection(id: "footer", heading: "App", items: footerItems),
         ]
     }
 

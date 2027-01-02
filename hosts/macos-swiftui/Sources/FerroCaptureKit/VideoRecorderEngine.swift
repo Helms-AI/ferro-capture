@@ -1010,22 +1010,37 @@ public struct RecordingResult: Codable, Sendable, Equatable {
 
 // MARK: - Internal Hardware VideoToolbox MP4 Writer (Replay Export)
 
+/// AVAssetWriter opens its file asynchronously, so two writers can pass a
+/// preflight check for the same path. Write privately and publish once finished.
+private struct RecordingOutput: Sendable {
+    let requested: URL
+    let working: URL
+
+    init(requested: URL) throws {
+        self.requested = requested
+        let folder = requested.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        working = folder.appendingPathComponent(".capture-" + UUID().uuidString)
+            .appendingPathExtension(requested.pathExtension)
+    }
+
+    func publish() throws -> URL {
+        try LocalVaultStore.publishMedia(working, to: requested)
+    }
+}
+
 private enum VideoFrameWriter {
     static func writeMP4(
         frames: [ReplayFrameSlot],
-        to outputURL: URL,
+        to requestedURL: URL,
         width: Int,
         height: Int,
         fps: Int,
         codec: VideoCodec
     ) async throws -> RecordingResult {
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try FileManager.default.removeItem(at: outputURL)
-        }
-        let parentDir = outputURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
-
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: codec.avFileType)
+        let output = try RecordingOutput(requested: requestedURL)
+        let writer = try AVAssetWriter(outputURL: output.working, fileType: codec.avFileType)
+        defer { try? FileManager.default.removeItem(at: output.working) }
         let cfg = RecorderConfig(
             width: width,
             height: height,
@@ -1089,6 +1104,7 @@ private enum VideoFrameWriter {
             throw RecorderError.writerSetupFailed(error.localizedDescription)
         }
 
+        let outputURL = try output.publish()
         let attrs = try FileManager.default.attributesOfItem(atPath: outputURL.path)
         let bytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
         let duration = max(frameInterval, lastTimestampSec + frameInterval)
@@ -1427,14 +1443,17 @@ private final class ReplayMonitorBridge: NSObject, SCStreamOutput, SCStreamDeleg
     private let sampleIntervalSec: Double
     private let lock = OSAllocatedUnfairLock(initialState: Double.leastNormalMagnitude)
 
-    init(replayBuffer: RollingReplayBuffer, fps: Int) {
+    private let onStop: @Sendable () -> Void
+
+    init(replayBuffer: RollingReplayBuffer, fps: Int, onStop: @escaping @Sendable () -> Void) {
         self.replayBuffer = replayBuffer
+        self.onStop = onStop
         self.sampleIntervalSec = 1.0 / Double(max(1, min(15, fps)))
         super.init()
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        _ = error
+        onStop()
     }
 
     func stream(
@@ -1492,12 +1511,15 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         var pauseStartedAt: Date?
         var accumulatedPauseSec: Double = 0
         var outputURL: URL?
+        var pendingOutput: RecordingOutput?
         var config: RecorderConfig = RecorderConfig()
         var replayWindow: RollingReplayWindow = .sec60
         var stream: SCStream?
         var bridge: StreamWriterBridge?
         var replayStream: SCStream?
         var replayBridge: ReplayMonitorBridge?
+        var onReplayStopped: (@Sendable () -> Void)?
+        var privacyRules: [LivePrivacyRule] = []
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: SessionState())
@@ -1583,7 +1605,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
                 max(0, now.timeIntervalSince($0) - state.accumulatedPauseSec - currentPause)
             } ?? 0
             let bytes: Int64
-            if let path = state.outputURL?.path,
+            if let path = (state.pendingOutput?.working ?? state.outputURL)?.path,
                let attrs = try? FileManager.default.attributesOfItem(atPath: path),
                let size = attrs[.size] as? NSNumber {
                 bytes = size.int64Value
@@ -1662,11 +1684,12 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         let validated = config.validated()
         setReplayWindow(validated.replayWindow)
 
-        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let shareable = try await PrivacyPlan.content()
         guard let display = shareable.displays.first else {
             throw RecorderError.noActiveDisplay
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let plan = PrivacyPlan(content: shareable, rules: lock.withLock { $0.privacyRules }, alsoHidden: [])
+        let filter = plan.filter(display: display, content: shareable)
         let scCfg = SCStreamConfiguration()
         // Cap monitor dimensions to keep memory/CPU overhead minimal
         let maxDim = 1280
@@ -1680,7 +1703,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         scCfg.queueDepth = 3
         scCfg.pixelFormat = kCVPixelFormatType_32BGRA
 
-        let bridge = ReplayMonitorBridge(replayBuffer: replayBuffer, fps: monitorFPS)
+        let bridge = ReplayMonitorBridge(replayBuffer: replayBuffer, fps: monitorFPS) { [weak self] in self?.replayStreamEnded() }
         let scStream = SCStream(filter: filter, configuration: scCfg, delegate: bridge)
         try scStream.addStreamOutput(bridge, type: .screen, sampleHandlerQueue: captureQueue)
         try await scStream.startCapture()
@@ -1690,6 +1713,48 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             state.replayBridge = bridge
             state.isMonitoringReplay = true
         }
+        keepPrivate(scStream, displayID: display.displayID, from: plan, alsoHidden: [])
+    }
+
+    /// Applies to recordings, replay and GIFs, also to those that already run.
+    public func setPrivacyRules(_ rules: [LivePrivacyRule]) {
+        lock.withLock { $0.privacyRules = rules }
+    }
+
+    /// Looks every second for apps and windows that appeared after the start.
+    private func keepPrivate(_ stream: SCStream, displayID: CGDirectDisplayID, from start: PrivacyPlan, alsoHidden: [CGWindowID]) {
+        Task.detached(priority: .utility) { [weak self, weak stream] in
+            var applied = start
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let stream,
+                      let rules = lock.withLock({ $0.stream === stream || $0.replayStream === stream ? $0.privacyRules : nil }) else { return }
+                guard let content = try? await PrivacyPlan.content(),
+                      let display = content.displays.first(where: { $0.displayID == displayID }) else { continue }
+                let plan = PrivacyPlan(content: content, rules: rules, alsoHidden: alsoHidden)
+                guard plan != applied else { continue }
+                do {
+                    try await stream.updateContentFilter(plan.filter(display: display, content: content))
+                    applied = plan
+                } catch { continue }
+            }
+        }
+    }
+
+    /// Called when macOS ends the replay stream, not when the app does.
+    public func setReplayStoppedHandler(_ handler: (@Sendable () -> Void)?) {
+        lock.withLock { $0.onReplayStopped = handler }
+    }
+
+    private func replayStreamEnded() {
+        let handler = lock.withLock { state -> (@Sendable () -> Void)? in
+            guard state.isMonitoringReplay else { return nil }
+            state.replayStream = nil
+            state.replayBridge = nil
+            state.isMonitoringReplay = false
+            return state.onReplayStopped
+        }
+        handler?()
     }
 
     public func stopReplayMonitoring() async {
@@ -1717,11 +1782,12 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         guard CaptureEngine.hasScreenRecordingPermission() else {
             throw RecorderError.permissionDenied
         }
-        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let shareable = try await PrivacyPlan.content()
         guard let display = shareable.displays.first else {
             throw RecorderError.noActiveDisplay
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let plan = PrivacyPlan(content: shareable, rules: lock.withLock { $0.privacyRules }, alsoHidden: [])
+        let filter = plan.filter(display: display, content: shareable)
         let scCfg = SCStreamConfiguration()
         if rect.width >= 2 && rect.height >= 2 {
             scCfg.sourceRect = rect
@@ -1753,12 +1819,12 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         }
         let parent = outputURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        try encoded.data.write(to: outputURL, options: .atomic)
+        try encoded.data.write(to: outputURL, options: .withoutOverwriting)
         return encoded
     }
 
     /// Starts hardware VideoToolbox H.264/HEVC recording with separate System Audio & Microphone tracks.
-    public func startRecording(config: RecorderConfig, outputURL: URL) async throws -> RecordingStatus {
+    public func startRecording(config: RecorderConfig, outputURL requestedURL: URL) async throws -> RecordingStatus {
         guard CaptureEngine.hasScreenRecordingPermission() else {
             throw RecorderError.permissionDenied
         }
@@ -1773,14 +1839,11 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         let validated = config.validated()
         setReplayWindow(validated.replayWindow)
 
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try FileManager.default.removeItem(atPath: outputURL.path)
-        }
-        let parentDir = outputURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let output = try RecordingOutput(requested: requestedURL)
 
-        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let shareable = try await PrivacyPlan.content()
         let filter: SCContentFilter
+        var shield: (displayID: CGDirectDisplayID, plan: PrivacyPlan)?
         if let lockedWindowID = validated.lockToWindowID {
             guard let matchedWindow = shareable.windows.first(where: { $0.windowID == lockedWindowID }) else {
                 throw RecorderError.noMatchingWindow(lockedWindowID)
@@ -1796,21 +1859,21 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             case .display(let displayID):
                 let display = shareable.displays.first(where: { $0.displayID == displayID }) ?? shareable.displays.first
                 guard let display else { throw RecorderError.noActiveDisplay }
-                let excluded = validated.excludedWindowNumbers.isEmpty
-                    ? []
-                    : shareable.windows.filter { validated.excludedWindowNumbers.contains($0.windowID) }
-                filter = SCContentFilter(display: display, excludingWindows: excluded)
+                let plan = PrivacyPlan(content: shareable, rules: lock.withLock { $0.privacyRules }, alsoHidden: validated.excludedWindowNumbers)
+                filter = plan.filter(display: display, content: shareable)
+                shield = (display.displayID, plan)
             case .region(_, let displayID):
                 let display = shareable.displays.first(where: { $0.displayID == displayID }) ?? shareable.displays.first
                 guard let display else { throw RecorderError.noActiveDisplay }
-                let excluded = validated.excludedWindowNumbers.isEmpty
-                    ? []
-                    : shareable.windows.filter { validated.excludedWindowNumbers.contains($0.windowID) }
-                filter = SCContentFilter(display: display, excludingWindows: excluded)
+                let plan = PrivacyPlan(content: shareable, rules: lock.withLock { $0.privacyRules }, alsoHidden: validated.excludedWindowNumbers)
+                filter = plan.filter(display: display, content: shareable)
+                shield = (display.displayID, plan)
             }
         }
 
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: validated.resolvedCodec.avFileType)
+        let writer = try AVAssetWriter(outputURL: output.working, fileType: validated.resolvedCodec.avFileType)
+        var started = false
+        defer { if !started { try? FileManager.default.removeItem(at: output.working) } }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: validated.videoCompressionSettings())
         videoInput.expectsMediaDataInRealTime = true
         guard writer.canAdd(videoInput) else {
@@ -1864,6 +1927,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         }
 
         try await scStream.startCapture()
+        started = true
         let startDate = Date()
         cursorTelemetry.clear()
         cursorRecorder.start(referenceDate: startDate)
@@ -1876,41 +1940,29 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             state.startedAt = startDate
             state.pauseStartedAt = nil
             state.accumulatedPauseSec = 0
-            state.outputURL = outputURL
+            state.outputURL = requestedURL
+            state.pendingOutput = output
             state.config = validated
+        }
+        if let shield {
+            keepPrivate(scStream, displayID: shield.displayID, from: shield.plan, alsoHidden: validated.excludedWindowNumbers)
         }
         return status()
     }
 
     public func stop() async -> RecordingStatus {
-        _ = cursorRecorder.stop()
-        let snapshot = lock.withLock { state -> (SCStream?, StreamWriterBridge?) in
-            let s = state.stream
-            let b = state.bridge
-            state.stream = nil
-            state.bridge = nil
-            state.active = false
-            state.isPaused = false
-            state.pauseStartedAt = nil
-            return (s, b)
-        }
-        if let s = snapshot.0 {
-            try? await s.stopCapture()
-        }
-        if let b = snapshot.1 {
-            _ = await b.finish()
-        }
+        _ = try? await stopRecording()
         return status()
     }
 
     /// Stops an active recording, finalizes `AVAssetWriter`, and returns file URL, duration, and byte count.
     public func stopRecording() async throws -> RecordingResult {
         _ = cursorRecorder.stop()
-        let snapshot = lock.withLock { state -> (Bool, SCStream?, StreamWriterBridge?, URL?, RecorderConfig, Double) in
+        let snapshot = lock.withLock { state -> (Bool, SCStream?, StreamWriterBridge?, RecordingOutput?, RecorderConfig, Double) in
             let wasActive = state.active
             let s = state.stream
             let b = state.bridge
-            let url = state.outputURL
+            let output = state.pendingOutput
             let cfg = state.config
             let now = Date()
             let currentPause = state.pauseStartedAt.map { now.timeIntervalSince($0) } ?? 0
@@ -1922,10 +1974,20 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             state.active = false
             state.isPaused = false
             state.pauseStartedAt = nil
-            return (wasActive, s, b, url, cfg, elapsed)
+            return (wasActive, s, b, output, cfg, elapsed)
         }
-        guard snapshot.0, let url = snapshot.3 else {
+        guard snapshot.0, let output = snapshot.3 else {
             throw RecorderError.notRecording
+        }
+        var url = output.working
+        defer {
+            let finalURL = url
+            lock.withLock { state in
+                if state.pendingOutput?.working == output.working {
+                    state.pendingOutput = nil
+                    state.outputURL = finalURL
+                }
+            }
         }
         if let s = snapshot.1 {
             try? await s.stopCapture()
@@ -1933,6 +1995,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         if let b = snapshot.2, let err = await b.finish() {
             throw RecorderError.writerSetupFailed(err.localizedDescription)
         }
+        url = try output.publish()
         let attrs = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
         let bytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
         return RecordingResult(
@@ -1983,4 +2046,21 @@ private extension String {
         if count >= length { return self }
         return String(repeating: pad, count: length - count) + self
     }
+}
+
+extension ScreenRecorderCoordinator: ReplaySource {
+    public func startKeeping(_ window: RollingReplayWindow, showCursor: Bool) async throws {
+        setReplayWindow(window)
+        try await startReplayMonitoring(
+            config: RecorderConfig(fps: 10, captureSystemAudio: false, captureMic: false, replayWindow: window, showCursor: showCursor)
+        )
+    }
+
+    public func stopKeeping() async { await stopReplayMonitoring() }
+    public func forget() { replayBuffer.clear() }
+}
+
+extension RollingReplayWindow {
+    /// The nearest length that FerroCapture can keep.
+    public init(seconds: Int) { self = seconds <= 30 ? .sec30 : (seconds >= 120 ? .sec120 : .sec60) }
 }

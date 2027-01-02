@@ -142,7 +142,7 @@ public enum CaptureOperationKind: Equatable, Hashable, Sendable {
     public var displayName: String {
         switch self {
         case .stillCapture: return "Screen Capture"
-        case .scrollCapture: return "Scrolling 2D Capture"
+        case .scrollCapture: return "Long page"
         case .videoRecord(let includeMic): return includeMic ? "Video Recording (with Microphone)" : "Video Recording"
         case .gifCapture: return "GIF / Animated WebP"
         case .rollingReplay: return "Rolling Replay Buffer"
@@ -419,7 +419,7 @@ public enum MacPermissionsService {
         if !trimmed.isEmpty {
             targetId = trimmed
         } else if resolveDraggableAppBundleURL() != nil {
-            targetId = "ai.helms.ferrocapture"
+            targetId = BuildIdentity.bundleID
         } else {
             return false
         }

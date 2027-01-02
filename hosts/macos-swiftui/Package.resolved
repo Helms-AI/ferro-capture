@@ -1,0 +1,15 @@
+{
+  "originHash" : "774f0ee85c6047062d610fccdbda08e02d23b4333ba87b40cebcc3ca2cc19465",
+  "pins" : [
+    {
+      "identity" : "ferro-ui",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Helms-AI/ferro-ui.git",
+      "state" : {
+        "revision" : "b160756bd62f0444d2dbd1a193b30d974cf29ca3",
+        "version" : "0.8.1"
+      }
+    }
+  ],
+  "version" : 3
+}

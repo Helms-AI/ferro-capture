@@ -5,14 +5,18 @@ namespace json;
 // A dot inside a key is stored as byte 1, so a key cannot pass for a nested path.
 pub struct Entry { pub path: str, pub value: str, pub quoted: bool }
 
-// entries is empty when the text is not valid JSON.
-pub struct Document { pub valid: bool, pub entries: Vec<Entry> }
+// One list or object, and how many values it holds directly.
+pub struct Group { pub path: str, pub list: bool, pub size: u64 }
+
+// entries and groups are empty when the text is not valid JSON.
+pub struct Document { pub valid: bool, pub entries: Vec<Entry>, pub groups: Vec<Group> }
 
 pub fn parse(text: str) -> Document {
     let out: Vec<Entry> = Vec.new()
-    let end: u64 = read_value(text, skip_space(text, 0u64), "", 0u64, mut out)
-    if end <= text.len() && skip_space(text, end) == text.len() { return Document { valid: true, entries: out } }
-    Document { valid: false, entries: Vec.new() }
+    let groups: Vec<Group> = Vec.new()
+    let end: u64 = read_value(text, skip_space(text, 0u64), "", 0u64, mut out, mut groups)
+    if end <= text.len() && skip_space(text, end) == text.len() { return Document { valid: true, entries: out, groups: groups } }
+    Document { valid: false, entries: Vec.new(), groups: Vec.new() }
 }
 
 // The first value at this path, or "".
@@ -48,11 +52,11 @@ priv fn child(path: str, key: str) -> str {
     out
 }
 
-priv fn read_value(text: str, i: u64, path: str, depth: u64, mut out: Vec<Entry>) -> u64 {
+priv fn read_value(text: str, i: u64, path: str, depth: u64, mut out: Vec<Entry>, mut groups: Vec<Group>) -> u64 {
     if depth > max_depth() { return invalid(text) }
     let b: u8 = at(text, i)
-    if b == 123u8 { return read_members(text, i, path, depth, true, mut out) }
-    if b == 91u8 { return read_members(text, i, path, depth, false, mut out) }
+    if b == 123u8 { return read_members(text, i, path, depth, true, mut out, mut groups) }
+    if b == 91u8 { return read_members(text, i, path, depth, false, mut out, mut groups) }
     if b == 34u8 {
         let s: Text = read_string(text, i)
         if s.next <= text.len() { out.push(Entry { path: path, value: s.value, quoted: true }) }
@@ -64,10 +68,10 @@ priv fn read_value(text: str, i: u64, path: str, depth: u64, mut out: Vec<Entry>
 }
 
 // An object or an array, without trailing commas.
-priv fn read_members(text: str, start: u64, path: str, depth: u64, object: bool, mut out: Vec<Entry>) -> u64 {
+priv fn read_members(text: str, start: u64, path: str, depth: u64, object: bool, mut out: Vec<Entry>, mut groups: Vec<Group>) -> u64 {
     let close: u8 = if object { 125u8 } else { 93u8 }
     let i: u64 = skip_space(text, start + 1u64)
-    if at(text, i) == close { return i + 1u64 }
+    if at(text, i) == close { groups.push(Group { path: path, list: !object, size: 0u64 }); return i + 1u64 }
     let index: u64 = 0u64
     while i < text.len() {
         let key: str = "${index}"
@@ -80,10 +84,10 @@ priv fn read_members(text: str, start: u64, path: str, depth: u64, object: bool,
             if at(text, i) != 58u8 { return invalid(text) }
             i = skip_space(text, i + 1u64)
         }
-        i = read_value(text, i, child(path, key), depth + 1u64, mut out)
+        i = read_value(text, i, child(path, key), depth + 1u64, mut out, mut groups)
         if i > text.len() { return invalid(text) }
         i = skip_space(text, i)
-        if at(text, i) == close { return i + 1u64 }
+        if at(text, i) == close { groups.push(Group { path: path, list: !object, size: index + 1u64 }); return i + 1u64 }
         if at(text, i) != 44u8 { return invalid(text) }
         i = skip_space(text, i + 1u64)
         index = index + 1u64

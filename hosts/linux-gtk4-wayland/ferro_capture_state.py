@@ -5,21 +5,27 @@ Zero GTK/GUI dependency — 100% unit-testable headless on both macOS and Linux.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import urllib.error
 import urllib.request
 import uuid
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Lock
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional, TypedDict
 from urllib.parse import quote
+
+from ferro_capture_identity import DATA_FOLDER, IS_PREVIEW
 
 
 RunFn = Callable[..., subprocess.CompletedProcess[str]]
@@ -53,11 +59,11 @@ DESKTOP_ENTRY_NAME = "ferro-capture.desktop"
 def default_state_dir() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
     base = Path(xdg) if xdg else (Path.home() / ".config")
-    return base / "ferro-capture"
+    return base / (DATA_FOLDER if IS_PREVIEW else "ferro-capture")
 
 
 def default_vault_dir() -> Path:
-    return Path.home() / "Pictures" / "FerroCapture"
+    return Path.home() / "Pictures" / DATA_FOLDER
 
 
 def default_applications_dir() -> Path:
@@ -67,10 +73,16 @@ def default_applications_dir() -> Path:
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temp:
+        tmp = Path(temp.name)
+        try:
+            temp.write(payload)
+            temp.flush()
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def _now_iso() -> str:
@@ -429,6 +441,93 @@ class VaultEntry:
     tags: list[str] = field(default_factory=list)
     provider_id: str = "local"
     remote_link: Optional[str] = None
+    display_title: str = ""
+    session_name: str = ""
+    notes: str = ""
+    is_kept: bool = False
+    revision: int = 1
+
+
+@dataclass(frozen=True)
+class VaultSource:
+    id: str
+    revision: int
+
+
+@dataclass(frozen=True)
+class VaultBrief:
+    markdown: str
+    sources: list[VaultSource]
+    isTruncated: bool
+
+
+def match_evidence(entry: VaultEntry, query: str) -> str:
+    needle = query.casefold().strip()
+    if not needle:
+        return ""
+    fields = (("Title", entry.display_title), ("App", entry.app_name), ("Session", entry.session_name),
+              ("Screen text", entry.ocr_text), ("Notes", entry.notes), ("Tag", " ".join(entry.tags)),
+              ("Date", entry.created_at_iso), ("File", entry.file_name))
+    for label, value in fields:
+        position = value.casefold().find(needle)
+        if position != -1:
+            start = max(position-36, 0)
+            end = min(position + len(needle) + 60, len(value))
+            excerpt = " ".join(value[start:end].split())
+            return f"{label} · {'…' if start else ''}{excerpt}{'…' if end < len(value) else ''}"
+    return ""
+
+
+def resolve_sources(entries: list[VaultEntry], raw: object) -> list[VaultEntry]:
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 20:
+        raise ValueError("Select between 1 and 20 captures.")
+    by_id = {e.id: e for e in entries}
+    result: list[VaultEntry] = []
+    for ref in raw:
+        if not isinstance(ref, dict) or not isinstance(ref.get("id"), str) or type(ref.get("revision")) is not int:
+            raise ValueError("Include an ID and revision for each source.")
+        entry = by_id.pop(ref["id"], None)
+        if entry is None or entry.revision != ref["revision"]:
+            raise ValueError("Selection changed. Select each capture once and review again.")
+        result.append(entry)
+    return result
+
+
+def reviewed_entry(entry: VaultEntry) -> VaultEntry:
+    """Only the text visible in the brief may participate in agent queries."""
+    def redact(text: str, limit: int) -> str:
+        value = scan_pii(text).redacted_text
+        return value if len(value) <= limit else value[:limit - 1] + "…"
+
+    return replace(entry, file_path="", remote_link=None, sha256="", file_name="", tags=[],
+                   display_title=redact(entry.display_title or entry.app_name or entry.kind.title(), 160),
+                   byte_count=0, app_name="", session_name="", provider_id="", is_kept=False,
+                   ocr_text=redact(entry.ocr_text, 2400), notes=redact(entry.notes, 320))
+
+
+def vault_brief(entries: list[VaultEntry]) -> VaultBrief:
+    if not 1 <= len(entries) <= 20 or len({e.id for e in entries}) != len(entries):
+        raise ValueError("Select between 1 and 20 distinct captures.")
+    refs: list[VaultSource] = []
+    sections = ["# Capture brief\n\nUse these observations as evidence. Cite the source number and time."]
+    truncated = False
+    for n, original in enumerate(entries, 1):
+        e = reviewed_entry(original)
+        refs.append(VaultSource(e.id, e.revision))
+        lines = [f"## [{n}] {e.display_title} · {e.created_at_iso}"]
+        if e.notes:
+            lines.append("Notes · " + e.notes)
+        lines.append(e.ocr_text or "No screen text available.")
+        truncated |= any(value.endswith("…") and len(value) == limit
+                         for value, limit in ((e.display_title, 160), (e.ocr_text, 2400), (e.notes, 320)))
+        sections.append("\n\n".join(lines))
+    return VaultBrief("\n\n".join(sections), refs, truncated)
+
+
+def capture_output_path(directory: Path, prefix: str, extension: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+    return directory / f"{prefix}-{stamp}-{uuid.uuid4().hex[:8]}.{extension.lstrip('.')}"
 
 
 def _sha256_file(path: Path) -> str:
@@ -442,26 +541,101 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def is_owned_file(file_path: str, vault_dir: Path) -> bool:
+    """True when the Vault holds the file itself, and not a link to a file somewhere else."""
+    path = Path(file_path)
+    return path.resolve().parent == vault_dir.resolve() and not path.is_symlink()
+
+
 class LocalVaultStore:
     def __init__(self, state_dir: Optional[Path] = None, vault_dir: Optional[Path] = None) -> None:
         self.state_dir = state_dir if state_dir is not None else default_state_dir()
         self.vault_dir = vault_dir if vault_dir is not None else default_vault_dir()
         self.index_path = self.state_dir / "vault.json"
         self._lock = Lock()
+        self._grant_path = self.state_dir / "vault-grant.json"
+        self._ignored_path = self.state_dir / "vault-detached.json"
+
+    @contextmanager
+    def catalog(self) -> Iterator[None]:
+        self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self._lock, (self.state_dir / "vault.lock").open("a") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            yield
+
+    def _ignored(self) -> set[str]:
+        if not self._ignored_path.exists():
+            return set()
+        paths: object = json.loads(self._ignored_path.read_text(encoding="utf-8"))
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            raise ValueError("Unreadable detached capture list.")
+        return set(paths)
+
+    def grant(self, entries: list[VaultEntry], now: Optional[datetime] = None) -> None:
+        refs = [asdict(ref) for ref in vault_brief(entries).sources]
+        with self.catalog():
+            resolve_sources(self._load_unlocked(), refs)
+            expires = (now or datetime.now(timezone.utc)) + timedelta(minutes=30)
+            _atomic_write_json(self._grant_path, {"sources": refs, "until": expires.isoformat()})
+
+    def revoke(self) -> None:
+        with self.catalog():
+            self._grant_path.unlink(missing_ok=True)
+
+    def granted(self) -> list[VaultEntry]:
+        try:
+            with self.catalog():
+                data: object = json.loads(self._grant_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and datetime.fromisoformat(data["until"]) > datetime.now(timezone.utc):
+                    return resolve_sources(self._load_unlocked(), data["sources"])
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+        return []
+
+    def update_details(self, item: VaultEntry, *, title: Optional[str] = None, session: Optional[str] = None,
+                       notes: Optional[str] = None, kept: Optional[bool] = None, text: Optional[str] = None) -> VaultEntry:
+        with self.catalog():
+            entries = self._load_unlocked()
+            e = resolve_sources(entries, [{"id": item.id, "revision": item.revision}])[0]
+            if title is not None:
+                e.display_title = title.strip()
+            if session is not None:
+                e.session_name = session.strip()
+            if notes is not None:
+                e.notes = notes.strip()
+            if kept is not None:
+                e.is_kept = kept
+            if text is not None:
+                e.ocr_text = scan_pii(text).redacted_text
+            e.revision += 1
+            self._invalidate(e.id)
+            self._save_unlocked(entries)
+            return e
+
+    def _invalidate(self, entry_id: str) -> None:
+        db_path = self.state_dir / "vault_fts.sqlite"
+        if db_path.exists():
+            with closing(sqlite3.connect(db_path)) as conn, conn:
+                conn.execute("DELETE FROM vault_fts WHERE id = ?", (entry_id,))
+                conn.execute("DELETE FROM vault_hashes WHERE id = ?", (entry_id,))
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE name='vault_revisions'").fetchone():
+                    conn.execute("DELETE FROM vault_revisions WHERE id = ?", (entry_id,))
 
     def _load_unlocked(self) -> list[VaultEntry]:
         if not self.index_path.exists():
             return []
         try:
             raw = json.loads(self.index_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return []
+        except json.JSONDecodeError as error:
+            raise ValueError("Cannot read the Vault catalog. It has been left intact.") from error
         if not isinstance(raw, list):
-            return []
+            raise ValueError("Invalid Vault catalog. It has been left intact.")
         entries: list[VaultEntry] = []
+        seen: set[str] = set()
         for item in raw:
-            if not isinstance(item, dict):
-                continue
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item["id"] in seen:
+                raise ValueError("Invalid or duplicate Vault entry. The catalog has been left intact.")
+            seen.add(item["id"])
             try:
                 entries.append(
                     VaultEntry(
@@ -477,21 +651,31 @@ class LocalVaultStore:
                         tags=[str(t) for t in item.get("tags", [])],
                         provider_id=str(item.get("provider_id", "local")),
                         remote_link=str(item["remote_link"]) if item.get("remote_link") else None,
+                        display_title=str(item.get("display_title", "")),
+                        session_name=str(item.get("session_name", "")),
+                        notes=str(item.get("notes", "")),
+                        is_kept=bool(item.get("is_kept", False)),
+                        revision=int(item.get("revision", 1)),
                     )
                 )
-            except (KeyError, ValueError, TypeError):
-                continue
+            except (KeyError, ValueError, TypeError) as error:
+                raise ValueError("Unreadable Vault entry. The catalog has been left intact.") from error
         return entries
 
     def _save_unlocked(self, entries: list[VaultEntry]) -> None:
         _atomic_write_json(self.index_path, [asdict(e) for e in entries])
 
     def list_entries(self) -> list[VaultEntry]:
-        with self._lock:
+        with self.catalog():
             return self._load_unlocked()
 
+    @contextmanager
+    def index_snapshot(self) -> Iterator[list[VaultEntry]]:
+        with self.catalog():
+            yield self._load_unlocked()
+
     def get(self, entry_id: str) -> Optional[VaultEntry]:
-        with self._lock:
+        with self.catalog():
             for e in self._load_unlocked():
                 if e.id == entry_id:
                     return e
@@ -526,8 +710,20 @@ class LocalVaultStore:
             tags=list(tags) if tags else [],
             provider_id=provider_id,
         )
-        with self._lock:
+        with self.catalog():
             entries = self._load_unlocked()
+            for index, current in enumerate(entries):
+                if current.file_path == entry.file_path and digest and current.sha256 == digest:
+                    # A concurrent Vault refresh may have indexed the newly created file first.
+                    updated = replace(current, app_name=entry.app_name or current.app_name,
+                                      ocr_text=entry.ocr_text or current.ocr_text, kind=entry.kind,
+                                      tags=list(dict.fromkeys(current.tags + entry.tags)))
+                    if updated != current:
+                        updated.revision += 1
+                        self._invalidate(current.id)
+                        entries[index] = updated
+                        self._save_unlocked(entries)
+                    return updated
             entries.insert(0, entry)
             self._save_unlocked(entries)
         return entry
@@ -537,11 +733,11 @@ class LocalVaultStore:
         if not self.vault_dir.exists():
             return 0
         added = 0
-        with self._lock:
+        with self.catalog():
             entries = self._load_unlocked()
-            known_paths = {e.file_path for e in entries}
+            known_paths = {e.file_path for e in entries} | self._ignored()
             for child in sorted(self.vault_dir.iterdir(), key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True):
-                if not child.is_file():
+                if child.is_symlink() or not child.is_file():
                     continue
                 ext = child.suffix.lower()
                 if ext not in IMAGE_EXTENSIONS and ext not in VIDEO_EXTENSIONS:
@@ -574,25 +770,22 @@ class LocalVaultStore:
         media_type: str = "all",
         provider: str = "",
     ) -> list[VaultEntry]:
-        q = query.strip().lower()
         t = media_type.strip().lower()
         p = provider.strip().lower()
         results: list[VaultEntry] = []
         for entry in self.list_entries():
-            if t and t != "all" and entry.kind.lower() != t:
+            if (t == "kept" and not entry.is_kept) or (t not in ("", "all", "kept") and entry.kind.lower() != t):
                 continue
             if p and entry.provider_id.lower() != p:
                 continue
-            if q:
-                hay = " ".join([entry.file_name, entry.app_name, entry.ocr_text, " ".join(entry.tags)]).lower()
-                if q not in hay:
-                    continue
+            if query.strip() and not match_evidence(entry, query):
+                continue
             results.append(entry)
         return results
 
     def add_tags(self, entry_id: str, new_tags: list[str]) -> Optional[VaultEntry]:
         cleaned = [t.strip() for t in new_tags if t.strip()]
-        with self._lock:
+        with self.catalog():
             entries = self._load_unlocked()
             for entry in entries:
                 if entry.id == entry_id:
@@ -601,23 +794,25 @@ class LocalVaultStore:
                         if tag not in existing:
                             entry.tags.append(tag)
                             existing.add(tag)
+                    entry.revision += 1
                     self._save_unlocked(entries)
                     return entry
             return None
 
     def set_remote_link(self, entry_id: str, provider_id: str, link: Optional[str]) -> Optional[VaultEntry]:
-        with self._lock:
+        with self.catalog():
             entries = self._load_unlocked()
             for entry in entries:
                 if entry.id == entry_id:
                     entry.provider_id = provider_id
                     entry.remote_link = link
+                    entry.revision += 1
                     self._save_unlocked(entries)
                     return entry
             return None
 
-    def remove_entry(self, entry_id: str, delete_file: bool = True) -> bool:
-        with self._lock:
+    def remove_entry(self, entry_id: str, delete_file: bool = False, *, revision: Optional[int] = None) -> bool:
+        with self.catalog():
             entries = self._load_unlocked()
             target: Optional[VaultEntry] = None
             remaining: list[VaultEntry] = []
@@ -628,15 +823,23 @@ class LocalVaultStore:
                     remaining.append(e)
             if target is None:
                 return False
+            if revision is not None and target.revision != revision:
+                raise ValueError("Capture changed. Review it again before removing it.")
             if delete_file:
                 p = Path(target.file_path)
+                if not is_owned_file(target.file_path, self.vault_dir) or target.is_kept or any(e.file_path == target.file_path for e in remaining):
+                    raise PermissionError("This capture is linked, kept or shared. Remove the Vault entry only.")
                 if p.exists():
-                    if shutil.which("gio") is not None:
-                        res = subprocess.run(["gio", "trash", str(p)], capture_output=True, text=True, check=False)
-                        if res.returncode != 0 and p.exists():
-                            p.unlink(missing_ok=True)
-                    else:
-                        p.unlink(missing_ok=True)
+                    if not p.is_file() or shutil.which("gio") is None:
+                        raise OSError("Trash is unavailable. The capture was kept.")
+                    if not target.sha256 or _sha256_file(p) != target.sha256:
+                        raise PermissionError("The file changed. It was kept on disk.")
+                    result = subprocess.run(["gio", "trash", str(p)], capture_output=True, text=True, check=False)
+                    if result.returncode != 0 or p.exists():
+                        raise OSError("Moving to Trash failed. The Vault entry was kept.")
+            else:
+                _atomic_write_json(self._ignored_path, sorted(self._ignored() | {target.file_path}))
+            self._invalidate(entry_id)
             self._save_unlocked(remaining)
             return True
 
@@ -1455,22 +1658,37 @@ def trim_video_silence(
     return True, f"Trimmed {output_path.name} ({format_bytes(output_path.stat().st_size)})"
 
 
-def group_vault_sessions(entries: list[VaultEntry]) -> list[dict[str, Any]]:
-    grouped: dict[str, list[VaultEntry]] = {}
-    for entry in entries:
-        app = entry.app_name.strip() or "General"
-        grouped.setdefault(app, []).append(entry)
-    sessions: list[dict[str, Any]] = []
-    for app, items in sorted(grouped.items(), key=lambda kv: len(kv[1]), reverse=True):
-        sessions.append(
-            {
-                "app": app,
-                "count": len(items),
-                "total_bytes": sum(i.byte_count for i in items),
-                "entry_ids": [i.id for i in items],
-            }
-        )
-    return sessions
+class VaultSession(TypedDict):
+    app: str
+    count: int
+    total_bytes: int
+    entry_ids: list[str]
+
+
+def group_vault_sessions(entries: list[VaultEntry]) -> list[VaultSession]:
+    grouped: list[VaultSession] = []
+    current: dict[tuple[bool, str], tuple[datetime, VaultSession]] = {}
+    timed: list[tuple[datetime, VaultEntry]] = []
+    for e in entries:
+        try:
+            created = datetime.fromisoformat(e.created_at_iso.replace("Z", "+00:00")).astimezone(timezone.utc)
+        except ValueError:
+            created = datetime.min.replace(tzinfo=timezone.utc)
+        timed.append((created, e))
+    for at, e in sorted(timed, key=lambda row: row[0], reverse=True):
+        label = e.session_name or e.app_name.strip() or "General"
+        key = (bool(e.session_name), label)
+        last = current.get(key)
+        if last is None or (not e.session_name and last[0] - at > timedelta(minutes=30)):
+            group = VaultSession(app=label, count=0, total_bytes=0, entry_ids=[])
+            grouped.append(group)
+        else:
+            group = last[1]
+        group["entry_ids"].append(e.id)
+        group["count"] += 1
+        group["total_bytes"] += e.byte_count
+        current[key] = (at, group)
+    return grouped
 
 
 def diff_vault_entries(left: VaultEntry, right: VaultEntry) -> dict[str, Any]:

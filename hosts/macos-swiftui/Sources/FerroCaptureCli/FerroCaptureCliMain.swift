@@ -70,7 +70,7 @@ public struct FerroCaptureCliArgs: Sendable, Equatable {
             let expanded = (raw as NSString).expandingTildeInPath
             return URL(fileURLWithPath: expanded, isDirectory: true)
         }
-        return StorageProviderCatalog.defaultStateDirectory()
+        return LocalVaultStore.resolvedRoot()
     }
 }
 

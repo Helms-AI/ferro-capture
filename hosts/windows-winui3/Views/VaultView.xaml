@@ -2,59 +2,108 @@
     x:Class="FerroCapture.Windows.Views.VaultView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <ScrollViewer Padding="24">
-        <StackPanel Spacing="16" MaxWidth="1120">
-            <Grid ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBox Grid.Column="0" x:Name="SearchBox" PlaceholderText="Search captures…"
-                         TextChanged="OnSearchChanged"/>
-                <ComboBox Grid.Column="1" x:Name="KindFilter" SelectedIndex="0"
-                          SelectionChanged="OnFilterChanged" MinWidth="130">
-                    <ComboBoxItem Content="All"/>
-                    <ComboBoxItem Content="image"/>
-                    <ComboBoxItem Content="video"/>
-                    <ComboBoxItem Content="ocr"/>
-                </ComboBox>
-                <Button Grid.Column="2" Content="New Capture" Click="OnNewCaptureClick"
-                        Background="{ThemeResource FerroBgElevated}"
-                        Foreground="{ThemeResource FerroTextPrimary}"
-                        BorderBrush="{ThemeResource FerroBorderSubtle}" CornerRadius="4"/>
-            </Grid>
-
-            <Border Background="{ThemeResource FerroBgSurface}"
-                    BorderBrush="{ThemeResource FerroBorderSubtle}"
-                    BorderThickness="1" CornerRadius="8" Padding="20">
-                <StackPanel Spacing="10">
-                    <TextBlock x:Name="VaultEmptyText"
-                               Text="Your vault is empty. Capture a screen or record a clip to populate it."
-                               FontSize="12.5" Foreground="{ThemeResource FerroTextMuted}"/>
-                    <ListView x:Name="VaultList" SelectionMode="None" Visibility="Collapsed"
-                              ItemClick="OnVaultItemClick" IsItemClickEnabled="True">
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Padding="0,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Spacing="2">
-                                        <TextBlock Text="{Binding FileName}" FontSize="13" FontWeight="Medium"
-                                                   Foreground="{ThemeResource FerroTextPrimary}"/>
-                                        <TextBlock Text="{Binding FilePath}" FontSize="11"
-                                                   Foreground="{ThemeResource FerroTextMuted}"/>
-                                    </StackPanel>
-                                    <TextBlock Grid.Column="1" Text="{Binding Kind}" FontSize="11.5"
-                                               Foreground="{ThemeResource FerroTextSecondary}" VerticalAlignment="Center"/>
-                                </Grid>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
+    <Grid Padding="20" RowSpacing="10" SizeChanged="OnLayoutChanged">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid ColumnSpacing="12" x:Name="Workspace">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="Dock" Width="0"/>
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="Library" RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox Header="Search" x:Name="SearchBox" PlaceholderText="Title, app, session or screen text"
+                             TextChanged="OnSearchChanged"/>
+                    <ComboBox Header="Show" Grid.Column="1" x:Name="KindFilter" SelectedIndex="0"
+                              SelectionChanged="OnFilterChanged" MinWidth="125">
+                        <ComboBoxItem Content="All captures" Tag="all"/>
+                        <ComboBoxItem Content="Kept" Tag="kept"/>
+                        <ComboBoxItem Content="Images" Tag="image"/>
+                        <ComboBoxItem Content="Recordings" Tag="video"/>
+                        <ComboBoxItem Content="Animations" Tag="gif"/>
+                        <ComboBoxItem Content="Text captures" Tag="ocr"/>
+                    </ComboBox>
+                    <Button Grid.Column="2" Content="Refresh" Click="OnRefresh" VerticalAlignment="Bottom"/>
+                </Grid>
+                <StackPanel Grid.Row="1" Spacing="8" x:Name="Empty" VerticalAlignment="Center">
+                    <TextBlock x:Name="EmptyMessage" TextWrapping="Wrap"/>
+                    <Button x:Name="ClearFilters" Content="Clear filters" Click="OnClearFilters"/>
                 </StackPanel>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+                <ListView Grid.Row="1" x:Name="VaultList" SelectionMode="Multiple"
+                          SelectionChanged="OnSelectionChanged">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Padding="0,8" Spacing="3">
+                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding Detail}" Foreground="{ThemeResource FerroTextSecondary}"
+                                           FontSize="12" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10">
+                    <TextBlock x:Name="ResultCount" VerticalAlignment="Center"/>
+                    <Button x:Name="Review" Content="Review selection" Click="OnReview"/>
+                </StackPanel>
+            </Grid>
+            <ScrollViewer x:Name="Inspector" Grid.Column="1" Visibility="Collapsed">
+                <StackPanel Spacing="12" Padding="12,0,16,16">
+                    <Button x:Name="Back" Content="Back to captures" Click="OnBack"/>
+                    <TextBlock x:Name="SelectionTitle" TextWrapping="Wrap" FontSize="17" FontWeight="SemiBold"/>
+                    <StackPanel x:Name="Pictures" Spacing="8"/>
+                    <StackPanel x:Name="SingleItem" Spacing="10">
+                        <TextBlock x:Name="FileLabel" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Edit" x:Name="Edit" Click="OnEdit"/>
+                            <Button Content="Read text" x:Name="ReadText" Click="OnReadText"/>
+                            <Button Content="Remove from Vault…" Click="OnRemove"/>
+                        </StackPanel>
+                        <TextBlock x:Name="ScreenText" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                        <TextBox x:Name="DisplayTitle" Header="Title" PlaceholderText="Describe this capture" MaxLength="160"/>
+                        <TextBox x:Name="Session" Header="Session" PlaceholderText="Group related captures" MaxLength="80"/>
+                        <TextBox x:Name="Notes" Header="Notes" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="128"/>
+                        <CheckBox x:Name="Kept" Content="Keep during cleanup"/>
+                        <Button Content="Save details" Click="OnSave"/>
+                    </StackPanel>
+                    <TextBlock Text="Agent brief" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="BriefText" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
+                    <StackPanel x:Name="BriefActions" Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Copy brief" Click="OnCopy"/>
+                            <Button Content="Save Markdown" Click="OnExport"/>
+                        </StackPanel>
+                        <Button Content="Review in AI Studio" Click="OnAiStudio"/>
+                        <TextBlock Text="Allow local MCP clients to read the brief for 30 minutes. This replaces any previous selection. Files stay private."
+                                   TextWrapping="Wrap" Foreground="{ThemeResource FerroTextSecondary}"/>
+                        <Button Content="Share selection with MCP" Click="OnGrant"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+        <Grid Grid.Row="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="Notice" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            <Button x:Name="Revoke" Grid.Column="1" Content="Revoke MCP access" Click="OnRevoke" Visibility="Collapsed"/>
+        </Grid>
+    </Grid>
 </UserControl>

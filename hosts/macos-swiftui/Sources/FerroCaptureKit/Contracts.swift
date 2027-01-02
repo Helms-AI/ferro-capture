@@ -17,55 +17,35 @@ public enum CaptureMode: String, Codable, Sendable, CaseIterable, Identifiable {
 
     public var title: String {
         switch self {
-        case .region: return "Region Capture"
-        case .window: return "Smart Window"
-        case .display: return "Fullscreen / Display"
-        case .scroll2d: return "Scrolling 2D Capture"
-        case .video4k: return "Video 4K 60fps"
-        case .gifWebp: return "GIF / Animated WebP"
-        case .replaySave: return "Rolling Replay Buffer"
-        case .ocrDirect: return "Direct OCR & QR"
-        case .rulerEyedropper: return "Ruler & Eyedropper"
+        case .region: return "Area"
+        case .window: return "Window"
+        case .display: return "Whole screen"
+        case .scroll2d: return "Long page"
+        case .video4k: return "Screen recording"
+        case .gifWebp: return "GIF"
+        case .replaySave: return "Replay"
+        case .ocrDirect: return "Copy text"
+        case .rulerEyedropper: return "Measure and pick a color"
         }
     }
 
-    public var categoryTag: String {
+    /// What happens when someone presses the card now.
+    /// - Parameters:
+    ///   - countdown: The seconds before a picture of the whole screen.
+    ///   - replay: The seconds that are being kept, or 0 when replay is off.
+    ///   - preferred: The seconds that replay keeps once it is on.
+    public func detail(countdown: Int, replay: Int, preferred: Int = 60) -> String {
         switch self {
-        case .region, .window, .display: return "Still"
-        case .scroll2d: return "Stitch"
-        case .video4k: return "Video"
-        case .gifWebp: return "Motion"
-        case .replaySave: return "Buffer"
-        case .ocrDirect: return "Offline"
-        case .rulerEyedropper: return "Tool"
-        }
-    }
-
-    public var detail: String {
-        switch self {
-        case .region: return "Free area selection with 8× pixel loupe, live coordinate HUD, and smart edge snapping."
-        case .window: return "Auto-detect windows or UI controls with optional shadow preservation and alpha."
-        case .display: return "Active monitor or all displays with optional desktop-icon auto-hide."
-        case .scroll2d: return "Auto-scroll or manually stitch vertical, horizontal, and panoramic pages."
-        case .video4k: return "Hardware VideoToolbox recording with separate system/mic tracks and cursor telemetry."
-        case .gifWebp: return "Smart palette quantization with GitHub (10 MB), Discord, and Slack presets."
-        case .replaySave: return "OBS-style ring buffer keeping the last 60s ready to save retroactively."
-        case .ocrDirect: return "Extract text or decode QR/barcodes directly to clipboard using Apple Vision."
-        case .rulerEyedropper: return "Measure pixel distances and copy HEX, RGB, HSL, or OKLCH color values."
-        }
-    }
-
-    public var formatHint: String {
-        switch self {
-        case .region: return "PNG / WebP"
-        case .window: return "Alpha OK"
-        case .display: return "Retina 2×"
-        case .scroll2d: return "Vertical / 2D"
-        case .video4k: return "H.264 / HEVC"
-        case .gifWebp: return "GIF / WebP"
-        case .replaySave: return "60s active"
-        case .ocrDirect: return "0 network"
-        case .rulerEyedropper: return "OKLCH ready"
+        case .region: return "Drag over a part of the screen."
+        case .window: return "Click the window you want."
+        case .display: return countdown > 0 ? "Takes the picture after \(countdown) seconds." : "Takes the picture at once."
+        case .scroll2d: return "Joins a page that scrolls into one picture."
+        case .video4k: return "Opens the recorder."
+        case .gifWebp: return "Records an area for 3 seconds."
+        case .replaySave:
+            return replay > 0 ? "On. Press to save the last \(replay) seconds." : "Off. Press to keep the last \(preferred) seconds from now on."
+        case .ocrDirect: return "Drag over text or a QR code to copy it."
+        case .rulerEyedropper: return "Shows distances in pixels, and copies a color as HEX."
         }
     }
 
@@ -346,6 +326,15 @@ public enum HotkeyCategory: String, Codable, Sendable, CaseIterable {
     case video = "Video & Replay"
     case tools = "Tools, OCR & Pins"
     case app = "App, Vault & Pipelines"
+
+    public var title: String {
+        switch self {
+        case .still: return "Pictures"
+        case .video: return "Recording and replay"
+        case .tools: return "Tools"
+        case .app: return "App"
+        }
+    }
 }
 
 public enum HotkeyPreset: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -415,32 +404,32 @@ public enum HotkeyAction: String, Codable, Sendable, CaseIterable, Identifiable 
 
     public var title: String {
         switch self {
-        case .captureRegion: return "Capture Region"
-        case .captureRegionImage: return "Capture Region Image"
-        case .captureWindow: return "Smart Window"
-        case .captureDisplay: return "Fullscreen / Display"
-        case .captureScroll: return "Scrolling 2D Capture"
-        case .repeatLastRegion: return "Repeat Last Region"
-        case .selfTimerCapture: return "Self-Timer Capture"
-        case .recordVideo: return "Record Video 4K"
-        case .recordRegionVideo: return "Record Region Video"
-        case .recordGif: return "Record GIF / WebP"
-        case .saveReplay: return "Save Rolling Replay"
-        case .pauseResumeRecord: return "Pause / Resume Recording"
-        case .presenterDraw: return "Presenter Draw & Laser"
-        case .toggleMic: return "Toggle Microphone"
-        case .askAiRegion: return "Ask AI About Region"
-        case .askAiReplay: return "Ask AI About Last 30s"
-        case .grabTextOcr: return "Grab Text (Offline OCR)"
-        case .decodeQr: return "Decode QR / Barcode"
-        case .pinClipboard: return "Pin Clipboard to Screen"
-        case .rulerColorPicker: return "Ruler & Color Picker"
-        case .hideDesktopIcons: return "Hide Desktop Icons"
+        case .captureRegion: return "Area"
+        case .captureRegionImage: return "Area, picture at once"
+        case .captureWindow: return "Window"
+        case .captureDisplay: return "Whole screen"
+        case .captureScroll: return "Long page"
+        case .repeatLastRegion: return "Last area again"
+        case .selfTimerCapture: return "Picture after a delay"
+        case .recordVideo: return "Screen recording"
+        case .recordRegionVideo: return "Record an area"
+        case .recordGif: return "GIF"
+        case .saveReplay: return "Save replay"
+        case .pauseResumeRecord: return "Pause or resume recording"
+        case .presenterDraw: return "Draw on the screen"
+        case .toggleMic: return "Microphone on or off"
+        case .askAiRegion: return "Ask AI about an area"
+        case .askAiReplay: return "Ask AI about the last 30 seconds"
+        case .grabTextOcr: return "Copy text"
+        case .decodeQr: return "Read a QR code or barcode"
+        case .pinClipboard: return "Pin the clipboard to the screen"
+        case .rulerColorPicker: return "Measure and pick a color"
+        case .hideDesktopIcons: return "Hide desktop icons"
         case .openMainApp: return "Open FerroCapture"
-        case .openVault: return "Open Local Vault"
-        case .quickUploadLast: return "Quick-Upload Last Capture"
-        case .runPipelineSafeShare: return "Pipeline: Share Safe Capture"
-        case .openSettings: return "Open Preferences"
+        case .openVault: return "Open Vault"
+        case .quickUploadLast: return "Upload the last capture"
+        case .runPipelineSafeShare: return "Run Share Safe Capture"
+        case .openSettings: return "Open Settings"
         }
     }
 }
@@ -591,6 +580,18 @@ public struct PiiRedactionResult: Codable, Sendable, Equatable {
 
 // MARK: - Local Vault & Pipelines
 
+public struct VaultTranscriptCue: Codable, Sendable, Equatable {
+    public let startSec: Double
+    public let endSec: Double
+    public let text: String
+
+    public init(startSec: Double, endSec: Double, text: String) {
+        self.startSec = startSec
+        self.endSec = endSec
+        self.text = text
+    }
+}
+
 public struct VaultEntry: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public let fileName: String
@@ -605,6 +606,26 @@ public struct VaultEntry: Codable, Sendable, Identifiable, Equatable {
     public var uploadStatus: String
     public var tags: [String]
     public let createdAtISO: String
+    public var displayTitle: String?
+    public var notes: String
+    public var isKept: Bool
+    public var sessionName: String?
+    public var revision: Int
+    public var transcript: [VaultTranscriptCue]
+    public var durationSec: Double?
+    public var shareLink: String?
+    public var isLinked: Bool
+    public var windowTitle: String
+
+    public var title: String { displayTitle ?? fileName }
+
+    public var hasVerifiedUpload: Bool {
+        providerId != .local && uploadStatus.caseInsensitiveCompare("Uploaded") == .orderedSame
+    }
+
+    var searchableText: String {
+        ([displayTitle ?? "", notes, sessionName ?? "", ocrText] + transcript.map(\.text)).joined(separator: "\n")
+    }
 
     public init(
         id: String,
@@ -619,7 +640,17 @@ public struct VaultEntry: Codable, Sendable, Identifiable, Equatable {
         providerId: StorageProviderId,
         uploadStatus: String = "Local Only",
         tags: [String] = [],
-        createdAtISO: String
+        createdAtISO: String,
+        displayTitle: String? = nil,
+        notes: String = "",
+        isKept: Bool = false,
+        sessionName: String? = nil,
+        revision: Int = 1,
+        transcript: [VaultTranscriptCue] = [],
+        durationSec: Double? = nil,
+        shareLink: String? = nil,
+        isLinked: Bool = false,
+        windowTitle: String = ""
     ) {
         self.id = id
         self.fileName = fileName
@@ -634,6 +665,45 @@ public struct VaultEntry: Codable, Sendable, Identifiable, Equatable {
         self.uploadStatus = uploadStatus
         self.tags = tags
         self.createdAtISO = createdAtISO
+        self.displayTitle = displayTitle
+        self.notes = notes
+        self.isKept = isKept
+        self.sessionName = sessionName
+        self.revision = revision
+        self.transcript = transcript
+        self.durationSec = durationSec
+        self.shareLink = shareLink
+        self.isLinked = isLinked
+        self.windowTitle = windowTitle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            fileName: try c.decode(String.self, forKey: .fileName),
+            filePath: try c.decodeIfPresent(String.self, forKey: .filePath),
+            mediaType: try c.decode(MediaType.self, forKey: .mediaType),
+            width: try c.decode(Int.self, forKey: .width),
+            height: try c.decode(Int.self, forKey: .height),
+            byteCount: try c.decode(Int.self, forKey: .byteCount),
+            appName: try c.decode(String.self, forKey: .appName),
+            ocrText: try c.decode(String.self, forKey: .ocrText),
+            providerId: try c.decode(StorageProviderId.self, forKey: .providerId),
+            uploadStatus: try c.decode(String.self, forKey: .uploadStatus),
+            tags: try c.decode([String].self, forKey: .tags),
+            createdAtISO: try c.decode(String.self, forKey: .createdAtISO),
+            displayTitle: try c.decodeIfPresent(String.self, forKey: .displayTitle),
+            notes: try c.decodeIfPresent(String.self, forKey: .notes) ?? "",
+            isKept: try c.decodeIfPresent(Bool.self, forKey: .isKept) ?? false,
+            sessionName: try c.decodeIfPresent(String.self, forKey: .sessionName),
+            revision: try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1,
+            transcript: try c.decodeIfPresent([VaultTranscriptCue].self, forKey: .transcript) ?? [],
+            durationSec: try c.decodeIfPresent(Double.self, forKey: .durationSec),
+            shareLink: try c.decodeIfPresent(String.self, forKey: .shareLink),
+            isLinked: try c.decodeIfPresent(Bool.self, forKey: .isLinked) ?? false,
+            windowTitle: try c.decodeIfPresent(String.self, forKey: .windowTitle) ?? ""
+        )
     }
 }
 
@@ -660,6 +730,10 @@ public struct PipelineDefinition: Codable, Sendable, Identifiable, Equatable {
         self.shortcut = shortcut
         self.destinationProviderId = destinationProviderId
     }
+
+    public var uploads: Bool { steps.contains { PipelineStepCatalog.kind(of: $0) == .upload } }
+    /// The steps for a picture that exists already, so without taking another one.
+    public var stepsAfterCapture: [String] { steps.filter { PipelineStepCatalog.kind(of: $0) != .capture } }
 
     public static let defaultPipelines: [PipelineDefinition] = [
         PipelineDefinition(

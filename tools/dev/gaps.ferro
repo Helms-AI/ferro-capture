@@ -21,17 +21,6 @@ priv fn gate(mut g: GapReport, id: str, ok: bool, reason: str) {
     say("FAIL [${id}]: ${reason}")
 }
 
-// CI checks out one commit, so it cannot prove ancestry. Everywhere else main must be merged in.
-priv fn develop_is_synced(r: str) -> bool {
-    let git: str = "git -C ${q(r)}"
-    let has_branch: bool = sh_quiet("${git} rev-parse --verify --quiet develop || ${git} rev-parse --verify --quiet origin/develop")
-    if has_branch && sh_quiet("${git} merge-base --is-ancestor origin/main HEAD") { return true }
-    if env("GITHUB_ACTIONS") != "true" || output("${git} rev-parse --is-shallow-repository") != "true" { return false }
-    let base_ref: str = env("GITHUB_BASE_REF")
-    let base: str = if base_ref.len() > 0u64 { base_ref } else { env("GITHUB_REF_NAME") }
-    base == "develop" || base == "main"
-}
-
 priv fn thumbnail_loads_synchronously(r: str) -> bool {
     let text: str = read(join(r, app("ScreensMain.swift")))
     let start: u64 = index_from(text, "func vaultThumbnail", 0u64)
@@ -40,10 +29,8 @@ priv fn thumbnail_loads_synchronously(r: str) -> bool {
 }
 
 priv fn gates_a(r: str, mut g: GapReport) {
-    gate(mut g, "ci-ratchet-wired", source_has(r, ".github/workflows/ferro.yml", "ferro-capture-dev check gaps"),
-        ".github/workflows/ferro.yml does not run ferro-capture-dev check gaps")
-    gate(mut g, "git-develop-synced", develop_is_synced(r),
-        "develop/origin/develop branch missing or origin/main is not an ancestor of HEAD")
+    gate(mut g, "ci-ratchet-wired", source_has(r, "ferro.product.json", "ferro-capture-dev ci") && source_has(r, "tools/dev/main.ferro", "gaps_within_ceiling(root)"),
+        "ferro.product.json does not run ferro-capture-dev ci, or that command no longer checks the gaps")
     gate(mut g, "settings-persistence-store", source_has(r, kit(""), "class AppSettingsStore|struct AppSettingsStore")
         && source_has(r, app("FerroCoreBridge.swift"), "AppSettingsStore"),
         "AppSettingsStore missing in FerroCaptureKit or not wired in FerroCoreBridge.swift")
@@ -67,9 +54,9 @@ priv fn gates_a(r: str, mut g: GapReport) {
         "OAuthLoopbackServer lacks preferredPort or OAuthPkceOrchestrator lacks optional clientSecret")
     gate(mut g, "oauth-real-account-identity", !source_has(r, kit("StorageProviders.swift"), "accountLabel: \"Connected via PKCE\""),
         "StorageProviders.swift still hardcodes accountLabel: \"Connected via PKCE\"")
-    gate(mut g, "storage-default-provider-ui", source_has(r, app("ScreensSettings.swift"), "Set Default")
+    gate(mut g, "storage-default-provider-ui", source_has(r, app("ScreensSettings.swift"), "Make default")
         && exists(join(r, "docs/OAUTH_APP_REGISTRATION.md")),
-        "ScreensSettings.swift missing 'Set Default' action or docs/OAUTH_APP_REGISTRATION.md missing")
+        "ScreensSettings.swift missing 'Make default' action or docs/OAUTH_APP_REGISTRATION.md missing")
     gate(mut g, "onedrive-chunked-upload", source_has(r, kit("StorageProviders.swift"), "createUploadSession"),
         "OneDrive createUploadSession chunked upload missing in StorageProviders.swift")
     gate(mut g, "dropbox-box-share-links", source_has(r, kit("StorageProviders.swift"), "create_shared_link_with_settings")
@@ -78,15 +65,15 @@ priv fn gates_a(r: str, mut g: GapReport) {
     gate(mut g, "gdrive-nextcloud-folders-and-ocs", source_has(r, kit("StorageProviders.swift"), "MKCOL")
         && source_has(r, kit("StorageProviders.swift"), "files_sharing/api/v1/shares"),
         "Nextcloud MKCOL folder creation or OCS files_sharing/api/v1/shares missing in StorageProviders.swift")
-    gate(mut g, "direct-ocr-qr-overlay", !source_has(r, app("ScreensMain.swift"), "case .ocrDirect:*navigate(\"ai_studio\")"),
-        "ScreensMain.swift still routes .ocrDirect to ai_studio instead of direct OCR/QR capture")
-    gate(mut g, "ruler-eyedropper-overlay", !source_has(r, app("ScreensMain.swift"), "case .rulerEyedropper:*sampleEyedropperColor"),
-        "ScreensMain.swift still routes .rulerEyedropper to sampleEyedropperColor instead of openPixelRulerOverlay")
-    gate(mut g, "gif-card-live-capture", !source_has(r, app("ScreensMain.swift"), "case .video4k, .gifWebp:"),
-        "ScreensMain.swift still groups .gifWebp with .video4k navigating to studio_video")
+    gate(mut g, "direct-ocr-qr-overlay", !source_has(r, app("CaptureScreen.swift"), "case .ocrDirect:*navigate(\"ai_studio\")"),
+        "CaptureScreen.swift still routes .ocrDirect to ai_studio instead of direct OCR/QR capture")
+    gate(mut g, "ruler-eyedropper-overlay", !source_has(r, app("CaptureScreen.swift"), "case .rulerEyedropper:*sampleEyedropperColor"),
+        "CaptureScreen.swift still routes .rulerEyedropper to sampleEyedropperColor instead of openPixelRulerOverlay")
+    gate(mut g, "gif-card-live-capture", !source_has(r, app("CaptureScreen.swift"), "case .video4k, .gifWebp:"),
+        "CaptureScreen.swift still groups .gifWebp with .video4k navigating to studio_video")
     gate(mut g, "countdown-hud-and-replay-wire", source_has(r, app("OverlayWindows.swift"), "showCountdownOverlay|CountdownOverlay")
-        && source_has(r, app("ScreensMain.swift"), "setReplaySeconds"),
-        "Countdown HUD overlay missing in OverlayWindows.swift or Replay Ring not wired to setReplaySeconds in ScreensMain.swift")
+        && source_has(r, app("CaptureScreen.swift"), "setReplaySeconds"),
+        "Countdown HUD overlay missing in OverlayWindows.swift or Replay Ring not wired to setReplaySeconds in CaptureScreen.swift")
     gate(mut g, "studio-shadow-aspect-render", source_has(r, kit("ImageStudioEngine.swift"), "dropShadow")
         && source_has(r, kit("ImageStudioEngine.swift"), "aspectRatio"),
         "ImageStudioEngine.swift missing dropShadow/aspectRatio render support")
@@ -123,11 +110,11 @@ priv fn gates_b(r: str, mut g: GapReport) {
         && !source_has(r, app("FerroCoreBridge.swift"), "seedAuditEntries")
         && (source_has(r, app("ScreensMain.swift"), "removePipelineStep|deletePipelineStep|movePipelineStep") || source_has(r, app("FerroCoreBridge.swift"), "removePipelineStep|deletePipelineStep|movePipelineStep")),
         "ScreensMain.swift still has 'EIP Pipes & Filters' / lacks step editing or FerroCoreBridge.swift still has seedAuditEntries")
-    gate(mut g, "crossplatform-ci-jobs", source_has(r, "plugin/vendor.json", "ferro-capture-dev ci")
+    gate(mut g, "crossplatform-ci-jobs", source_has(r, "ferro.product.json", "ferro-capture-dev ci")
         && source_has(r, "tools/dev/suites.ferro", "unittest")
         && source_has(r, "tools/dev/suites.ferro", "swift test")
         && source_has(r, "tools/dev/windows.ferro", "dotnet test"),
-        "plugin/vendor.json does not run ferro-capture-dev ci, or that command no longer runs swift test, Linux unittest and dotnet test")
+        "ferro.product.json does not run ferro-capture-dev ci, or that command no longer runs swift test, Linux unittest and dotnet test")
     gate(mut g, "rules-and-zero-lock", exists(join(r, ".rules/completeness-invariants.md"))
         && sh_quiet("cd ${q(r)} && node .rules/sync.mjs --check"),
         ".rules/completeness-invariants.md missing or node .rules/sync.mjs --check failed")
@@ -154,8 +141,11 @@ priv fn gates_b(r: str, mut g: GapReport) {
         "Missing NSSpeechRecognitionUsageDescription, ensurePermissions gate, MacPermissionsSheetView, DraggableAppBundleChip, or CLI PERMISSION_SCREEN_RECORDING_REQUIRED")
     gate(mut g, "cli-no-screencapture-subprocess", !source_has(r, cli("CommandDispatcher.swift"), "runScreenCapture"),
         "CommandDispatcher.swift still invokes CaptureEngine.runScreenCapture")
-    gate(mut g, "live-privacy-wired-in-capture-engine", source_has(r, kit("CaptureEngine.swift"), "LivePrivacyEngine.shouldMaskWindow"),
-        "CaptureEngine.swift does not call LivePrivacyEngine.shouldMaskWindow")
+    gate(mut g, "live-privacy-wired-in-capture-engine", source_has(r, kit("CaptureEngine.swift"), "PrivacyPlan(content: content, rules: privacyRules")
+        && source_has(r, kit("VideoRecorderEngine.swift"), "keepPrivate(scStream, displayID: shield.displayID")
+        && source_has(r, kit("VideoRecorderEngine.swift"), "keepPrivate(scStream, displayID: display.displayID")
+        && source_has(r, kit("PrivacyPlan.swift"), "LivePrivacyEngine.hides("),
+        "Pictures, recordings or replay do not leave out what PrivacyPlan hides")
     gate(mut g, "plugin-wrapper-linux-x86_64", source_has(r, "plugin/runtime/ferro-capture", "ferro-capture-linux-x86_64"),
         "plugin/runtime/ferro-capture missing Linux x86_64 runtime dispatch")
     gate(mut g, "cli-settings-verbs-registered", source_has(r, cli("AiNativeHelp.swift"), "settings-get")

@@ -50,6 +50,7 @@ public struct SemanticEntryRecord: Codable, Sendable, Equatable {
     public let embedding: [Float]?
     public let createdAtISO: String
     public let indexedAtISO: String
+    public let revision: Int?
 
     public init(
         entryId: String,
@@ -62,7 +63,8 @@ public struct SemanticEntryRecord: Codable, Sendable, Equatable {
         featurePrintData: Data?,
         embedding: [Float]?,
         createdAtISO: String,
-        indexedAtISO: String
+        indexedAtISO: String,
+        revision: Int? = nil
     ) {
         self.entryId = entryId
         self.fileName = fileName
@@ -75,6 +77,7 @@ public struct SemanticEntryRecord: Codable, Sendable, Equatable {
         self.embedding = embedding
         self.createdAtISO = createdAtISO
         self.indexedAtISO = indexedAtISO
+        self.revision = revision
     }
 }
 
@@ -208,6 +211,31 @@ public final class SemanticVaultIndex: @unchecked Sendable {
         try Self.saveSnapshot(snapshot, to: indexFileURL)
     }
 
+    /// Reconcile one catalog snapshot, writing only once after a successful pass.
+    public func synchronize(entries: [VaultEntry]) throws {
+        let previous = lock.withLock { records }
+        var next: [String: SemanticEntryRecord] = [:]
+        for entry in entries {
+            try Task.checkCancellation()
+            if let record = previous[entry.id], record.revision == entry.revision {
+                next[entry.id] = record
+                continue
+            }
+            next[entry.id] = autoreleasepool {
+                let image = entry.mediaType == .image ? entry.filePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) } : nil
+                return Self.buildRecord(entry: entry, image: image, embedding: nil)
+            }
+        }
+        try Task.checkCancellation()
+        guard next != previous else { return }
+        let snapshot = next
+        try lock.withLock {
+            try Task.checkCancellation()
+            try Self.saveSnapshot(SemanticIndexSnapshot(schemaVersion: Self.currentSchemaVersion, records: snapshot), to: indexFileURL)
+            records = snapshot
+        }
+    }
+
     public func indexWithOptionalOllama(
         entry: VaultEntry,
         image: CGImage? = nil,
@@ -263,7 +291,8 @@ public final class SemanticVaultIndex: @unchecked Sendable {
 
         // Build document corpus statistics for BM25.
         let docs: [(VaultEntry, SemanticEntryRecord)] = entries.map { entry in
-            let rec = recordSnapshot[entry.id] ?? Self.buildRecord(entry: entry, image: nil, embedding: nil)
+            let valid = recordSnapshot[entry.id].flatMap { $0.revision == entry.revision ? $0 : nil }
+            let rec = valid ?? Self.buildRecord(entry: entry, image: nil, embedding: nil)
             return (entry, rec)
         }
 
@@ -643,7 +672,8 @@ public final class SemanticVaultIndex: @unchecked Sendable {
     // MARK: - Internal Helpers
 
     private static func combinedScrubbedText(for entry: VaultEntry) -> String {
-        let raw = [entry.fileName, entry.appName, entry.tags.joined(separator: " "), entry.ocrText]
+        let raw = [entry.fileName, entry.appName, entry.tags.joined(separator: " "), entry.ocrText, entry.notes,
+                   entry.displayTitle ?? "", entry.sessionName ?? "", entry.transcript.map(\.text).joined(separator: " ")]
             .joined(separator: " ")
         return PiiScanner.scan(text: raw).redactedText
     }
@@ -670,7 +700,8 @@ public final class SemanticVaultIndex: @unchecked Sendable {
             featurePrintData: fpData,
             embedding: embedding,
             createdAtISO: entry.createdAtISO,
-            indexedAtISO: nowISO
+            indexedAtISO: nowISO,
+            revision: entry.revision
         )
     }
 

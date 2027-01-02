@@ -77,3 +77,63 @@ test "every_output_is_one_line" {
         i = i + 1u64
     }
 }
+
+test "vault_reads_accept_a_list_of_sources" {
+    let one: str = "{\"sources\":[{\"id\":\"a\\\"b\",\"revision\":3},{\"revision\":1,\"id\":\"c\"}]}"
+    let sent: json.Document = json.parse(relay(call("vault_get", one), off()))
+    assert json.first(sent, "params.arguments.sources") == "[{\"id\":\"a\\\"b\",\"revision\":3},{\"id\":\"c\",\"revision\":1}]"
+    assert relay(call("ai_analyze", one), off()).byte(0u64) == 123u8
+}
+
+test "unclear_sources_are_refused" {
+    let bad: Vec<str> = "[]|{}|\"[]\"|[1]|[{}]|[{\"id\":\"a\"}]|[{\"revision\":1}]|[{\"id\":\"\",\"revision\":1}]|[{\"id\":1,\"revision\":1}]|[{\"id\":\"a\",\"revision\":\"1\"}]|[{\"id\":\"a\",\"revision\":0}]|[{\"id\":\"a\",\"revision\":1.5}]|[{\"id\":\"a\",\"revision\":true}]|[{\"id\":\"a\",\"revision\":1,\"path\":\"/x\"}]|[{\"id\":\"a\",\"id\":\"b\",\"revision\":1}]|[{\"id\":{\"x\":\"a\"},\"revision\":1}]|[{\"id\":\"a\",\"revision\":1},[]]".split("|")
+    let i: u64 = 0u64
+    while i < bad.len() {
+        assert contains_text(relay(call("vault_get", "{\"sources\":${bad[i]}}"), off()), "INVALID_ARGUMENT")
+        i = i + 1u64
+    }
+    let many: str = "{\"id\":\"a\",\"revision\":1}"
+    i = 0u64
+    while i < 20u64 { many.push(",{\"id\":\"a\",\"revision\":1}"); i = i + 1u64 }
+    assert contains_text(relay(call("vault_get", "{\"sources\":[${many}]}"), off()), "INVALID_ARGUMENT")
+    assert contains_text(relay(call("vault_get", "{\"sources\":[{\"id\":\"a\",\"revision\":1}],\"sources\":[{\"id\":\"b\",\"revision\":1}]}"), off()), "_ARGUMENT")
+    assert contains_text(relay(call("vault_search", "{\"sources\":[{\"id\":\"a\",\"revision\":1}]}"), off()), "_ARGUMENT")
+}
+
+test "suggested_edits_use_exact_types" {
+    let good: str = relay(call("vault_tag", "{\"id\":\"a\",\"revision\":2,\"propose\":true,\"tags\":[\"bug\",\"web page\"]}"), off())
+    let sent: json.Document = json.parse(good)
+    assert json.first(sent, "params.arguments.tags") == "bug,web page" && json.first(sent, "params.arguments.propose") == "true" && json.first(sent, "params.arguments.revision") == "2"
+    let bad: Vec<str> = "\"propose\":\"true\"|\"propose\":1|\"revision\":\"2\"|\"revision\":true|\"revision\":0|\"revision\":-1|\"revision\":1.5|\"tags\":\"bug\"|\"tags\":[]|\"tags\":[1]|\"tags\":[\"a,b\"]|\"tags\":[\"\"]|\"tags\":[[\"a\"]]|\"tags\":{\"0\":\"a\"}|\"tags\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"10\",\"11\"]".split("|")
+    let i: u64 = 0u64
+    while i < bad.len() {
+        assert contains_text(relay(call("vault_tag", "{\"id\":\"a\",${bad[i]}}"), off()), "INVALID_ARGUMENT")
+        i = i + 1u64
+    }
+}
+
+test "the_tool_list_describes_typed_vault_arguments" {
+    let d: json.Document = json.parse(slice_from(relay("{\"id\":1,\"method\":\"tools/list\"}", off()), 1u64))
+    let seen: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 45u64 {
+        let tool: str = json.first(d, "result.tools.${i}.name")
+        let schema: str = "result.tools.${i}.inputSchema"
+        if tool == "vault_get" {
+            assert json.first(d, "${schema}.properties.sources.type") == "array" && json.first(d, "${schema}.properties.sources.items.properties.revision.type") == "integer"
+            seen = seen + 1u64
+        }
+        if tool == "vault_tag" {
+            assert json.first(d, "${schema}.properties.tags.type") == "array" && json.first(d, "${schema}.properties.propose.type") == "boolean"
+            assert json.first(d, "${schema}.required.0") == "id" && json.first(d, "${schema}.properties.tags.items.type") == "string"
+            seen = seen + 1u64
+        }
+        // Agents can only preview cleanup, so the list offers no way to apply it.
+        if tool == "vault_dedupe" || tool == "vault_retention" {
+            assert json.first(d, "${schema}.properties.apply.type") == "" && contains_text(json.first(d, "result.tools.${i}.description"), "side_effects=read_only")
+            seen = seen + 1u64
+        }
+        i = i + 1u64
+    }
+    assert seen == 4u64
+}

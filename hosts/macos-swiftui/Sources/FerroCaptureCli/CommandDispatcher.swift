@@ -156,8 +156,9 @@ public final class CommandDispatcher: @unchecked Sendable {
         }
 
         let startedAt = Date()
+        let status: RecordingStatus
         do {
-            _ = try AsyncBridge.run { [recorder = self.recorder] in
+            status = try AsyncBridge.run { [recorder = self.recorder] in
                 try await recorder.startRecording(config: setup.config, outputURL: setup.outputURL)
             }
         } catch {
@@ -167,7 +168,7 @@ public final class CommandDispatcher: @unchecked Sendable {
 
         let control = RecordingSessionControl(
             pid: getpid(),
-            outputPath: setup.outputURL.path,
+            outputPath: status.outputPath ?? setup.outputURL.path,
             startedAtISO: FastTimestamp.iso8601UTC(startedAt),
             startedAtEpochSec: startedAt.timeIntervalSince1970,
             codec: setup.config.resolvedCodec.rawValue,
@@ -259,6 +260,7 @@ public final class CommandDispatcher: @unchecked Sendable {
     // MARK: - Command Routing
 
     private func execute(command cmd: String, args: [String: String], harness: String) -> CliEnvelope {
+        if let response = vaultRequest(command: cmd, args: args, mcp: harness != "CLI") { return response }
         switch cmd {
         case "status", "capture-status":
             struct StatusDTO: Codable {
@@ -274,9 +276,10 @@ public final class CommandDispatcher: @unchecked Sendable {
             let currentHotkeys = refreshHotkeys()
             let recording = currentRecordingStatus().isRecording
             let dto = StatusDTO(
-                version: "0.6.0",
+                version: BuildIdentity.version,
                 coreBinary: "ferro-capture-core",
-                vaultCount: vault.allEntries().count,
+                vaultCount: harness == "CLI" ? vault.allEntries().count
+                    : (try? VaultGrantStore(rootDirectory: vault.rootDirectory).current(catalog: vault)?.sources.count) ?? 0,
                 storageProvidersEnabled: StorageProviderCatalog.defaultProviders(isAppleOS: true).count,
                 hotkeyCount: currentHotkeys.bindings.count,
                 hotkeyConflicts: currentHotkeys.detectConflicts().count,
@@ -317,16 +320,9 @@ public final class CommandDispatcher: @unchecked Sendable {
             do {
                 let wid = arg(args, "window-id", "window_id").flatMap(Int.init)
                 let displayId = args["display"].flatMap(UInt32.init)
+                let source = CliStillSource.resolve(mode: mode, windowID: wid)
                 let finalized = try captureStillImageViaScreenCaptureKit(
-                    mode: mode,
-                    region: args["region"],
-                    windowId: wid,
-                    displayId: displayId,
-                    explicitOutputURL: requestedOut,
-                    appSlug: mode
-                )
-                let ocr = (try? CaptureEngine.extractText(fromImageURL: finalized.finalURL)) ?? ""
-                let cleanOcr = policyGuard.policy.autoRedactPii ? PiiScanner.scan(text: ocr).redactedText : ocr
+                    source: source, region: args["region"], displayId: displayId, explicitOutputURL: requestedOut)
                 let entry = try vault.recordEntry(
                     fileName: finalized.finalURL.lastPathComponent,
                     filePath: finalized.finalURL.path,
@@ -334,9 +330,10 @@ public final class CommandDispatcher: @unchecked Sendable {
                     width: finalized.width,
                     height: finalized.height,
                     byteCount: finalized.data.count,
-                    appName: "FerroCapture",
-                    ocrText: cleanOcr,
-                    providerId: .local
+                    appName: source.appName,
+                    ocrText: recognizedText(at: finalized.finalURL),
+                    providerId: .local,
+                    windowTitle: source.windowTitle
                 )
                 return CliEnvelope.success(command: cmd, encodable: entry)
             } catch {
@@ -397,10 +394,10 @@ public final class CommandDispatcher: @unchecked Sendable {
             return handleVideoReframe(cmd: cmd, args: args)
 
         case "settings-get":
-            return handleSettingsGet(cmd: cmd, args: args)
+            return handleSettingsGet(cmd: cmd, args: args, mcp: harness != "CLI")
 
         case "settings-set":
-            return handleSettingsSet(cmd: cmd, args: args)
+            return handleSettingsSet(cmd: cmd, args: args, mcp: harness != "CLI")
 
         case "vault-sessions":
             return CliEnvelope.success(command: cmd, encodable: VaultAnalyticsEngine.groupSessions(entries: vault.allEntries()))
@@ -487,7 +484,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             guard let csv = args["tags"] else { return missingArg(cmd: cmd, arg: "tags") }
             let tags = csv.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             do {
-                try vault.addTags(tags, toEntryId: id)
+                try vault.addTags(tags, toEntryId: id, expectedRevision: args["revision"].flatMap(Int.init))
                 guard let updated = vault.entry(withId: id) else {
                     return CliEnvelope.failure(command: cmd, error: CliErrorDetail(code: "NOT_FOUND", message: "Entry not found.", hint: "Check entry ID."))
                 }
@@ -499,7 +496,7 @@ public final class CommandDispatcher: @unchecked Sendable {
         case "vault-delete":
             guard let id = args["id"] else { return missingArg(cmd: cmd, arg: "id") }
             do {
-                let removed = try vault.removeEntry(withId: id)
+                let removed = try vault.removeEntry(withId: id, expectedRevision: args["revision"].flatMap(Int.init))
                 struct DelDTO: Codable { let id: String; let deleted: Bool }
                 return CliEnvelope.success(command: cmd, encodable: DelDTO(id: id, deleted: removed))
             } catch {
@@ -591,6 +588,11 @@ public final class CommandDispatcher: @unchecked Sendable {
 
     // MARK: - Studio Verbs (Scroll Stitch, Image Studio Export, Video Silence Trim)
 
+    private func recognizedText(at url: URL) -> String {
+        let text = (try? CaptureEngine.extractText(fromImageURL: url)) ?? ""
+        return policyGuard.policy.autoRedactPii ? PiiScanner.scan(text: text).redactedText : text
+    }
+
     private func handleScrollStitch(cmd: String, args: [String: String]) -> CliEnvelope {
         guard let pathsRaw = args["paths"], !pathsRaw.isEmpty else {
             return missingArg(cmd: cmd, arg: "paths")
@@ -628,12 +630,12 @@ public final class CommandDispatcher: @unchecked Sendable {
                 hint: "Ensure frames share compatible dimensions and color space."
             ))
         }
-        let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
+        let requestedURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
             LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "stitch", ext: "png")
         )
         do {
-            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoded.data.write(to: outURL, options: .atomic)
+            let outURL = try LocalVaultStore.saveUnique(encoded.data, fileName: requestedURL.lastPathComponent,
+                                                         in: requestedURL.deletingLastPathComponent())
             let entry = try? vault.recordEntry(
                 fileName: outURL.lastPathComponent,
                 filePath: outURL.path,
@@ -642,7 +644,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                 height: result.image.height,
                 byteCount: encoded.data.count,
                 appName: "FerroCapture",
-                ocrText: "Stitched \(result.frameCount) \(direction.rawValue) frames",
+                ocrText: recognizedText(at: outURL),
                 providerId: .local,
                 tags: ["stitch", direction.rawValue]
             )
@@ -704,20 +706,20 @@ public final class CommandDispatcher: @unchecked Sendable {
     private func captureLiveComparisonImage(region: String?, displayId: UInt32?) throws -> CGImage {
         let settings = settingsStore.load()
         let includeCursor = settings.includeCursorInStillCapture
-        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
+        let privacyRules = settings.livePrivacyRules
         return try AsyncBridge.run {
             if let rawRegion = region, !rawRegion.isEmpty {
                 let rect = try Self.parseRegionRect(rawRegion)
                 return try await CaptureEngine.captureRegionImage(
                     rect: rect,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: excludedIDs
+                    privacyRules: privacyRules
                 )
             }
             return try await CaptureEngine.captureDisplaySnapshot(
                 displayID: displayId,
                 includeCursor: includeCursor,
-                excludedWindowNumbers: excludedIDs
+                privacyRules: privacyRules
             )
         }
     }
@@ -1042,12 +1044,12 @@ public final class CommandDispatcher: @unchecked Sendable {
             ))
         }
 
-        let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
+        let requestedURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
             LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "annotated", ext: encoded.fileExtension)
         )
         do {
-            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoded.data.write(to: outURL, options: .atomic)
+            let outURL = try LocalVaultStore.saveUnique(encoded.data, fileName: requestedURL.lastPathComponent,
+                                                         in: requestedURL.deletingLastPathComponent())
             let entry = try? vault.recordEntry(
                 fileName: outURL.lastPathComponent,
                 filePath: outURL.path,
@@ -1056,7 +1058,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                 height: rendered.height,
                 byteCount: encoded.data.count,
                 appName: "FerroCapture",
-                ocrText: "Annotated export (\(annotations.count) annotation(s))",
+                ocrText: recognizedText(at: outURL),
                 providerId: .local,
                 tags: ["annotated", encoded.fileExtension],
                 imageForHash: rendered
@@ -1099,14 +1101,11 @@ public final class CommandDispatcher: @unchecked Sendable {
         let limit = max(1, min(200, args["limit"].flatMap(Int.init) ?? 20))
         let entries = vault.allEntries()
         let semanticIndex = SemanticVaultIndex(stateDirectory: vault.rootDirectory)
-        var dirty = false
-        for entry in entries where semanticIndex.record(for: entry.id) == nil {
-            let img: CGImage? = (entry.mediaType == .image ? entry.filePath.flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) } : nil)
-            try? semanticIndex.index(entry: entry, image: img)
-            dirty = true
-        }
-        if dirty {
-            try? semanticIndex.save()
+        do {
+            try semanticIndex.synchronize(entries: entries)
+        } catch {
+            return .failure(command: cmd, error: CliErrorDetail(code: "INDEX_UPDATE_FAILED",
+                message: "Related search could not update.", hint: "Use vault-search for text results."))
         }
 
         let queryImg = args["image"].flatMap { ImageStudioRenderer.loadCGImage(fromPath: $0) }
@@ -1162,14 +1161,17 @@ public final class CommandDispatcher: @unchecked Sendable {
         ))
     }
 
-    private func handleVaultDedupe(cmd: String, args: [String: String]) -> CliEnvelope {
+    func handleVaultDedupe(cmd: String, args: [String: String], selection: Set<String>? = nil) -> CliEnvelope {
         let maxDistance = max(0, min(64, arg(args, "max-distance", "max_distance").flatMap(Int.init) ?? 6))
-        let apply = parseBool(args["apply"], default: false)
-        let clusters = vault.findNearDuplicates(maxDistance: maxDistance)
+        let apply = selection == nil && parseBool(args["apply"], default: false)
+        let clusters = vault.findNearDuplicates(maxDistance: maxDistance, restrictedTo: selection)
 
+        let members = Set(clusters.flatMap(\.memberIds)).compactMap { vault.entry(withId: $0) }
+        let entries = Dictionary(uniqueKeysWithValues: members.map { ($0.id, $0) })
         var duplicateIds: [String] = []
         for cluster in clusters {
             for memberId in cluster.memberIds where memberId != cluster.representativeId {
+                guard let entry = entries[memberId], !entry.isKept, !entry.isLinked, entry.tags.isEmpty else { continue }
                 duplicateIds.append(memberId)
             }
         }
@@ -1178,10 +1180,16 @@ public final class CommandDispatcher: @unchecked Sendable {
         var reclaimedBytes: Int64 = 0
         if apply {
             for id in duplicateIds {
-                let bytes = Int64(max(0, vault.entry(withId: id)?.byteCount ?? 0))
-                if (try? vault.removeEntry(withId: id, deleteFile: true, permanent: false)) == true {
-                    deletedIds.append(id)
-                    reclaimedBytes += bytes
+                guard let entry = entries[id] else { continue }
+                do {
+                    if try vault.removeEntry(withId: id, expectedRevision: entry.revision) {
+                        deletedIds.append(id)
+                        reclaimedBytes += Int64(max(0, entry.byteCount))
+                    }
+                } catch {
+                    return .failure(command: cmd, error: CliErrorDetail(code: "DEDUPE_INTERRUPTED",
+                        message: "Cleanup stopped after moving \(deletedIds.count) captures to Trash.",
+                        hint: "Run vault-dedupe without --apply to review remaining duplicates."))
                 }
             }
         }
@@ -1206,8 +1214,8 @@ public final class CommandDispatcher: @unchecked Sendable {
         ))
     }
 
-    private func handleVaultRetention(cmd: String, args: [String: String]) -> CliEnvelope {
-        let apply = parseBool(args["apply"], default: false)
+    func handleVaultRetention(cmd: String, args: [String: String], selection: [VaultEntry]? = nil) -> CliEnvelope {
+        let apply = selection == nil && parseBool(args["apply"], default: false)
         let maxAgeDays = arg(args, "max-age-days", "max_age_days").flatMap(Int.init) ?? 30
         let maxTotalBytes = arg(args, "max-total-bytes", "max_total_bytes").flatMap(Int64.init)
         let uploadedOnly = parseBool(arg(args, "uploaded-only", "uploaded_only"), default: true)
@@ -1222,7 +1230,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             protectPinnedAndTagged: protectPinned,
             useTrash: useTrash
         )
-        let plan = RetentionPlanner.plan(entries: vault.allEntries(), policy: policy)
+        let plan = RetentionPlanner.plan(entries: selection ?? vault.allEntries(), policy: policy)
         do {
             let exec = try RetentionPlanner.execute(plan: plan, dryRun: !apply, vault: vault)
             struct RetentionDTO: Codable {
@@ -1415,12 +1423,12 @@ public final class CommandDispatcher: @unchecked Sendable {
             ))
         }
 
-        let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
+        let requestedURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
             LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "studio", ext: encoded.fileExtension)
         )
         do {
-            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoded.data.write(to: outURL, options: .atomic)
+            let outURL = try LocalVaultStore.saveUnique(encoded.data, fileName: requestedURL.lastPathComponent,
+                                                         in: requestedURL.deletingLastPathComponent())
             let entry = try? vault.recordEntry(
                 fileName: outURL.lastPathComponent,
                 filePath: outURL.path,
@@ -1429,7 +1437,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                 height: rendered.height,
                 byteCount: encoded.data.count,
                 appName: "FerroCapture",
-                ocrText: autoRedact ? "Studio export (\(annotations.count) PII region(s) redacted)" : "Studio export",
+                ocrText: recognizedText(at: outURL),
                 providerId: .local,
                 tags: ["studio-export", encoded.fileExtension]
             )
@@ -1481,11 +1489,8 @@ public final class CommandDispatcher: @unchecked Sendable {
         }
         let thresholdDb = arg(args, "threshold-db", "threshold_db").flatMap(Float.init) ?? -42.0
         let minSilenceSec = arg(args, "min-silence-sec", "min_silence_sec").flatMap(Double.init) ?? 0.6
-        let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
-            LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "trimmed", ext: "mp4")
-        )
-
         do {
+            let outURL = try videoOutput(explicit: args["out"], name: "trimmed", fileExtension: "mp4")
             let result = try AsyncBridge.run {
                 let silence = try await SilenceDetector.detectAndTrim(
                     sourceURL: sourceURL,
@@ -1510,9 +1515,10 @@ public final class CommandDispatcher: @unchecked Sendable {
                 height: exported.height,
                 byteCount: Int(min(exported.byteCount, Int64(Int.max))),
                 appName: "FerroCapture",
-                ocrText: "Trimmed \(silence.intervalCount) pause(s) (-\(String(format: "%.2f", silence.removedSeconds))s)",
+                ocrText: "",
                 providerId: .local,
-                tags: ["video", "silence-trim"]
+                tags: ["video", "silence-trim"],
+                durationSec: exported.durationSec
             )
             struct SilenceTrimDTO: Codable {
                 let filePath: String
@@ -1617,7 +1623,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                 let now = Date()
                 writeSessionControl(RecordingSessionControl(
                     pid: getpid(),
-                    outputPath: setup.outputURL.path,
+                    outputPath: status.outputPath ?? setup.outputURL.path,
                     startedAtISO: FastTimestamp.iso8601UTC(now),
                     startedAtEpochSec: now.timeIntervalSince1970,
                     codec: setup.config.resolvedCodec.rawValue,
@@ -1813,9 +1819,13 @@ public final class CommandDispatcher: @unchecked Sendable {
     private func handleReplaySave(cmd: String, args: [String: String]) -> CliEnvelope {
         let lastSeconds = arg(args, "last-seconds", "last_seconds", "seconds").flatMap(Double.init)
         let codec = VideoCodec.from(raw: args["codec"] ?? "h264")
-        let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
-            LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "replay", ext: codec.fileExtension)
-        )
+        let outURL: URL
+        do {
+            outURL = try videoOutput(explicit: args["out"], name: "replay", fileExtension: codec.fileExtension)
+        } catch {
+            return .failure(command: cmd, error: CliErrorDetail(code: "REPLAY_OUTPUT_UNAVAILABLE",
+                message: "Could not create a new replay file.", hint: "Choose a new output filename."))
+        }
         do {
             let result = try AsyncBridge.run { [recorder = self.recorder] in
                 try await recorder.saveRetroactiveReplay(lastSeconds: lastSeconds, to: outURL, codec: codec)
@@ -1823,7 +1833,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             indexRecordingInVault(result)
             return CliEnvelope.success(command: cmd, encodable: result)
         } catch let localError {
-            let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.helms.ferrocapture")
+            let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: BuildIdentity.bundleID)
             if !runningApps.isEmpty {
                 let ipcResult = Self.sendReplaySaveIpc(
                     outputPath: outURL.path,
@@ -1987,7 +1997,7 @@ public final class CommandDispatcher: @unchecked Sendable {
         let width = args["width"].flatMap(Int.init) ?? defaultWidth
         let height = args["height"].flatMap(Int.init) ?? defaultHeight
         let settings = settingsStore.load()
-        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
+        recorder.setPrivacyRules(settings.livePrivacyRules)
 
         let config = RecorderConfig(
             width: width,
@@ -1998,18 +2008,14 @@ public final class CommandDispatcher: @unchecked Sendable {
             captureMic: mic,
             target: target,
             replayWindow: replayWindow,
-            showCursor: showCursor,
-            excludedWindowIDs: excludedIDs
+            showCursor: showCursor
         ).validated()
 
-        let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
-            LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "record", ext: codec.fileExtension)
-        )
+        let outURL = try videoOutput(explicit: args["out"], name: "record", fileExtension: codec.fileExtension)
         return (config, outURL)
     }
 
     private func indexRecordingInVault(_ result: RecordingResult) {
-        let note = "Recorded \(String(format: "%.1f", result.durationSec))s \(result.codec.uppercased()) video"
         _ = try? vault.recordEntry(
             fileName: result.fileURL.lastPathComponent,
             filePath: result.fileURL.path,
@@ -2018,9 +2024,10 @@ public final class CommandDispatcher: @unchecked Sendable {
             height: result.height,
             byteCount: Int(min(result.byteCount, Int64(Int.max))),
             appName: "FerroCapture",
-            ocrText: note,
+            ocrText: "",
             providerId: .local,
-            tags: ["recording", result.codec]
+            tags: ["recording", result.codec],
+            durationSec: result.durationSec
         )
     }
 
@@ -2087,7 +2094,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
                 code: "FILE_MISSING",
                 message: "Capture file for '\(entry.fileName)' does not exist on disk.",
-                hint: "Verify the file still exists in ~/Pictures/FerroCapture.",
+                hint: "Verify the file still exists in ~/Pictures/\(BuildIdentity.dataFolder).",
                 fixCommand: "ferro-capture vault-get --id \(id) --json"
             ))
         }
@@ -2121,6 +2128,16 @@ public final class CommandDispatcher: @unchecked Sendable {
                     hint: "Sign in or configure credentials in Settings -> Storage Providers. The upload was queued in the offline DLQ.",
                     fixCommand: "ferro-capture storage-queue-status --json"
                 ))
+            }
+            if outcome.receipt.status != .queuedOffline, pid != .local {
+                do {
+                    try vault.updateDetails(id: entry.id, expectedRevision: entry.revision, providerId: pid,
+                                            uploadStatus: "Uploaded", shareLink: outcome.shareLink ?? "")
+                } catch {
+                    return .failure(command: cmd, error: CliErrorDetail(code: "RECEIPT_UPDATE_FAILED",
+                        message: "Upload completed but Vault could not save the receipt.",
+                        hint: "Check the remote file and the current capture before retrying."))
+                }
             }
             struct UploadDTO: Codable {
                 let receipt: UploadReceipt
@@ -2271,6 +2288,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             let clipboardUpdated: Bool
         }
 
+        var capturedSource: CliStillSource?
         var activeImageURL: URL? = args["path"].map { URL(fileURLWithPath: $0) }
         let needsLiveCapture = pipe.steps.contains { $0.lowercased().contains("capture") }
             && (activeImageURL.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true)
@@ -2295,14 +2313,10 @@ public final class CommandDispatcher: @unchecked Sendable {
                 do {
                     let wid = arg(args, "window-id", "window_id").flatMap(Int.init)
                     let displayId = args["display"].flatMap(UInt32.init)
+                    let source = CliStillSource.resolve(mode: mode, windowID: wid)
                     let finalized = try captureStillImageViaScreenCaptureKit(
-                        mode: mode,
-                        region: args["region"],
-                        windowId: wid,
-                        displayId: displayId,
-                        explicitOutputURL: nil,
-                        appSlug: pipe.id
-                    )
+                        source: source, region: args["region"], displayId: displayId, explicitOutputURL: nil, appSlug: pipe.id)
+                    capturedSource = source
                     activeImageURL = finalized.finalURL
                     outcomes.append(StepOutcome(step: step, status: "ok", detail: "Captured \(finalized.finalURL.lastPathComponent)"))
                 } catch {
@@ -2348,10 +2362,11 @@ public final class CommandDispatcher: @unchecked Sendable {
                         width: dims?.width ?? 0,
                         height: dims?.height ?? 0,
                         byteCount: bytes,
-                        appName: "Pipeline",
+                        appName: capturedSource?.appName ?? "Pipeline",
                         ocrText: policyGuard.policy.autoRedactPii ? PiiScanner.scan(text: ocrText).redactedText : ocrText,
                         providerId: .local,
-                        tags: ["pipeline", pipe.id]
+                        tags: ["pipeline", pipe.id],
+                        windowTitle: capturedSource?.windowTitle ?? ""
                     )
                     savedEntry = entry
                     outcomes.append(StepOutcome(step: step, status: "ok", detail: "Indexed vault entry \(entry.id)"))
@@ -2420,12 +2435,19 @@ public final class CommandDispatcher: @unchecked Sendable {
 
     // MARK: - AI Analyze (Local Ollama with Deterministic Offline Fallback)
 
-    private func handleAiAnalyze(cmd: String, args: [String: String]) -> CliEnvelope {
-        guard let text = args["text"] else { return missingArg(cmd: cmd, arg: "text") }
+    private static func offlineEvidence(_ brief: VaultBrief, mode: String) -> String {
+        let context = mode == "bug-report"
+            ? "# Bug report draft\n\nReproduction steps and expected behavior need confirmation.\n\n"
+            : "# Error context\n\n"
+        return context + brief.markdown
+    }
+
+    func handleAiAnalyze(cmd: String, args: [String: String], brief: VaultBrief? = nil) -> CliEnvelope {
+        guard let text = brief?.markdown ?? args["text"] else { return missingArg(cmd: cmd, arg: "text") }
         let mode = args["mode"] ?? "stacktrace-pack"
-        let app = args["app"] ?? "Unknown"
+        let app = brief == nil ? args["app"] ?? "Unknown" : "Selected captures"
         let model = args["model"] ?? "qwen2.5vl"
-        let offlineOnly = parseBool(args["offline"], default: false)
+        let offlineOnly = parseBool(args["offline"], default: brief != nil)
         let imageURL = args["path"].map { URL(fileURLWithPath: $0) }
         let dims = imageURL.flatMap { CaptureEngine.imageDimensions(at: $0) }
 
@@ -2446,6 +2468,13 @@ public final class CommandDispatcher: @unchecked Sendable {
             let offline: Bool
             let output: String
             let proposals: [FerroCaptureProposal]
+            var sources: [VaultSourceRef]?
+        }
+
+        if let brief, offlineOnly {
+            return .success(command: cmd, encodable: AiDTO(
+                mode: mode, model: "Offline", offline: true, output: Self.offlineEvidence(brief, mode: mode),
+                proposals: [], sources: brief.sources))
         }
 
         let dominantHex = (mode == "design-xray" ? imageURL.flatMap { CaptureEngine.sampleDominantHex(at: $0) } : nil) ?? ""
@@ -2472,13 +2501,15 @@ public final class CommandDispatcher: @unchecked Sendable {
                 imageURL: imageURL,
                 ocrContext: text,
                 appName: app,
-                allowProposals: true,
+                allowProposals: brief == nil,
                 offlineOnly: offlineOnly
             )
         })
         if let response {
             let output: String
-            if mode == "design-xray" && response.usedOfflineFallback {
+            if let brief, response.usedOfflineFallback {
+                output = Self.offlineEvidence(brief, mode: mode)
+            } else if mode == "design-xray" && response.usedOfflineFallback {
                 output = AiAssistService.buildDesignXRay(
                     width: dims?.width ?? 0,
                     height: dims?.height ?? 0,
@@ -2492,7 +2523,8 @@ public final class CommandDispatcher: @unchecked Sendable {
                 model: response.modelLabel,
                 offline: response.usedOfflineFallback,
                 output: output,
-                proposals: response.proposals
+                proposals: brief == nil ? response.proposals : [],
+                sources: brief?.sources
             ))
         }
 
@@ -2514,37 +2546,29 @@ public final class CommandDispatcher: @unchecked Sendable {
             model: "Offline Vision & Regex",
             offline: true,
             output: fallback,
-            proposals: []
+            proposals: [],
+            sources: brief?.sources
         ))
     }
 
     // MARK: - In-Process ScreenCaptureKit Still Capture
 
     private func captureStillImageViaScreenCaptureKit(
-        mode: String,
+        source: CliStillSource,
         region: String?,
-        windowId: Int?,
         displayId: UInt32?,
         explicitOutputURL: URL?,
-        appSlug: String
+        appSlug: String? = nil
     ) throws -> FinalizedCapture {
         let settings = settingsStore.load()
         let includeCursor = settings.includeCursorInStillCapture
         let includeShadow = settings.includeWindowShadow
-        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
-        let targetDir = explicitOutputURL?.deletingLastPathComponent() ?? vault.rootDirectory
-        let formatLabel = explicitOutputURL.map { $0.pathExtension.uppercased() }.flatMap { $0.isEmpty ? nil : $0 }
-            ?? settings.defaultImageFormat
+        let privacyRules = settings.livePrivacyRules
 
         let cgImage: CGImage = try AsyncBridge.run {
-            switch mode {
+            switch source.mode {
             case "window":
-                let resolvedId: Int
-                if let wid = windowId {
-                    resolvedId = wid
-                } else if let front = CaptureEngine.listWindows(limit: 5).first(where: { $0.ownerName != "FerroCapture" }) {
-                    resolvedId = front.id
-                } else {
+                guard let resolvedId = source.windowID else {
                     throw NSError(
                         domain: "FerroCaptureCli.Capture",
                         code: 404,
@@ -2562,19 +2586,19 @@ public final class CommandDispatcher: @unchecked Sendable {
                     return try await CaptureEngine.captureRegionImage(
                         rect: rect,
                         includeCursor: includeCursor,
-                        excludedWindowNumbers: excludedIDs
+                        privacyRules: privacyRules
                     )
                 }
                 return try await CaptureEngine.captureDisplaySnapshot(
                     displayID: displayId,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: excludedIDs
+                    privacyRules: privacyRules
                 )
             default:
                 return try await CaptureEngine.captureDisplaySnapshot(
                     displayID: displayId,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: excludedIDs
+                    privacyRules: privacyRules
                 )
             }
         }
@@ -2584,36 +2608,8 @@ public final class CommandDispatcher: @unchecked Sendable {
             $0.width > 0 ? Double($0.pixelWidth) / Double($0.width) : 2.0
         } ?? 2.0
 
-        let finalized = try CaptureDefaultsProcessor.finalizeImage(
-            cgImage,
-            targetDirectory: targetDir,
-            filenameTemplate: settings.filenameTemplate,
-            appSlug: appSlug,
-            formatLabel: formatLabel,
-            retinaScaleLabel: settings.defaultRetinaScale,
-            sourceBackingScale: max(1.0, backingScale)
-        )
-
-        if let outURL = explicitOutputURL,
-           outURL.standardizedFileURL != finalized.finalURL.standardizedFileURL {
-            let parent = outURL.deletingLastPathComponent()
-            if !FileManager.default.fileExists(atPath: parent.path) {
-                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-            }
-            if FileManager.default.fileExists(atPath: outURL.path) {
-                try FileManager.default.removeItem(at: outURL)
-            }
-            try FileManager.default.moveItem(at: finalized.finalURL, to: outURL)
-            return FinalizedCapture(
-                finalURL: outURL,
-                data: finalized.data,
-                width: finalized.width,
-                height: finalized.height,
-                fileExtension: outURL.pathExtension.isEmpty ? finalized.fileExtension : outURL.pathExtension.lowercased(),
-                isFallback: finalized.isFallback
-            )
-        }
-        return finalized
+        return try source.finalize(cgImage, output: explicitOutputURL, directory: vault.rootDirectory,
+                                   settings: settings, scale: backingScale, appSlug: appSlug)
     }
 
     // MARK: - Video Reframe (Geometry + Real MP4 Export)
@@ -2653,11 +2649,8 @@ public final class CommandDispatcher: @unchecked Sendable {
             ))
         }
 
-        let outURL = args["out"].map { URL(fileURLWithPath: $0) } ?? vault.rootDirectory.appendingPathComponent(
-            LocalVaultStore.formatFilename(template: "{date}_{time}_{app}.{ext}", app: "reframed", ext: "mp4")
-        )
-
         do {
+            let outURL = try videoOutput(explicit: args["out"], name: "reframed", fileExtension: "mp4")
             let (crop, exported) = try AsyncBridge.run { () -> (ReframeCropRect, VideoExportResult) in
                 let asset = AVURLAsset(url: sourceURL)
                 let tracks = try await asset.loadTracks(withMediaType: .video)
@@ -2698,9 +2691,10 @@ public final class CommandDispatcher: @unchecked Sendable {
                 height: exported.height,
                 byteCount: Int(min(exported.byteCount, Int64(Int.max))),
                 appName: "FerroCapture",
-                ocrText: "Reframed \(aspectLabel) (\(crop.width)×\(crop.height))",
+                ocrText: "",
                 providerId: .local,
-                tags: ["video", "reframe"]
+                tags: ["video", "reframe"],
+                durationSec: exported.durationSec
             )
             struct ReframeExportDTO: Codable {
                 let crop: ReframeCropRect
@@ -2785,8 +2779,9 @@ public final class CommandDispatcher: @unchecked Sendable {
         return positives.min(by: { abs($0 - raw) < abs($1 - raw) }) ?? QuickShelfPolicy.defaultAutoDismissSeconds
     }
 
-    private func handleSettingsGet(cmd: String, args: [String: String]) -> CliEnvelope {
-        let settings = settingsStore.load()
+    private func handleSettingsGet(cmd: String, args: [String: String], mcp: Bool) -> CliEnvelope {
+        var settings = settingsStore.load()
+        if mcp { settings.localVaultPath = nil }
         guard let encodedData = try? JSONEncoder().encode(settings),
               let rawJSON = String(data: encodedData, encoding: .utf8) else {
             return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
@@ -2813,7 +2808,7 @@ public final class CommandDispatcher: @unchecked Sendable {
         return CliEnvelope(ok: true, command: cmd, dataJSON: String(data: outData, encoding: .utf8))
     }
 
-    private func handleSettingsSet(cmd: String, args: [String: String]) -> CliEnvelope {
+    private func handleSettingsSet(cmd: String, args: [String: String], mcp: Bool) -> CliEnvelope {
         guard let rawKey = args["key"], !rawKey.isEmpty else {
             return missingArg(cmd: cmd, arg: "key")
         }
@@ -2833,9 +2828,13 @@ public final class CommandDispatcher: @unchecked Sendable {
         }
 
         switch key {
-        case "launchAtLogin":
-            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
-            settings.launchAtLogin = v
+        case "launchAtLogin", "hideDesktopIcons":
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "SETTING_BELONGS_TO_MACOS",
+                message: "macOS keeps the setting '\(key)'. A command cannot change it.",
+                hint: "Change it in the FerroCapture app.",
+                fixCommand: "ferro-capture settings-get --json"
+            ))
         case "keepInTray":
             guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.keepInTray = v
@@ -2909,14 +2908,15 @@ public final class CommandDispatcher: @unchecked Sendable {
                 return badValue("non-negative integer")
             }
             settings.countdownSeconds = v
-        case "hideDesktopIcons":
-            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
-            settings.hideDesktopIcons = v
         case "themeId":
             settings.themeId = rawValue
         case "defaultProviderId":
             settings.defaultProviderId = rawValue
         case "localVaultPath":
+            guard !mcp else {
+                return .failure(command: cmd, error: CliErrorDetail(code: "VAULT_REVIEW_REQUIRED",
+                    message: "Choose the Vault folder in the app.", hint: "Open Storage Providers in Settings."))
+            }
             let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
             settings.localVaultPath = trimmed.isEmpty ? nil : trimmed
         case "aiOfflineOnly":
@@ -2962,6 +2962,7 @@ public final class CommandDispatcher: @unchecked Sendable {
 
         do {
             try settingsStore.save(settings)
+            if mcp { settings.localVaultPath = nil }
             return CliEnvelope.success(command: cmd, encodable: settings)
         } catch {
             return CliEnvelope.failure(command: cmd, error: CliErrorDetail(

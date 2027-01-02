@@ -48,13 +48,13 @@ priv fn unlisted_arguments(command: str) -> Vec<str> {
 
 priv fn find(text: str, part: str) -> bool { text.find(part) < text.len() }
 
-priv fn is_boolean(c: CommandSpec, name: str) -> bool {
+pub fn is_boolean(c: CommandSpec, name: str) -> bool {
     let i: u64 = 0u64
     while i < c.arguments.len() {
-        if c.arguments[i].name == name { return find(c.arguments[i].help, "optional bool") }
+        if c.arguments[i].name == name && name != "propose" { return find(c.arguments[i].help, "optional bool") }
         i = i + 1u64
     }
-    name == "shadow" || name == "delete_file" || name == "clear"
+    name == "shadow" || name == "delete_file" || name == "clear" || name == "propose"
 }
 
 priv fn accepts(c: CommandSpec, name: str) -> bool {
@@ -140,7 +140,7 @@ pub fn value_of(r: Request, name: str) -> str {
     ""
 }
 
-priv fn has_value(values: Vec<Value>, name: str) -> bool {
+pub fn has_value(values: Vec<Value>, name: str) -> bool {
     let i: u64 = 0u64
     while i < values.len() {
         if values[i].name == name { return true }

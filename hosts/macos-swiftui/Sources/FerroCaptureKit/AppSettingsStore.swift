@@ -41,7 +41,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var hideDesktopIcons: Bool
 
     // Appearance & Storage
-    public var themeId: String
+    // A rendered fallback must never become the user's local choice.
+    public var themeId: String {
+        didSet { followsSharedAppearance = false }
+    }
+    public var followsSharedAppearance: Bool
+    public var themeOverrideID: String? {
+        followsSharedAppearance ? nil : themeId
+    }
     public var defaultProviderId: String
     public var localVaultPath: String?
 
@@ -62,7 +69,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public static let `default` = AppSettings()
 
     public init(
-        launchAtLogin: Bool = true,
+        launchAtLogin: Bool = false,
         keepInTray: Bool = true,
         showTrayShortcuts: Bool = true,
         defaultImageFormat: String = "PNG",
@@ -87,8 +94,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         micOn: Bool = true,
         replaySeconds: Int = 60,
         countdownSeconds: Int = 3,
-        hideDesktopIcons: Bool = true,
-        themeId: String = "ferro",
+        hideDesktopIcons: Bool = false,
+        themeId: String? = nil,
         defaultProviderId: String = StorageProviderId.local.rawValue,
         localVaultPath: String? = nil,
         aiOfflineOnly: Bool = true,
@@ -128,7 +135,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.replaySeconds = replaySeconds
         self.countdownSeconds = countdownSeconds
         self.hideDesktopIcons = hideDesktopIcons
-        self.themeId = themeId
+        self.themeId = themeId ?? "ferro"
+        self.followsSharedAppearance = themeId == nil
         self.defaultProviderId = defaultProviderId
         self.localVaultPath = localVaultPath
         self.aiOfflineOnly = aiOfflineOnly
@@ -174,7 +182,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.replaySeconds = try c.decodeIfPresent(Int.self, forKey: .replaySeconds) ?? d.replaySeconds
         self.countdownSeconds = try c.decodeIfPresent(Int.self, forKey: .countdownSeconds) ?? d.countdownSeconds
         self.hideDesktopIcons = try c.decodeIfPresent(Bool.self, forKey: .hideDesktopIcons) ?? d.hideDesktopIcons
-        self.themeId = try c.decodeIfPresent(String.self, forKey: .themeId) ?? d.themeId
+        let savedTheme = try c.decodeIfPresent(String.self, forKey: .themeId)
+        self.themeId = savedTheme ?? d.themeId
+        self.followsSharedAppearance = try c.decodeIfPresent(Bool.self, forKey: .followsSharedAppearance)
+            ?? (savedTheme == nil)
         self.defaultProviderId = try c.decodeIfPresent(String.self, forKey: .defaultProviderId) ?? d.defaultProviderId
         self.localVaultPath = try c.decodeIfPresent(String.self, forKey: .localVaultPath)
         self.aiOfflineOnly = try c.decodeIfPresent(Bool.self, forKey: .aiOfflineOnly) ?? d.aiOfflineOnly
@@ -302,8 +313,7 @@ public enum CaptureDefaultsProcessor {
             ext: encoded.fileExtension,
             date: date
         )
-        let finalURL = targetDirectory.appendingPathComponent(fileName)
-        try encoded.data.write(to: finalURL, options: .atomic)
+        let finalURL = try LocalVaultStore.saveUnique(encoded.data, fileName: fileName, in: targetDirectory)
         return FinalizedCapture(
             finalURL: finalURL,
             data: encoded.data,
@@ -371,8 +381,7 @@ public enum CaptureDefaultsProcessor {
             ext: ext,
             date: date
         )
-        let finalURL = targetDirectory.appendingPathComponent(fileName)
-        try encodedData.write(to: finalURL, options: .atomic)
+        let finalURL = try LocalVaultStore.saveUnique(encodedData, fileName: fileName, in: targetDirectory)
         if tempPNGURL.standardizedFileURL != finalURL.standardizedFileURL {
             try? fm.removeItem(at: tempPNGURL)
         }
@@ -591,6 +600,24 @@ public enum CaptureClipboard {
         }
     }
 
+    /// What to copy instead of the picture, or nil when the picture itself is right.
+    /// Secrets are masked first, because people paste this text elsewhere.
+    public static func payload(for preset: ClipboardFormatPreset, imageURL: URL, blocks: [OcrTextBlock]) -> SmartClipboardPayload? {
+        switch preset {
+        case .rawImage:
+            return nil
+        case .markdownImage:
+            return SmartClipboardFormatter.format(preset: preset, imageURL: imageURL, ocrText: "")
+        case .markdownTable, .csvTable, .plainOcr:
+            let clean = blocks.map {
+                OcrTextBlock(text: PiiScanner.scan(text: $0.text).redactedText, x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+            }
+            let text = clean.map(\.text).joined(separator: "\n")
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return SmartClipboardFormatter.format(preset: preset, imageURL: imageURL, ocrText: text, blocks: clean)
+        }
+    }
+
     /// Writes BOTH image data (PNG/TIFF) AND file URL (`NSURL`) to the pasteboard.
     public static func writeImageCapture(
         url: URL,
@@ -657,7 +684,7 @@ public enum WebcamCorner: String, Sendable, Equatable {
 // MARK: - Cross-Process Rolling Replay Save IPC Contract
 
 public enum ReplaySaveIpcContract {
-    public static let notificationName = Notification.Name("ai.helms.ferrocapture.saveReplay")
+    public static let notificationName = Notification.Name("\(BuildIdentity.bundleID).saveReplay")
 }
 
 public struct ReplaySaveIpcRequest: Codable, Sendable, Equatable {

@@ -10,6 +10,7 @@ Matches the macOS `ferro-capture` AI-native CLI/MCP contract:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -17,7 +18,7 @@ import shutil
 import subprocess
 import sys
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -31,9 +32,9 @@ import ferro_capture_state as state  # noqa: E402
 import ferro_capture_v04 as v04  # noqa: E402
 import hotkeys_and_tray as ht  # noqa: E402
 import storage_providers as sp  # noqa: E402
+from ferro_capture_identity import VERSION  # noqa: E402
 from shared_front_end import CheckedCommand, SharedFrontEnd, default_program, read_checked_command  # noqa: E402
 
-VERSION = "0.6.0"
 
 
 @dataclass(frozen=True)
@@ -60,7 +61,7 @@ class CommandSpec:
 
 
 COMMAND_SPECS: tuple[CommandSpec, ...] = (
-    CommandSpec("status", "capture_status", "Return runtime version, display backend, vault count, and policy flags.", "read_only", {}, (), ("ferro-capture status --json",)),
+    CommandSpec("status", "capture_status", "Return runtime version, display backend, vault count, and policy flags.", "read_only", {"scope": "optional vault"}, (), ("ferro-capture status --json",)),
     CommandSpec("permissions", "capture_permissions", "Report available Linux capture/clipboard/OCR/keyring tools.", "read_only", {}, (), ("ferro-capture permissions --json",)),
     CommandSpec("list-displays", "capture_list_displays", "List active displays and resolutions.", "read_only", {}, (), ("ferro-capture list-displays --json",)),
     CommandSpec("list-windows", "capture_list_windows", "List visible X11 windows via xdotool.", "read_only", {"limit": "optional integer"}, (), ("ferro-capture list-windows --limit 15 --json",)),
@@ -90,9 +91,9 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("qr-decode", "qr_decode", "Decode QR/barcodes offline using zbarimg.", "read_only", {"path": "required image path"}, (), ("ferro-capture qr-decode --path qr.png --json",)),
     CommandSpec("redact-scan-pii", "redact_scan_pii", "Scan and redact secrets, tokens, emails, and private IPs.", "read_only", {"text": "required text"}, (), ("ferro-capture redact-scan-pii --text \"...\" --json",)),
     CommandSpec("vault-search", "vault_search", "Search local vault entries by filename, OCR text, tag, or type.", "read_only", {"query": "optional string", "type": "optional image|video|gif|ocr", "provider": "optional provider id"}, (), ("ferro-capture vault-search --query error --json",)),
-    CommandSpec("vault-get", "vault_get", "Fetch a single local vault entry by ID.", "read_only", {"id": "required entry id"}, (), ("ferro-capture vault-get --id vc-123 --json",)),
+    CommandSpec("vault-get", "vault_get", "Fetch one capture by ID or a redacted brief by sources. MCP reads only the shared selection.", "read_only", {"id": "single capture ID when sources is omitted", "sources": "ordered array of id and revision pairs for a redacted brief"}, (), ("ferro-capture vault-get --id vc-123 --json",)),
     CommandSpec("vault-tag", "vault_tag", "Attach comma-separated tags to a vault entry.", "local_write", {"id": "required entry id", "tags": "required csv tags"}, (), ("ferro-capture vault-tag --id vc-123 --tags docs,bug --json",)),
-    CommandSpec("vault-delete", "vault_delete", "Delete a vault entry (Trash or DB-only).", "local_write", {"id": "required entry id", "delete_file": "optional bool (default true)"}, (), ("ferro-capture vault-delete --id vc-123 --json",)),
+    CommandSpec("vault-delete", "vault_delete", "Delete a vault entry (Trash or DB-only).", "local_write", {"id": "required entry id", "delete_file": "optional bool (default false)"}, (), ("ferro-capture vault-delete --id vc-123 --json",)),
     CommandSpec("storage-list-providers", "storage_list_providers", "List storage providers with Linux availability status.", "read_only", {}, (), ("ferro-capture storage-list-providers --json",)),
     CommandSpec("storage-upload", "storage_upload", "Upload a vault entry to a provider (gated by allow_upload policy).", "network_upload", {"id": "required entry id", "provider": "required provider id"}, ("allow_upload",), ("ferro-capture --allow-upload storage-upload --id vc-123 --provider local --json",)),
     CommandSpec("storage-queue-status", "storage_queue_status", "Inspect offline upload queue count.", "read_only", {}, (), ("ferro-capture storage-queue-status --json",)),
@@ -102,7 +103,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("hotkeys-list", "hotkeys_list", "List all 26 global hotkey bindings and conflict status.", "read_only", {}, (), ("ferro-capture hotkeys-list --json",)),
     CommandSpec("hotkeys-set", "hotkeys_set", "Update and persist a hotkey binding in hotkeys.json.", "local_write", {"action": "required action id", "shortcut": "required combo"}, (), ("ferro-capture hotkeys-set --action capture_region --shortcut Ctrl+Shift+4 --json",)),
     CommandSpec("hotkeys-preset", "hotkeys_preset", "Switch hotkey preset (ferro|macos|cleanshot|sharex).", "local_write", {"preset": "required preset id"}, (), ("ferro-capture hotkeys-preset --preset cleanshot --json",)),
-    CommandSpec("ai-analyze", "ai_analyze", "Analyze text via local Ollama or deterministic offline fallback.", "read_only", {"mode": "bug-report|stacktrace-pack|design-xray", "text": "required text", "model": "optional Ollama model", "offline": "optional bool"}, (), ("ferro-capture ai-analyze --mode stacktrace-pack --text \"...\" --json",)),
+    CommandSpec("ai-analyze", "ai_analyze", "Analyze text via local Ollama or deterministic offline fallback.", "read_only", {"mode": "bug-report|stacktrace-pack|design-xray", "sources": "ordered array of id and revision pairs instead of text", "text": "text unless sources supplied", "model": "optional Ollama model", "offline": "optional bool"}, (), ("ferro-capture ai-analyze --mode stacktrace-pack --text \"...\" --json",)),
     CommandSpec("settings-get", "settings_get", "Read persisted application settings (all or a single key).", "read_only", {"key": "optional setting key"}, (), ("ferro-capture settings-get --json",)),
     CommandSpec("settings-set", "settings_set", "Update and persist a typed setting in settings.json.", "local_write", {"key": "required setting key", "value": "required setting value"}, (), ("ferro-capture settings-set --key quick_shelf_auto_dismiss_seconds --value 10 --json",)),
 )
@@ -269,12 +270,18 @@ class LinuxCliDispatcher:
         if denied is not None:
             self.audit.append(harness, cmd, json.dumps(args)[:120], "denied", is_warning=True)
             return denied
+        if harness == "MCP" and cmd in ("vault-tag", "vault-delete", "vault-retention", "vault-dedupe", "storage-upload"):
+            self.audit.append(harness, cmd, "", "denied", is_warning=True)
+            return _err(cmd, "REVIEW_REQUIRED", "This operation requires review.", "Open Vault to review and apply changes.")
         unsupported = self._unsupported_argument(cmd, args)
         if unsupported is not None:
             return unsupported
 
         try:
-            result = self._execute(cmd, args, redact_pii)
+            result = self._execute(cmd, args, redact_pii, agent=harness == "MCP")
+        except ValueError as exc:
+            self.audit.append(harness, cmd, "", "error", is_warning=True)
+            return _err(cmd, "INVALID_ARGUMENT", str(exc), "Check input and review the current Vault selection.")
         except Exception as exc:
             self.audit.append(harness, cmd, str(exc)[:120], "error", is_warning=True)
             return _err(cmd, "EXECUTION_ERROR", str(exc), "Verify tool availability with `ferro-capture permissions --json`.")
@@ -301,14 +308,58 @@ class LinuxCliDispatcher:
         return None
 
     def _new_capture_path(self, prefix: str, ext: str) -> Path:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")[:19]
-        self.vault_dir.mkdir(parents=True, exist_ok=True)
-        return self.vault_dir / f"{prefix}-{stamp}.{ext.lstrip('.')}"
+        return state.capture_output_path(self.vault_dir, prefix, ext)
 
-    def _execute(self, cmd: str, args: dict[str, str], redact_pii: bool = True) -> dict[str, Any]:
+    def _execute(self, cmd: str, args: dict[str, str], redact_pii: bool = True, *, agent: bool = False) -> dict[str, Any]:
         caps = self.engine.capabilities()
         settings = self.settings_store.load()
         policy = self.policy_store.load()
+
+        if cmd == "status" and args.get("scope") == "vault":
+            shared = self.vault.granted()
+            identity = hashlib.sha256(str(self.vault.index_path.resolve()).encode()).hexdigest()[:16]
+            return _ok(cmd, {"vaultIdentity": identity, "access": "selection" if shared else "none", "sourceCount":len(shared)})
+
+        if agent and (cmd.startswith("vault-") or cmd == "storage-upload" or (cmd == "ai-analyze" and "sources" in args)):
+            shared = self.vault.granted()
+            if not shared:
+                return _err(cmd, "VAULT_ACCESS_REQUIRED", "No active Vault selection.", "Review a brief in Vault and enable MCP access.")
+            # The grant covers the reviewed text only. Never expose paths, remote links or unrelated metadata.
+            entries = [state.reviewed_entry(e) for e in shared]
+            if cmd in ("vault-search", "vault-semantic-search"):
+                q = args.get("query", "")
+                kind = args.get("type","all").lower()
+                limit = max(1, min(20, int(args.get("limit","20"))))
+                hits = []
+                for e in entries:
+                    evidence = state.match_evidence(e, q)
+                    if (q.strip() and not evidence) or kind not in ("all", e.kind):
+                        continue
+                    hits.append({"id":e.id, "revision":e.revision, "kind":e.kind, "created_at_iso":e.created_at_iso,
+                                 "title":e.display_title or e.app_name or e.kind.title(), "excerpt":evidence or e.ocr_text[:160]})
+                return _ok(cmd, {"count":len(hits), "entries" if cmd == "vault-search" else "hits":hits[:limit]})
+            if cmd == "vault-sessions":
+                return _ok(cmd, {"sessions":state.group_vault_sessions(entries)})
+            if cmd == "vault-diff":
+                chosen = {e.id:e for e in entries}
+                left, right = args.get("left",""), args.get("right","")
+                if left not in chosen or right not in chosen or left == right:
+                    raise ValueError("Select two different shared captures.")
+                return _ok(cmd, state.diff_vault_entries(chosen[left], chosen[right]))
+            if cmd == "vault-get" and "sources" not in args:
+                entries = [e for e in entries if e.id == args.get("id")]
+                return _ok(cmd, asdict(state.vault_brief(entries)))
+            if cmd not in ("vault-get", "ai-analyze"):
+                raise ValueError("Unavailable in this selection.")
+        elif cmd in ("vault-get", "ai-analyze") and "sources" in args:
+            entries = self.vault.list_entries()
+
+        if cmd in ("vault-get", "ai-analyze") and "sources" in args:
+            scoped = state.resolve_sources(entries, json.loads(args["sources"]))
+            brief = state.vault_brief(scoped)
+            if cmd == "vault-get":
+                return _ok(cmd, asdict(brief))
+            args = {**args, "text":brief.markdown, "offline":"true"}
 
         if cmd == "status":
             return _ok(
@@ -319,8 +370,8 @@ class LinuxCliDispatcher:
                     "session_type": caps.session_type,
                     "still_backend": caps.preferred_still_backend.value,
                     "video_backend": caps.preferred_video_backend.value,
-                    "vault_dir": str(self.vault_dir),
-                    "vault_count": len(self.vault.list_entries()),
+                    "vault_dir": "" if agent else str(self.vault_dir),
+                    "vault_count": len(self.vault.granted() if agent else self.vault.list_entries()),
                     "recording_active": self.engine.active_recording_pid is not None,
                     "recording_pid": self.engine.active_recording_pid,
                     "theme_id": settings.theme_id,
@@ -379,7 +430,7 @@ class LinuxCliDispatcher:
             out = Path(args["out"]) if args.get("out") else self._new_capture_path("display", settings.default_image_format.lower())
             art = self.engine.capture_display(out)
             entry = self.vault.add_file(art.file_path, kind="image", app_name="Display")
-            self.fts.index_entry(entry)
+            self.fts.index_current(self.vault, entry)
             self.events.emit("capture.created", {"id": entry.id, "file_name": entry.file_name, "backend": art.backend.value})
             return _ok(cmd, {"id": entry.id, "file_path": str(art.file_path), "backend": art.backend.value, "byte_count": entry.byte_count})
 
@@ -388,7 +439,7 @@ class LinuxCliDispatcher:
             out = Path(args["out"]) if args.get("out") else self._new_capture_path("region", settings.default_image_format.lower())
             art = self.engine.capture_region(out, region=region, interactive_slurp=region is None and caps.has_slurp)
             entry = self.vault.add_file(art.file_path, kind="image", app_name="Region")
-            self.fts.index_entry(entry)
+            self.fts.index_current(self.vault, entry)
             self.events.emit("capture.created", {"id": entry.id, "file_name": entry.file_name, "backend": art.backend.value})
             return _ok(cmd, {"id": entry.id, "file_path": str(art.file_path), "backend": art.backend.value, "byte_count": entry.byte_count})
 
@@ -396,7 +447,7 @@ class LinuxCliDispatcher:
             out = Path(args["out"]) if args.get("out") else self._new_capture_path("window", settings.default_image_format.lower())
             art = self.engine.capture_window(out, window_id=args.get("window_id"))
             entry = self.vault.add_file(art.file_path, kind="image", app_name="Window")
-            self.fts.index_entry(entry)
+            self.fts.index_current(self.vault, entry)
             self.events.emit("capture.created", {"id": entry.id, "file_name": entry.file_name, "backend": art.backend.value})
             return _ok(cmd, {"id": entry.id, "file_path": str(art.file_path), "backend": art.backend.value, "byte_count": entry.byte_count})
 
@@ -413,7 +464,7 @@ class LinuxCliDispatcher:
                 return _err(cmd, "NO_ACTIVE_RECORDING", "No active recording session found.", "Start one with `ferro-capture record-start --json`.")
             entry = self.vault.add_file(art.file_path, kind="video", app_name="Recording") if art.file_path.exists() else None
             if entry is not None:
-                self.fts.index_entry(entry)
+                self.fts.index_current(self.vault, entry)
                 self.events.emit("recording.finished", {"id": entry.id, "file_name": entry.file_name})
             return _ok(cmd, {"file_path": str(art.file_path), "pid": art.pid, "id": entry.id if entry else None})
 
@@ -461,7 +512,7 @@ class LinuxCliDispatcher:
             return _ok(cmd, entry.__dict__)
 
         if cmd == "vault-delete":
-            delete_file = args.get("delete_file", "true").lower() not in ("false", "0", "no")
+            delete_file = _is_truthy(args.get("delete_file"))
             removed = self.vault.remove_entry(args.get("id", ""), delete_file=delete_file)
             if not removed:
                 return _err(cmd, "NOT_FOUND", f"Vault entry '{args.get('id', '')}' not found.", "Run `ferro-capture vault-search --json`.")
@@ -773,23 +824,23 @@ class LinuxCliDispatcher:
             anns = json.loads(args.get("annotations", "[]") or "[]")
             saved = v04.annotate_image_file(src, out, anns, image_format=fmt, drop_shadow=_is_truthy(args.get("shadow")))
             entry = self.vault.add_file(saved, kind="image", app_name="Annotate")
-            self.fts.index_entry(entry)
+            self.fts.index_current(self.vault, entry)
             self.events.emit("capture.created", {"id": entry.id, "file_name": entry.file_name})
             return _ok(cmd, {"id": entry.id, "output_path": str(saved), "byte_count": entry.byte_count})
 
         if cmd == "vault-semantic-search":
             q = args.get("query", "")
             limit = int(args.get("limit", "25") or "25")
-            for entry in self.vault.list_entries():
-                self.fts.index_entry(entry)
-            hits = self.fts.search(q, limit=limit)
+            with self.vault.index_snapshot() as snapshot:
+                self.fts.reconcile(snapshot)
+                hits = self.fts.search(q, limit=limit)
             return _ok(cmd, {"query": q, "count": len(hits), "hits": hits})
 
         if cmd == "vault-dedupe":
             max_dist = int(args.get("max_distance", "6") or "6")
-            for entry in self.vault.list_entries():
-                self.fts.index_entry(entry)
-            clusters = self.fts.find_near_duplicates(max_distance=max_dist)
+            with self.vault.index_snapshot() as snapshot:
+                self.fts.reconcile(snapshot)
+                clusters = self.fts.find_near_duplicates(max_distance=max_dist)
             return _ok(cmd, {"max_distance": max_dist, "cluster_count": len(clusters), "clusters": clusters})
 
         if cmd == "vault-retention":
@@ -802,7 +853,7 @@ class LinuxCliDispatcher:
                 protect_pinned_and_tagged=_is_truthy(args["protect_pinned_and_tagged"]) if "protect_pinned_and_tagged" in args else settings.retention_protect_tagged,
                 uploaded_only=args.get("uploaded_only") != "false",
             )
-            plan = v04.plan_vault_retention(self.vault.list_entries(), policy=policy)
+            plan = v04.plan_vault_retention(self.vault.list_entries(), policy=policy, vault_dir=self.vault.vault_dir)
             return _ok(cmd, v04.execute_vault_retention(plan, self.vault, dry_run=dry_run))
 
         if cmd == "replay-ask-ai":
@@ -887,7 +938,10 @@ class LinuxMcpServer:
         if method == "tools/list":
             tools = []
             for spec in COMMAND_SPECS:
-                props = {k: {"type": "string", "description": v} for k, v in spec.args_schema.items()}
+                props: dict[str, object] = {k: {"type": "string", "description": v} for k, v in spec.args_schema.items()}
+                if "sources" in props:
+                    props["sources"] = {"type":"array", "minItems":1, "maxItems":20, "items":{
+                        "type":"object", "required":["id","revision"], "properties":{"id":{"type":"string"},"revision":{"type":"integer"}}}}
                 tools.append(
                     {
                         "name": spec.mcp_tool,
@@ -905,7 +959,9 @@ class LinuxMcpServer:
             str_args: dict[str, str] = {}
             if isinstance(raw_args, dict):
                 for k, v in raw_args.items():
-                    if isinstance(v, bool):
+                    if k == "sources" and not isinstance(v, str):  # The shared relay sends checked JSON text.
+                        str_args["sources"] = json.dumps(v)
+                    elif isinstance(v, bool):
                         str_args[str(k)] = "true" if v else "false"
                     else:
                         str_args[str(k)] = str(v)
@@ -993,7 +1049,7 @@ def main(argv: Optional[list[str]] = None, program: Optional[Path] = None) -> in
     # There is no way around the front end: without it, nothing else runs.
     front = SharedFrontEnd(program if program is not None else default_program())
     if not front.is_installed:
-        return _fail("RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-capture-dev build linux.")
+        return _fail("RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-kit build --platform linux-x86_64.")
     home = str(Path.home())
     if "mcp" in tokens:
         # "mcp" may also be a value, such as `vault-search --query mcp`, so the front end decides.
