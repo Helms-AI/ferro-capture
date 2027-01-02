@@ -1,0 +1,69 @@
+// Puts ferro-capture-dev in ~/.local/bin, and replaces an older copy.
+namespace dev;
+
+// Returns "installed", "updated" or "current". Empty on failure.
+// The new copy is moved into place in one step, so a command that is running keeps its own file.
+pub fn place_program(built: str, folder: str, name: str) -> str {
+    let target: str = join(folder, name)
+    if !exists(built) { let _ = fail_with("${built} was not built"); return "" }
+    if std.sys.Fs.is_dir(target) { let _ = fail_with("${target} is a folder"); return "" }
+    let linked: bool = sh_quiet("test -L ${q(target)}")
+    let present: bool = linked || exists(target)
+    if present && !linked && sh_quiet("test -x ${q(target)} && cmp -s ${q(built)} ${q(target)}") { return "current" }
+    let next: str = join(folder, ".${name}.new")
+    if !sh("mkdir -p ${q(folder)} && cp ${q(built)} ${q(next)} && chmod 755 ${q(next)} && mv -f ${q(next)} ${q(target)}") {
+        let _ = sh("rm -f ${q(next)}")
+        let _ = fail_with("could not write ${target}")
+        return ""
+    }
+    if present { "updated" } else { "installed" }
+}
+
+// Builds this checkout's ferro-capture-dev and installs it for the current user. Returns the result, or "" on failure.
+pub fn install_tool(root: str) -> str {
+    let name: str = "ferro-capture-dev"
+    if env("HOME").len() == 0u64 { let _ = fail_with("HOME is not set"); return "" }
+    let folder: str = join(env("HOME"), ".local/bin")
+    let work: str = make_temp_dir()
+    let built: str = join(work, name)
+    let result: str = if sh("${q(ferro_bin())} build ${q(join(root, "tools/dev"))} -o ${q(built)}") { place_program(built, folder, name) } else { "" }
+    drop_temp_dir(work)
+    if result.len() == 0u64 { return "" }
+    let found: str = output("command -v ${name}")
+    if found.len() == 0u64 { say("WARNING: ${folder} is not on your PATH") }
+    else if found != join(folder, name) { say("WARNING: ${found} comes first on your PATH") }
+    result
+}
+
+test "a_program_is_replaced_only_when_it_changed" {
+    let work: str = make_temp_dir()
+    let built: str = join(work, "built")
+    let folder: str = join(work, "a folder/bin")
+    let target: str = join(folder, "tool")
+    assert write(built, "#!/bin/sh\necho one\n") && place_program(built, folder, "tool") == "installed"
+    assert output(q(target)) == "one"
+    let first: str = output("ls -i ${q(target)}")
+    assert place_program(built, folder, "tool") == "current" && output("ls -i ${q(target)}") == first
+    assert write(built, "#!/bin/sh\necho two\n") && place_program(built, folder, "tool") == "updated"
+    assert output(q(target)) == "two" && output("ls -A ${q(folder)}") == "tool"
+    drop_temp_dir(work)
+}
+
+test "a_link_is_replaced_and_its_target_is_kept" {
+    let work: str = make_temp_dir()
+    let built: str = join(work, "built")
+    let other: str = join(work, "other")
+    assert write(built, "new\n") && write(other, "old\n") && sh("ln -s other ${q(join(work, "tool"))}")
+    assert place_program(built, work, "tool") == "updated"
+    assert read(other) == "old\n" && read(join(work, "tool")) == "new\n" && !sh("test -L ${q(join(work, "tool"))}")
+    drop_temp_dir(work)
+}
+
+test "a_folder_or_a_missing_build_changes_nothing" {
+    let work: str = make_temp_dir()
+    let built: str = join(work, "built")
+    assert place_program(built, work, "tool") == "" && !exists(join(work, "tool"))
+    assert write(built, "new\n") && sh("mkdir ${q(join(work, "tool"))}") && place_program(built, work, "tool") == ""
+    assert output("ls -A ${q(join(work, "tool"))}") == ""
+    drop_temp_dir(work)
+}

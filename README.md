@@ -116,8 +116,11 @@ macOS asks for Screen Recording access again after each unsigned rebuild. To kee
 
 ```sh
 mkdir -p .build && ferro build tools/dev -o .build/ferro-capture-dev
-.build/ferro-capture-dev --help
+.build/ferro-capture-dev install   # puts it in ~/.local/bin
+ferro-capture-dev --help
 ```
+
+Run `ferro-capture-dev install` again after `tools/dev` changes. It replaces the installed copy only if the program changed.
 
 ## Status
 

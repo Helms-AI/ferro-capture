@@ -17,6 +17,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Changed
 
+- For developers: `ferro-capture-dev install` puts that command in `~/.local/bin`, and replaces it only if it changed.
 - Cards on macOS have slightly rounder corners in the default theme, to match the shared corner scale.
 - On macOS, the capture cards and the Studio options scroll when the window is short. The capture controls and export buttons stay in view.
 - FerroCapture builds and releases with `ferro-kit`, like every other Ferro product. Built programs are no longer committed.
