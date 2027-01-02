@@ -1,5 +1,6 @@
 import AppKit
 import FerroCaptureKit
+import FerroUIWindow
 import SwiftUI
 
 struct SettingsShellScreen: View {
@@ -48,6 +49,10 @@ struct SettingsShellScreen: View {
                     .ferroButton()
                 }
                 Spacer()
+                FerroVersionLabel(BuildIdentity.version)
+                    .font(theme.labelFont(11.5, weight: .regular))
+                    .foregroundStyle(theme.textPrimary)
+                    .padding(.horizontal, 12)
             }
             .padding(theme.spaceMd)
             .frame(width: 220)
