@@ -4,8 +4,8 @@ namespace FerroCapture.Windows;
 /// <summary>The version, name and data folder of this build. A preview has its own.</summary>
 public static class BuildIdentity
 {
-    public const string Version = "0.7.0";
-    public const string Release = "0.7.0";
+    public const string Version = "0.8.0";
+    public const string Release = "0.8.0";
     public const string Channel = "release";
     public const string Name = "FerroCapture";
     public const string DataFolder = "FerroCapture";
