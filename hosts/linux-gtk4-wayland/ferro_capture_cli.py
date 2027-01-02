@@ -33,7 +33,7 @@ import hotkeys_and_tray as ht  # noqa: E402
 import storage_providers as sp  # noqa: E402
 from shared_front_end import CheckedCommand, SharedFrontEnd, default_program, read_checked_command  # noqa: E402
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 
 @dataclass(frozen=True)
