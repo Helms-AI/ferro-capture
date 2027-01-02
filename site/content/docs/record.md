@@ -25,7 +25,9 @@ ferro-capture --allow-av record-start --mic true --duration 10
 
 ## Save what just happened
 
-The app keeps the last 60 seconds in memory. Press Shift-Command-R after something happens, and that minute becomes a video.
+Replay is off until you turn it on. Press the Replay card on the Capture screen, and the app keeps the last 60 seconds in memory. Press Shift-Command-R after something happens, and that minute becomes a video.
+
+You can keep 30, 60 or 120 seconds. Turn replay off, and the app forgets what it kept.
 
 ```sh
 ferro-capture replay-save --last-seconds 30

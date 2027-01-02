@@ -23,7 +23,7 @@ The tool checks a value before it saves it, and refuses a name it does not know.
 | Keep the shadow around a window | `includeWindowShadow` | On |
 | Show the cursor in pictures | `includeCursorInStillCapture` | Off |
 | Length of the countdown | `countdownSeconds` | `3` |
-| Hide desktop icons during a capture | `hideDesktopIcons` | On |
+| Hide desktop icons, until you change it back | `hideDesktopIcons` | Off |
 | Play a sound | `playCaptureSound` | Off |
 | Copy each picture | `autoCopyToClipboard` | On |
 | What goes to the clipboard | `clipboardFormatPreset` | `raw_image` |
@@ -40,7 +40,7 @@ The tool checks a value before it saves it, and refuses a name it does not know.
 | Frames per second | `videoFps` | `60 fps` |
 | Format of exported videos | `videoExportFormat` | `MP4 · H.264 Hardware` |
 | Size to aim for | `videoSizeTarget` | `GitHub ≤ 10 MB` |
-| Length of the replay buffer | `replaySeconds` | `60` |
+| Seconds that replay keeps once it is on | `replaySeconds` | `60` |
 | Record system sound in the app | `systemAudioOn` | On |
 | Record the microphone in the app | `micOn` | On |
 | Keep voice and system sound apart | `separateAudioTracks` | On |
@@ -58,12 +58,14 @@ The tool checks a value before it saves it, and refuses a name it does not know.
 | Setting | Name | Default |
 | --- | --- | --- |
 | Theme | `themeId` | `ferro` |
-| Start at login | `launchAtLogin` | On |
+| Start at login | `launchAtLogin` | Off |
 | Stay in the menu bar | `keepInTray` | On |
 | Show shortcuts in the menu | `showTrayShortcuts` | On |
 | Where captures go by default | `defaultProviderId` | `local` |
 | Keep AI features on this computer | `aiOfflineOnly` | On |
 | Ask before AI changes anything | `aiProposeMode` | On |
+
+On a Mac, macOS keeps `launchAtLogin` and `hideDesktopIcons`. Change them in the app, because `settings-set` refuses them there.
 
 ## Windows left out of recordings
 

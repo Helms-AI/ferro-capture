@@ -17,6 +17,8 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Changed
 
+- On macOS, the Capture screen groups its buttons into pictures, video and tools, and says in plain words what each one does. The options for recordings sit below the video buttons, and your latest captures sit beside them.
+- On macOS, `settings-set` refuses `launchAtLogin` and `hideDesktopIcons`. macOS keeps both, so the command used to report success without changing anything.
 - Cards on macOS have slightly rounder corners in the default theme, to match the shared corner scale.
 - On macOS, the capture cards and the Studio options scroll when the window is short. The capture controls and export buttons stay in view.
 - FerroCapture builds and releases with `ferro-kit`, like every other Ferro product. Built programs are no longer committed.
@@ -28,6 +30,9 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Fixed
 
+- On macOS, **Launch at login** and **Hide desktop icons** show what macOS really does. Both used to show On in a new installation, although neither was.
+- On macOS, replay shows Off until you turn it on. The app used to say that it kept the last 60 seconds while it kept nothing. Replay also continues after a recording, shows Off when macOS stops it, and forgets what it kept when you turn it off.
+- On macOS, screen recordings are no longer called 4K. They are 1920 × 1080.
 - AI uses the attached captures even when more recent items exist. A missing or changed source requires reselection.
 - Concurrent edits no longer overwrite the full catalog. A failed Trash move on macOS preserves the file and its entry. Linked imports and protected captures stay out of cleanup.
 - The command line and agents follow the Vault folder chosen in Settings on macOS, including its permissions.

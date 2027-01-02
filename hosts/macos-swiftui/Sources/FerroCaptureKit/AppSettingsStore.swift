@@ -69,7 +69,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public static let `default` = AppSettings()
 
     public init(
-        launchAtLogin: Bool = true,
+        launchAtLogin: Bool = false,
         keepInTray: Bool = true,
         showTrayShortcuts: Bool = true,
         defaultImageFormat: String = "PNG",
@@ -94,7 +94,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         micOn: Bool = true,
         replaySeconds: Int = 60,
         countdownSeconds: Int = 3,
-        hideDesktopIcons: Bool = true,
+        hideDesktopIcons: Bool = false,
         themeId: String? = nil,
         defaultProviderId: String = StorageProviderId.local.rawValue,
         localVaultPath: String? = nil,

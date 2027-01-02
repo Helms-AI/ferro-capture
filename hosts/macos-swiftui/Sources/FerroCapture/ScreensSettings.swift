@@ -511,7 +511,7 @@ struct SettingsShellScreen: View {
                         FerroDropdown(selection: $model.videoFps, options: ["60 fps", "30 fps", "24 fps"], label: { $0 }, minWidth: 140, height: 28)
                     }
                     HStack {
-                        Text("Replay Ring Buffer").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("Replay keeps the last").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         FerroDropdown(
                             selection: Binding<Int>(
@@ -535,7 +535,7 @@ struct SettingsShellScreen: View {
                     HStack { Text("Record microphone by default").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.micOn) { model.setMicrophoneEnabled(!model.micOn) } }
                     HStack { Text("Separate system & mic tracks").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.separateAudioTracks) { model.separateAudioTracks.toggle() } }
                     HStack { Text("Show cursor in video recordings").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showCursorInVideo) { model.showCursorInVideo.toggle() } }
-                    HStack { Text("Hide desktop icons on capture").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.hideDesktopIcons) { model.toggleHideDesktopIcons() } }
+                    HStack { Text("Hide desktop icons. Finder restarts.").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.hideDesktopIcons) { model.toggleHideDesktopIcons() } }
 
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 

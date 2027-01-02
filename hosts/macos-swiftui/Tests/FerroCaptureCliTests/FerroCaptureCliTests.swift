@@ -688,6 +688,13 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertTrue(reloadedFmt.toJSONString().contains("JPEG"))
 
         // Unknown key fails closed
+        // macOS owns these two. Writing them to a file would report success and change nothing.
+        for key in ["launchAtLogin", "hide_desktop_icons"] {
+            let owned = dispatcher.dispatch(command: "settings-set", args: ["key": key, "value": "true"])
+            XCTAssertFalse(owned.ok, key)
+            XCTAssertEqual(owned.error?.code, "SETTING_BELONGS_TO_MACOS")
+        }
+
         let badKey = dispatcher.dispatch(command: "settings-set", args: ["key": "doesNotExist", "value": "123"])
         XCTAssertFalse(badKey.ok)
         XCTAssertEqual(badKey.error?.code, "UNKNOWN_SETTING_KEY")
