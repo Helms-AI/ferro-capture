@@ -33,6 +33,8 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Fixed
 
+- On macOS, notifications stay out of pictures, recordings, replay and GIFs when **Leave out of captures** is on for them. They used to show in all of these, although the switch was on.
+- On macOS, Slack and windows with `.env` in the title stay out of replay and GIFs too. They also stay out when they open during a recording. A new `.env` window, or Slack when it starts during a recording, can show for about a second.
 - On macOS, the watch folder switch shows whether the folder is really watched. It used to have no effect.
 - On macOS, a pipeline stops at a step it does not know, or when there is no text to copy. It used to report success. A pipeline that runs on an existing picture no longer takes a second one.
 - On macOS, **Launch at login** and **Hide desktop icons** show what macOS really does. Both used to show On in a new installation, although neither was.
