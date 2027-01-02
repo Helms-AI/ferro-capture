@@ -198,6 +198,9 @@ final class DraggableAppBundleChipNSView: NSView, NSDraggingSource {
     private var mutedColor: NSColor = .secondaryLabelColor
     private var accentColor: NSColor = .systemRed
     private var cornerRadius: CGFloat = 6
+    private var titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+    private var subtitleFont = NSFont.systemFont(ofSize: 11)
+    private var cueFont = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .medium)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -225,7 +228,10 @@ final class DraggableAppBundleChipNSView: NSView, NSDraggingSource {
         titleColor = NSColor(theme.textPrimary)
         mutedColor = NSColor(theme.textMuted)
         accentColor = NSColor(theme.accent)
-        cornerRadius = CGFloat(theme.radiusSm)
+        cornerRadius = theme.radiusSm
+        titleFont = theme.appKitSansFont(12.5, weight: .semibold)
+        subtitleFont = theme.appKitSansFont(11)
+        cueFont = theme.appKitMonoFont(10.5, weight: .medium)
         needsDisplay = true
     }
 
@@ -280,7 +286,7 @@ final class DraggableAppBundleChipNSView: NSView, NSDraggingSource {
         let rightCueX = bounds.width - 54
         if appURL != nil {
             let cueAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .medium),
+                .font: cueFont,
                 .foregroundColor: mutedColor,
             ]
             let cue = NSAttributedString(string: "Drag", attributes: cueAttrs)
@@ -295,12 +301,12 @@ final class DraggableAppBundleChipNSView: NSView, NSDraggingSource {
         paragraph.lineBreakMode = .byTruncatingTail
 
         let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+            .font: titleFont,
             .foregroundColor: titleColor,
             .paragraphStyle: paragraph,
         ]
         let subAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+            .font: subtitleFont,
             .foregroundColor: mutedColor,
             .paragraphStyle: paragraph,
         ]

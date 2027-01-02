@@ -12,7 +12,7 @@ struct VaultInspector: View {
     @State private var review: VaultBrief?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
             HStack {
                 Text("\(entries.count) selected").font(theme.displayFont(14))
                 Spacer()
@@ -26,9 +26,9 @@ struct VaultInspector: View {
             Picker("Selection", selection: $state.panel) {
                 ForEach(VaultPanel.allCases, id: \.self) { panel in Text(panel.rawValue).tag(panel) }
             }.labelsHidden().pickerStyle(.segmented)
-            Divider()
+            FerroDivider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: theme.spaceLg) {
                     if state.panel == .inspect {
                         if entries.count == 1, let entry = entries.first { single(entry) }
                         else { multiple }
@@ -47,7 +47,7 @@ struct VaultInspector: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .font(.system(size: 13))
+        .font(theme.sansFont(13))
         .padding(18)
         .onChange(of: state.panel, initial: true) { _, panel in
             if panel == .ask { model.askVault(entries) }
@@ -85,7 +85,7 @@ struct VaultInspector: View {
                 VaultImagePreview(entry: entry)
                     .onTapGesture { state.showFullPreview = true }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 FerroActionButton(title: "Preview") { state.showFullPreview = true }
                 FerroActionButton(title: "Edit") { model.openEntryInStudio(entry) }
                 FerroActionButton(title: entry.isKept ? "Unkeep" : "Keep") { model.setKept([entry], kept: !entry.isKept) }
@@ -135,9 +135,9 @@ struct VaultInspector: View {
         if state.processing.contains(entry.id) {
             ProgressView("Reading text…").controlSize(.small)
         } else if !entry.ocrText.isEmpty {
-            Divider()
+            FerroDivider()
             HStack {
-                Text("Recognized text").font(.headline)
+                Text("Recognized text").font(theme.sansFont(13, weight: .bold))
                 Spacer()
                 FerroActionButton(title: "Copy text") { model.copyVaultEntryText(entry); state.message = "Text copied" }
             }
@@ -145,7 +145,7 @@ struct VaultInspector: View {
         } else if entry.mediaType == .image {
             Text("No recognized text. Use More to try again.").foregroundStyle(theme.textSecondary)
         }
-        Divider()
+        FerroDivider()
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 9) {
             data("Captured", entry.vaultDate.formatted(date: .abbreviated, time: .standard))
             data("Source", entry.appName)
@@ -167,7 +167,7 @@ struct VaultInspector: View {
     }
 
     private var multiple: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
             HStack {
                 FerroActionButton(title: "Keep all") { model.setKept(entries, kept: true) }
                 FerroActionButton(title: "Reverse order") { state.selected.reverse() }
@@ -175,9 +175,9 @@ struct VaultInspector: View {
             }
             Text("Selection order sets comparison and guide order.").foregroundStyle(theme.textSecondary)
             ForEach(entries) { entry in
-                Divider()
+                FerroDivider(betweenRows: true)
                 HStack {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: theme.spaceXs) {
                         Text(entry.friendlyTitle).lineLimit(1).truncationMode(.middle)
                         Text(entry.vaultDate.formatted()).foregroundStyle(theme.textSecondary)
                     }
@@ -192,8 +192,8 @@ struct VaultInspector: View {
             }
             if entries.count == 2, let first = entries.first, let last = entries.last {
                 let difference = VaultDraft.difference(first, last)
-                Divider()
-                Text("Text changes in excerpts").font(.headline)
+                FerroDivider()
+                Text("Text changes in excerpts").font(theme.sansFont(13, weight: .bold))
                 if difference.addedLines.isEmpty && difference.removedLines.isEmpty {
                     Text("The reviewed excerpts have the same text.").foregroundStyle(theme.textSecondary)
                 }
@@ -210,7 +210,7 @@ struct VaultInspector: View {
                 .foregroundStyle(theme.textSecondary)
             if review.isTruncated { Text("Long excerpts have been shortened.").foregroundStyle(theme.warning) }
             Text(review.markdown).font(theme.monoFont(12)).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(theme.spaceMd)
                 .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
             HStack {
                 FerroActionButton(title: "Copy") { model.copyText(review.markdown, notice: "Brief copied") }
@@ -260,8 +260,8 @@ private struct VaultAsk: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroCaptureAppModel
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Sources").font(.headline)
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
+            Text("Sources").font(theme.sansFont(13, weight: .bold))
             ForEach(Array(model.aiSources.enumerated()), id: \.element.id) { i, entry in
                 HStack {
                     Button { model.showInVault([entry]) } label: {
@@ -280,8 +280,8 @@ private struct VaultAsk: View {
                     }
                 }
             }
-            Divider()
-            Text("Provider").font(.headline)
+            FerroDivider()
+            Text("Provider").font(theme.sansFont(13, weight: .bold))
             FerroDropdown(selection: $model.aiProviderLabel, options: model.availableAiProviderLabels, label: { $0 })
             Toggle("Offline only", isOn: $model.aiOfflineOnly).toggleStyle(.switch)
             let vision = model.selectedAiProvider?.descriptor.transport == .ollamaHttp && model.aiSourceImage != nil
@@ -289,7 +289,7 @@ private struct VaultAsk: View {
                 Toggle("Include original image for local vision", isOn: $model.vaultAIImageAllowed).toggleStyle(.switch)
             }
             Text(vision && model.vaultAIImageAllowed ? "Text and the original image" : "Text only · no original files")
-                .font(.caption).foregroundStyle(theme.textSecondary)
+                .font(theme.sansFont(10)).foregroundStyle(theme.textSecondary)
             DisclosureGroup("Review text sent with your question") {
                 Text(model.aiEvidence).font(theme.monoFont(11)).textSelection(.enabled)
             }
@@ -302,7 +302,7 @@ private struct VaultAsk: View {
             }
             if let provider = model.selectedAiProvider, provider.descriptor.transport != .localDeterministic,
                AiComposerPolicy.isProviderAllowed(provider: provider, offlineOnly: model.aiOfflineOnly) {
-                Text("Question").font(.headline)
+                Text("Question").font(theme.sansFont(13, weight: .bold))
                 TextField("Ask about these sources", text: $model.aiPrompt, axis: .vertical).lineLimit(1...5)
                 if model.aiDraft.isActive {
                     FerroActionButton(title: "Stop") { model.stopAiStream() }
@@ -316,7 +316,7 @@ private struct VaultAsk: View {
                     .foregroundStyle(theme.textSecondary)
             }
             if !model.aiDraft.visibleText.isEmpty {
-                Divider()
+                FerroDivider()
                 Text(model.aiDraft.visibleText).textSelection(.enabled)
                 if !model.aiDraft.isActive {
                     HStack {

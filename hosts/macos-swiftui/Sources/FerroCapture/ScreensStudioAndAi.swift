@@ -69,13 +69,13 @@ struct ImageStudioScreen: View {
             HStack(spacing: 8) {
                 HStack(spacing: 2) {
                     Text("Image")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(theme.sansFont(12, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                         .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(RoundedRectangle(cornerRadius: max(2, theme.radiusSm - 1)).fill(theme.elevated))
+                        .background(RoundedRectangle(cornerRadius: theme.radiusInner).fill(theme.elevated))
                     Button { model.navigate("studio_video") } label: {
                         Text("Video")
-                            .font(.system(size: 12))
+                            .font(theme.sansFont(12))
                             .foregroundStyle(theme.textSecondary)
                             .padding(.horizontal, 10).padding(.vertical, 4)
                     }
@@ -190,7 +190,7 @@ struct ImageStudioScreen: View {
 
                         Button { model.setStudioZoom(100) } label: {
                             Text("Fit")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(theme.sansFont(10.5, weight: .medium))
                                 .foregroundStyle(theme.textSecondary)
                                 .padding(.horizontal, 5)
                                 .frame(height: 22)
@@ -218,7 +218,7 @@ struct ImageStudioScreen: View {
                                 .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(active ? theme.accent : theme.textSecondary)
                                 .frame(width: 30, height: 30)
-                                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(active ? theme.accent.opacity(0.14) : .clear))
+                                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(active ? theme.accentSoft : .clear))
                                 .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(active ? theme.accent : .clear, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
@@ -229,7 +229,7 @@ struct ImageStudioScreen: View {
                 }
                 .padding(.vertical, 10)
                 .frame(width: 44)
-                .background(theme.surface)
+                .background(theme.rail)
                 .overlay(alignment: .trailing) { Rectangle().fill(theme.borderSubtle).frame(width: 1) }
 
                 // Center Dot-Grid Canvas
@@ -271,176 +271,178 @@ struct ImageStudioScreen: View {
 
                 // Right Beautifier & Export Inspector (268pt)
                 VStack(alignment: .leading, spacing: 13) {
-                    Text("Beautifier & Export")
-                        .font(theme.displayFont(13))
-                        .foregroundStyle(theme.textPrimary)
+                    // The options scroll so that the export actions stay in view.
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 13) {
+                            Text("Beautifier & Export")
+                                .font(theme.displayFont(13))
+                                .foregroundStyle(theme.textPrimary)
 
-                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                            Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Backdrop").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                        HStack(spacing: 6) {
-                            ForEach(BackdropPreset.allCases) { preset in
-                                Button { model.beautifier.backdrop = preset } label: {
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(LinearGradient(colors: [Color(ferroHex: preset.startHex), Color(ferroHex: preset.endHex)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                        .frame(height: 24)
-                                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(model.beautifier.backdrop == preset ? theme.accent : theme.borderSubtle, lineWidth: model.beautifier.backdrop == preset ? 1.5 : 1))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    sliderField(label: "Padding", valueText: "\(Int(model.beautifier.padding)) px", value: $model.beautifier.padding, in: 12...72)
-                    sliderField(label: "Corner Radius", valueText: "\(Int(model.beautifier.cornerRadius)) px", value: $model.beautifier.cornerRadius, in: 0...24)
-                    sliderField(label: "Drop Shadow", valueText: "\(Int(model.studioDropShadow))%", value: $model.studioDropShadow, in: 0...100)
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Aspect Ratio").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                        FerroDropdown(
-                            selection: $model.studioAspectRatio,
-                            options: ["Auto · Source", "16 : 9 · Landscape", "4 : 3 · Docs", "1 : 1 · Square", "9 : 16 · Social"],
-                            label: { $0 },
-                            fullWidth: true
-                        )
-                    }
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Format & Scale").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                        HStack(spacing: 6) {
-                            FerroDropdown(
-                                selection: $model.studioExportFormat,
-                                options: ["PNG", "PNG (Optimized)", "WebP (Lossless)", "HEIC (Small)", "JPEG", "PDF"],
-                                label: { $0 },
-                                fullWidth: true
-                            )
-                            FerroDropdown(
-                                selection: $model.studioExportScale,
-                                options: ["1×", "2×"],
-                                label: { $0 },
-                                fullWidth: true
-                            )
-                        }
-                    }
-
-                    HStack {
-                        Text("Window frame chrome").font(.system(size: 12)).foregroundStyle(theme.textPrimary)
-                        Spacer()
-                        FerroToggleSwitch(isOn: model.beautifier.windowChrome) { model.beautifier.windowChrome.toggle() }
-                    }
-
-                    HStack {
-                        Text("Smart redact faces").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
-                        Spacer()
-                        FerroToggleSwitch(isOn: model.smartRedactIncludeFaces) { model.smartRedactIncludeFaces.toggle() }
-                    }
-
-                    if let selId = model.selectedAnnotationId,
-                       let selAnn = model.studioAnnotations.first(where: { $0.id == selId }) {
-                        Rectangle().fill(theme.borderSubtle).frame(height: 1)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Layer Style").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                            HStack(spacing: 6) {
-                                ForEach(["#dc2626", "#f59e0b", "#10b981", "#3b82f6", "#e2e8f0"], id: \.self) { hex in
-                                    Button {
-                                        model.updateAnnotationStyle(id: selAnn.id, hexColor: hex, strokeColorHex: hex)
-                                    } label: {
-                                        Circle()
-                                            .fill(Color(ferroHex: hex))
-                                            .frame(width: 16, height: 16)
-                                            .overlay(Circle().strokeBorder(selAnn.hexColor == hex ? .white : .clear, lineWidth: 1.5))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                Spacer()
-                                Text(String(format: "%.1fpt", selAnn.strokeWidth ?? 2.2))
-                                    .font(theme.monoFont(10))
-                                    .foregroundStyle(theme.textMuted)
-                            }
-                            if selAnn.kind == .magnifyLoupe {
-                                HStack(spacing: 4) {
-                                    Text("Zoom").font(.system(size: 11)).foregroundStyle(theme.textSecondary)
-                                    Spacer()
-                                    ForEach([1.5, 2.0, 3.0], id: \.self) { z in
-                                        FerroActionButton(title: String(format: "%.1f×", z), height: 22, horizontalPadding: 6) {
-                                            model.updateAnnotationStyle(id: selAnn.id, magnifyZoom: z)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Backdrop").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                HStack(spacing: 6) {
+                                    ForEach(BackdropPreset.allCases) { preset in
+                                        Button { model.beautifier.backdrop = preset } label: {
+                                            RoundedRectangle(cornerRadius: theme.radiusSm)
+                                                .fill(LinearGradient(colors: [Color(ferroHex: preset.startHex), Color(ferroHex: preset.endHex)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                                .frame(height: 24)
+                                                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(model.beautifier.backdrop == preset ? theme.accent : theme.borderSubtle, lineWidth: model.beautifier.backdrop == preset ? 1.5 : 1))
                                         }
+                                        .buttonStyle(.plain)
                                     }
                                 }
                             }
-                            if selAnn.kind == .text {
-                                HStack(spacing: 4) {
-                                    Text("Font").font(.system(size: 11)).foregroundStyle(theme.textSecondary)
-                                    Spacer()
-                                    ForEach([12.0, 16.0, 20.0], id: \.self) { fs in
-                                        FerroActionButton(title: "\(Int(fs))pt", height: 22, horizontalPadding: 6) {
-                                            model.updateAnnotationStyle(id: selAnn.id, fontSize: fs)
-                                        }
-                                    }
+
+                            sliderField(label: "Padding", valueText: "\(Int(model.beautifier.padding)) px", value: $model.beautifier.padding, in: 12...72)
+                            sliderField(label: "Corner Radius", valueText: "\(Int(model.beautifier.cornerRadius)) px", value: $model.beautifier.cornerRadius, in: 0...24)
+                            sliderField(label: "Drop Shadow", valueText: "\(Int(model.studioDropShadow))%", value: $model.studioDropShadow, in: 0...100)
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Aspect Ratio").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                FerroDropdown(
+                                    selection: $model.studioAspectRatio,
+                                    options: ["Auto · Source", "16 : 9 · Landscape", "4 : 3 · Docs", "1 : 1 · Square", "9 : 16 · Social"],
+                                    label: { $0 },
+                                    fullWidth: true
+                                )
+                            }
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Format & Scale").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                HStack(spacing: 6) {
+                                    FerroDropdown(
+                                        selection: $model.studioExportFormat,
+                                        options: ["PNG", "PNG (Optimized)", "WebP (Lossless)", "HEIC (Small)", "JPEG", "PDF"],
+                                        label: { $0 },
+                                        fullWidth: true
+                                    )
+                                    FerroDropdown(
+                                        selection: $model.studioExportScale,
+                                        options: ["1×", "2×"],
+                                        label: { $0 },
+                                        fullWidth: true
+                                    )
                                 }
                             }
-                        }
-                    }
 
-                    if let textAnn = selectedTextAnnotation {
-                        Rectangle().fill(theme.borderSubtle).frame(height: 1)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Callout Text").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                            HStack(spacing: 6) {
-                                TextField("Callout text…", text: $annotationTextDraft)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(theme.textPrimary)
-                                    .padding(.horizontal, 8)
-                                    .frame(height: 26)
-                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                                    .onSubmit { commitTextEdit(textAnn.id) }
-                                FerroActionButton(title: "Apply", height: 26, horizontalPadding: 8) {
-                                    commitTextEdit(textAnn.id)
-                                }
-                            }
-                        }
-                    }
-
-                    if let cropRect = activeCropDisplayRect {
-                        Rectangle().fill(theme.borderSubtle).frame(height: 1)
-                        VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text("Crop Region").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                Text("Window frame chrome").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
                                 Spacer()
-                                Text("\(Int((cropRect.width * 100).rounded()))% × \(Int((cropRect.height * 100).rounded()))%")
-                                    .font(theme.monoFont(10.5))
-                                    .foregroundStyle(theme.textMuted)
+                                FerroToggleSwitch(isOn: model.beautifier.windowChrome) { model.beautifier.windowChrome.toggle() }
                             }
-                            HStack(spacing: 6) {
-                                if pendingCropAnnotation != nil {
-                                    FerroActionButton(title: "Apply Crop", height: 26, fullWidth: true) {
-                                        model.applyActiveCropAnnotation()
+
+                            HStack {
+                                Text("Smart redact faces").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                                Spacer()
+                                FerroToggleSwitch(isOn: model.smartRedactIncludeFaces) { model.smartRedactIncludeFaces.toggle() }
+                            }
+
+                            if let selId = model.selectedAnnotationId,
+                               let selAnn = model.studioAnnotations.first(where: { $0.id == selId }) {
+                                Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Layer Style").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                    HStack(spacing: 6) {
+                                        ForEach(["#dc2626", "#f59e0b", "#10b981", "#3b82f6", "#e2e8f0"], id: \.self) { hex in
+                                            Button {
+                                                model.updateAnnotationStyle(id: selAnn.id, hexColor: hex, strokeColorHex: hex)
+                                            } label: {
+                                                Circle()
+                                                    .fill(Color(ferroHex: hex))
+                                                    .frame(width: 16, height: 16)
+                                                    .overlay(Circle().strokeBorder(selAnn.hexColor == hex ? .white : .clear, lineWidth: 1.5))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        Spacer()
+                                        Text(String(format: "%.1fpt", selAnn.strokeWidth ?? 2.2))
+                                            .font(theme.monoFont(10))
+                                            .foregroundStyle(theme.textMuted)
+                                    }
+                                    if selAnn.kind == .magnifyLoupe {
+                                        HStack(spacing: theme.spaceXs) {
+                                            Text("Zoom").font(theme.sansFont(11)).foregroundStyle(theme.textSecondary)
+                                            Spacer()
+                                            ForEach([1.5, 2.0, 3.0], id: \.self) { z in
+                                                FerroActionButton(title: String(format: "%.1f×", z), height: 22, horizontalPadding: 6) {
+                                                    model.updateAnnotationStyle(id: selAnn.id, magnifyZoom: z)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if selAnn.kind == .text {
+                                        HStack(spacing: theme.spaceXs) {
+                                            Text("Font").font(theme.sansFont(11)).foregroundStyle(theme.textSecondary)
+                                            Spacer()
+                                            ForEach([12.0, 16.0, 20.0], id: \.self) { fs in
+                                                FerroActionButton(title: "\(Int(fs))pt", height: 22, horizontalPadding: 6) {
+                                                    model.updateAnnotationStyle(id: selAnn.id, fontSize: fs)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                FerroActionButton(title: "Reset Crop", height: 26, fullWidth: true) {
-                                    model.resetStudioCrop()
+                            }
+
+                            if let textAnn = selectedTextAnnotation {
+                                Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Callout Text").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                    HStack(spacing: 6) {
+                                        TextField("Callout text…", text: $annotationTextDraft)
+                                            .textFieldStyle(.plain)
+                                            .font(theme.sansFont(12))
+                                            .foregroundStyle(theme.textPrimary)
+                                            .padding(.horizontal, 8)
+                                            .frame(height: 26)
+                                            .ferroField()
+                                            .onSubmit { commitTextEdit(textAnn.id) }
+                                        FerroActionButton(title: "Apply", height: 26, horizontalPadding: 8) {
+                                            commitTextEdit(textAnn.id)
+                                        }
+                                    }
                                 }
+                            }
+
+                            if let cropRect = activeCropDisplayRect {
+                                Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text("Crop Region").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                        Spacer()
+                                        Text("\(Int((cropRect.width * 100).rounded()))% × \(Int((cropRect.height * 100).rounded()))%")
+                                            .font(theme.monoFont(10.5))
+                                            .foregroundStyle(theme.textMuted)
+                                    }
+                                    HStack(spacing: 6) {
+                                        if pendingCropAnnotation != nil {
+                                            FerroActionButton(title: "Apply Crop", height: 26, fullWidth: true) {
+                                                model.applyActiveCropAnnotation()
+                                            }
+                                        }
+                                        FerroActionButton(title: "Reset Crop", height: 26, fullWidth: true) {
+                                            model.resetStudioCrop()
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !model.lastExportSummary.isEmpty {
+                                Text(model.lastExportSummary)
+                                    .font(theme.monoFont(10.5))
+                                    .foregroundStyle(theme.success)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
                         }
                     }
 
-                    if !model.lastExportSummary.isEmpty {
-                        Text(model.lastExportSummary)
-                            .font(theme.monoFont(10.5))
-                            .foregroundStyle(theme.success)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-
-                    Spacer()
-
-                    VStack(spacing: 8) {
+                    VStack(spacing: theme.spaceSm) {
                         if !model.hasStudioImageLoaded {
                             Text("Load or capture an image to export or upload")
-                                .font(.system(size: 11))
+                                .font(theme.sansFont(11))
                                 .foregroundStyle(theme.textMuted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -468,7 +470,8 @@ struct ImageStudioScreen: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, theme.spaceLg)
                 .frame(width: 268)
                 .background(theme.surface)
                 .overlay(alignment: .leading) { Rectangle().fill(theme.borderSubtle).frame(width: 1) }
@@ -562,17 +565,17 @@ struct ImageStudioScreen: View {
             Image(systemName: "photo.on.rectangle.angled")
                 .font(.system(size: 32, weight: .light))
                 .foregroundStyle(theme.textMuted)
-            VStack(spacing: 4) {
+            VStack(spacing: theme.spaceXs) {
                 Text("No image loaded")
                     .font(theme.displayFont(16))
                     .foregroundStyle(theme.textPrimary)
                 Text("Capture a region or open an image file to annotate, redact, and export.")
-                    .font(.system(size: 12.5))
+                    .font(theme.sansFont(12.5))
                     .foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 FerroActionButton(title: "Capture Region", height: 30, isPrimary: true) {
                     model.triggerCapture(mode: "region")
                 }
@@ -588,12 +591,12 @@ struct ImageStudioScreen: View {
         }
         .padding(32)
         .frame(maxWidth: 540)
-        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: theme.radiusLg).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusLg).strokeBorder(theme.borderSubtle, lineWidth: 1))
     }
 
     private func visualDiffCanvas(availableSize: CGSize) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: theme.spaceMd) {
             HStack(spacing: 10) {
                 Text("Visual Diff")
                     .font(theme.displayFont(14))
@@ -635,8 +638,8 @@ struct ImageStudioScreen: View {
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: availableSize.width - 20, maxHeight: availableSize.height - 96)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
             } else {
                 Text("Comparing captures…")
                     .font(theme.monoFont(12))
@@ -647,7 +650,7 @@ struct ImageStudioScreen: View {
             if model.visualDiffMode == .curtainSplit {
                 HStack(spacing: 10) {
                     Text("Split")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(theme.sansFont(11, weight: .semibold))
                         .foregroundStyle(theme.textSecondary)
                     FerroSlider(
                         value: Binding<Double>(
@@ -663,7 +666,7 @@ struct ImageStudioScreen: View {
                 .padding(.horizontal, 14)
             }
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, theme.spaceMd)
         .frame(maxWidth: availableSize.width, maxHeight: availableSize.height)
         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
@@ -1039,7 +1042,7 @@ struct ImageStudioScreen: View {
     private func sliderField(label: String, valueText: String, value: Binding<Double>, in range: ClosedRange<Double>) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                Text(label).font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                 Spacer()
                 Text(valueText).font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
             }
@@ -1368,16 +1371,16 @@ struct VideoStudioScreen: View {
                 HStack(spacing: 2) {
                     Button { model.navigate("studio_image") } label: {
                         Text("Image")
-                            .font(.system(size: 12))
+                            .font(theme.sansFont(12))
                             .foregroundStyle(theme.textSecondary)
                             .padding(.horizontal, 10).padding(.vertical, 4)
                     }
                     .buttonStyle(.plain)
                     Text("Video")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(theme.sansFont(12, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                         .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(RoundedRectangle(cornerRadius: max(2, theme.radiusSm - 1)).fill(theme.elevated))
+                        .background(RoundedRectangle(cornerRadius: theme.radiusInner).fill(theme.elevated))
                 }
                 .padding(2)
                 .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
@@ -1600,13 +1603,13 @@ struct VideoStudioScreen: View {
                             timelineAudioRow(
                                 label: "System Audio",
                                 symbol: "speaker.wave.2",
-                                color: Color(ferroHex: "#60a5fa"),
+                                color: theme.systemAudioTrack,
                                 peaks: model.videoSystemWaveformPeaks
                             )
                             timelineAudioRow(
                                 label: "Microphone",
                                 symbol: "mic",
-                                color: theme.success,
+                                color: theme.microphoneTrack,
                                 peaks: model.videoMicWaveformPeaks
                             )
                         }
@@ -1649,169 +1652,171 @@ struct VideoStudioScreen: View {
 
                 // Right Auto-Polish & Export Inspector (268pt)
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Auto-Polish & Export")
-                        .font(theme.displayFont(13))
-                        .foregroundStyle(theme.textPrimary)
+                    // The options scroll so that the export actions stay in view.
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("Auto-Polish & Export")
+                                .font(theme.displayFont(13))
+                                .foregroundStyle(theme.textPrimary)
 
-                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                            Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
-                    HStack {
-                        Text("Auto-zoom on click").font(.system(size: 12)).foregroundStyle(theme.textPrimary)
-                        Spacer()
-                        FerroToggleSwitch(isOn: model.videoAutoZoom) { model.videoAutoZoom.toggle() }
-                    }
-                    HStack {
-                        Text("Motion blur").font(.system(size: 12)).foregroundStyle(theme.textPrimary)
-                        Spacer()
-                        FerroToggleSwitch(isOn: model.videoMotionBlur) { model.videoMotionBlur.toggle() }
-                    }
-                    HStack {
-                        Text("Click ripples & keys HUD").font(.system(size: 12)).foregroundStyle(theme.textPrimary)
-                        Spacer()
-                        FerroToggleSwitch(isOn: model.videoClickRipples) { model.videoClickRipples.toggle() }
-                    }
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text("Cursor Smoothing").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                            Spacer()
-                            Text("\(Int(model.videoCursorSmoothing * 100))%").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
-                        }
-                        FerroSlider(value: $model.videoCursorSmoothing, in: 0...1)
-                    }
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Webcam Layout").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                        FerroDropdown(
-                            selection: $model.videoWebcamLayout,
-                            options: ["Circle · Bottom Right", "Rounded · Bottom Left", "Circle · Top Right", "Rounded · Top Left", "Hidden"],
-                            label: { $0 },
-                            fullWidth: true
-                        )
-                    }
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Export Format").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                        FerroDropdown(
-                            selection: $model.videoExportFormat,
-                            options: ["MP4 · H.264 Hardware", "MOV · HEVC 10-bit", "Smart GIF · Palette"],
-                            label: { $0 },
-                            fullWidth: true
-                        )
-                    }
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Size Target").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                        FerroDropdown(
-                            selection: $model.videoSizeTarget,
-                            options: ["GitHub ≤ 10 MB", "Discord ≤ 25 MB", "Original Quality"],
-                            label: { $0 },
-                            fullWidth: true
-                        )
-                    }
-
-                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Window Lock")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(theme.textSecondary)
-                            Spacer()
-                            FerroDropdown(
-                                selection: Binding<Int>(
-                                    get: { model.lockedWindowID ?? 0 },
-                                    set: { model.lockedWindowID = $0 == 0 ? nil : $0 }
-                                ),
-                                options: [0] + model.availableWindows.map(\.id),
-                                label: { id in
-                                    if id == 0 { return "Full Display" }
-                                    return model.availableWindows.first { $0.id == id }.map { "\($0.ownerName)" } ?? "Win \(id)"
-                                },
-                                minWidth: 120,
-                                height: 24
-                            )
-                            .onAppear { model.refreshAvailableWindows() }
-                        }
-                        if model.lockedWindowID != nil {
                             HStack {
-                                Text("Follow across displays")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(theme.textPrimary)
+                                Text("Auto-zoom on click").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
                                 Spacer()
-                                FerroToggleSwitch(isOn: model.followWindowAcrossDisplays) {
-                                    model.followWindowAcrossDisplays.toggle()
-                                }
+                                FerroToggleSwitch(isOn: model.videoAutoZoom) { model.videoAutoZoom.toggle() }
                             }
-                        }
-                    }
-
-                    Rectangle().fill(theme.borderSubtle).frame(height: 1)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Live Privacy")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(theme.textSecondary)
-                        ForEach(model.livePrivacyRules) { rule in
                             HStack {
-                                Text(rule.label)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(theme.textPrimary)
-                                    .lineLimit(1)
+                                Text("Motion blur").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
                                 Spacer()
-                                FerroToggleSwitch(isOn: rule.enabled) {
-                                    model.toggleLivePrivacyRule(id: rule.id)
-                                }
+                                FerroToggleSwitch(isOn: model.videoMotionBlur) { model.videoMotionBlur.toggle() }
                             }
-                        }
-                    }
-
-                    if !model.videoCaptions.isEmpty {
-                        Rectangle().fill(theme.borderSubtle).frame(height: 1)
-                        VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text("Captions (\(model.videoCaptions.count))")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(theme.textSecondary)
+                                Text("Click ripples & keys HUD").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
                                 Spacer()
-                                FerroActionButton(title: "+ Cue", height: 22, horizontalPadding: 6) {
-                                    let start = model.videoPlayheadFraction * activeDurationSec
-                                    model.insertCaptionCue(startSec: start, endSec: start + 2.0, text: "New caption")
-                                }
+                                FerroToggleSwitch(isOn: model.videoClickRipples) { model.videoClickRipples.toggle() }
                             }
-                            ForEach(model.videoCaptions.prefix(3), id: \.index) { cue in
-                                HStack(spacing: 4) {
-                                    TextField("Caption…", text: Binding(
-                                        get: { cue.text },
-                                        set: { model.updateCaptionCue(index: cue.index, text: $0) }
-                                    ))
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(theme.textPrimary)
-                                    .padding(.horizontal, 6)
-                                    .frame(height: 22)
-                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                                    Button {
-                                        model.deleteCaptionCue(index: cue.index)
-                                    } label: {
-                                        Text("×")
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(theme.textMuted)
-                                            .frame(width: 18, height: 22)
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Text("Cursor Smoothing").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                    Spacer()
+                                    Text("\(Int(model.videoCursorSmoothing * 100))%").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
+                                }
+                                FerroSlider(value: $model.videoCursorSmoothing, in: 0...1)
+                            }
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Webcam Layout").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                FerroDropdown(
+                                    selection: $model.videoWebcamLayout,
+                                    options: ["Circle · Bottom Right", "Rounded · Bottom Left", "Circle · Top Right", "Rounded · Top Left", "Hidden"],
+                                    label: { $0 },
+                                    fullWidth: true
+                                )
+                            }
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Export Format").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                FerroDropdown(
+                                    selection: $model.videoExportFormat,
+                                    options: ["MP4 · H.264 Hardware", "MOV · HEVC 10-bit", "Smart GIF · Palette"],
+                                    label: { $0 },
+                                    fullWidth: true
+                                )
+                            }
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Size Target").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                FerroDropdown(
+                                    selection: $model.videoSizeTarget,
+                                    options: ["GitHub ≤ 10 MB", "Discord ≤ 25 MB", "Original Quality"],
+                                    label: { $0 },
+                                    fullWidth: true
+                                )
+                            }
+
+                            Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("Window Lock")
+                                        .font(theme.sansFont(11, weight: .semibold))
+                                        .foregroundStyle(theme.textSecondary)
+                                    Spacer()
+                                    FerroDropdown(
+                                        selection: Binding<Int>(
+                                            get: { model.lockedWindowID ?? 0 },
+                                            set: { model.lockedWindowID = $0 == 0 ? nil : $0 }
+                                        ),
+                                        options: [0] + model.availableWindows.map(\.id),
+                                        label: { id in
+                                            if id == 0 { return "Full Display" }
+                                            return model.availableWindows.first { $0.id == id }.map { "\($0.ownerName)" } ?? "Win \(id)"
+                                        },
+                                        minWidth: 120,
+                                        height: 24
+                                    )
+                                    .onAppear { model.refreshAvailableWindows() }
+                                }
+                                if model.lockedWindowID != nil {
+                                    HStack {
+                                        Text("Follow across displays")
+                                            .font(theme.sansFont(11.5))
+                                            .foregroundStyle(theme.textPrimary)
+                                        Spacer()
+                                        FerroToggleSwitch(isOn: model.followWindowAcrossDisplays) {
+                                            model.followWindowAcrossDisplays.toggle()
+                                        }
                                     }
-                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            Rectangle().fill(theme.borderSubtle).frame(height: 1)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Live Privacy")
+                                    .font(theme.sansFont(11, weight: .semibold))
+                                    .foregroundStyle(theme.textSecondary)
+                                ForEach(model.livePrivacyRules) { rule in
+                                    HStack {
+                                        Text(rule.label)
+                                            .font(theme.sansFont(11.5))
+                                            .foregroundStyle(theme.textPrimary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        FerroToggleSwitch(isOn: rule.enabled) {
+                                            model.toggleLivePrivacyRule(id: rule.id)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !model.videoCaptions.isEmpty {
+                                Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text("Captions (\(model.videoCaptions.count))")
+                                            .font(theme.sansFont(11, weight: .semibold))
+                                            .foregroundStyle(theme.textSecondary)
+                                        Spacer()
+                                        FerroActionButton(title: "+ Cue", height: 22, horizontalPadding: 6) {
+                                            let start = model.videoPlayheadFraction * activeDurationSec
+                                            model.insertCaptionCue(startSec: start, endSec: start + 2.0, text: "New caption")
+                                        }
+                                    }
+                                    ForEach(model.videoCaptions.prefix(3), id: \.index) { cue in
+                                        HStack(spacing: theme.spaceXs) {
+                                            TextField("Caption…", text: Binding(
+                                                get: { cue.text },
+                                                set: { model.updateCaptionCue(index: cue.index, text: $0) }
+                                            ))
+                                            .textFieldStyle(.plain)
+                                            .font(theme.sansFont(11))
+                                            .foregroundStyle(theme.textPrimary)
+                                            .padding(.horizontal, 6)
+                                            .frame(height: 22)
+                                            .ferroField()
+                                            Button {
+                                                model.deleteCaptionCue(index: cue.index)
+                                            } label: {
+                                                Text("×")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(theme.textMuted)
+                                                    .frame(width: 18, height: 22)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    Spacer()
-
-                    VStack(spacing: 8) {
+                    VStack(spacing: theme.spaceSm) {
                         if !model.isRecording && model.activeVideoURL == nil {
                             Text("Record or open a video to export")
-                                .font(.system(size: 11))
+                                .font(theme.sansFont(11))
                                 .foregroundStyle(theme.textMuted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1836,7 +1841,8 @@ struct VideoStudioScreen: View {
                         .opacity(model.activeVideoURL == nil ? 0.5 : 1.0)
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, theme.spaceLg)
                 .frame(width: 268)
                 .background(theme.surface)
                 .overlay(alignment: .leading) { Rectangle().fill(theme.borderSubtle).frame(width: 1) }
@@ -1850,17 +1856,17 @@ struct VideoStudioScreen: View {
             Image(systemName: "video.badge.plus")
                 .font(.system(size: 32, weight: .light))
                 .foregroundStyle(theme.textMuted)
-            VStack(spacing: 4) {
+            VStack(spacing: theme.spaceXs) {
                 Text("No video loaded")
                     .font(theme.displayFont(16))
                     .foregroundStyle(theme.textPrimary)
                 Text("Start a screen recording or open an MP4/MOV file to trim, zoom, caption, and export.")
-                    .font(.system(size: 12.5))
+                    .font(theme.sansFont(12.5))
                     .foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 FerroActionButton(title: model.isRecording ? "■ Stop Recording" : "● Start Recording", height: 30, isPrimary: true) {
                     model.toggleRecordingState()
                 }
@@ -1871,8 +1877,8 @@ struct VideoStudioScreen: View {
         }
         .padding(32)
         .frame(maxWidth: 540)
-        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: theme.radiusLg).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusLg).strokeBorder(theme.borderSubtle, lineWidth: 1))
     }
 
     private var timelineVideoRow: some View {
@@ -1891,9 +1897,9 @@ struct VideoStudioScreen: View {
                         ForEach(Array(liveSegments.enumerated()), id: \.element.id) { _, seg in
                             let segW = max(28, usable * CGFloat(seg.effectiveDurationSec / totalDur))
                             let rangeText = "\(formatShortSec(seg.startSec))–\(formatShortSec(seg.endSec))"
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(seg.isMuted ? theme.elevated.opacity(0.6) : Color(ferroHex: "#3e4e70").opacity(0.32))
-                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(seg.isMuted ? theme.borderSubtle : Color(ferroHex: "#5d739e"), lineWidth: 1))
+                            RoundedRectangle(cornerRadius: theme.radiusSm)
+                                .fill(seg.isMuted ? theme.elevated.opacity(0.6) : theme.infoSoft)
+                                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(seg.isMuted ? theme.borderSubtle : theme.info, lineWidth: 1))
                                 .overlay(alignment: .leading) {
                                     HStack(spacing: 4) {
                                         if seg.isMuted {
@@ -1909,7 +1915,7 @@ struct VideoStudioScreen: View {
                                     .padding(.horizontal, 8)
                                 }
                                 .frame(width: segW, height: 24)
-                                .contentShape(RoundedRectangle(cornerRadius: 4))
+                                .contentShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                                 .onTapGesture {
                                     model.toggleTimelineSegmentMute(id: seg.id)
                                 }
@@ -1949,7 +1955,7 @@ struct VideoStudioScreen: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.borderRow).frame(height: 1) }
     }
 
     private func formatShortSec(_ seconds: Double) -> String {
@@ -1968,9 +1974,9 @@ struct VideoStudioScreen: View {
             } else {
                 HStack(spacing: 24) {
                     ForEach(Array(model.videoZoomKeyframes.enumerated()), id: \.offset) { _, span in
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(theme.accent.opacity(0.18))
-                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(theme.accent, lineWidth: 1))
+                        RoundedRectangle(cornerRadius: theme.radiusSm)
+                            .fill(theme.accentSoft)
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.accent, lineWidth: 1))
                             .overlay(alignment: .leading) {
                                 Text(span).font(theme.monoFont(10.5)).foregroundStyle(theme.textPrimary).padding(.horizontal, 8).lineLimit(1)
                             }
@@ -1981,13 +1987,13 @@ struct VideoStudioScreen: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.borderRow).frame(height: 1) }
     }
 
     private func timelineAudioRow(label: String, symbol: String, color: Color, peaks: [Float]) -> some View {
         HStack(spacing: 12) {
             HStack {
-                Text(label).font(.system(size: 11.5)).foregroundStyle(theme.textSecondary)
+                Text(label).font(theme.sansFont(11.5)).foregroundStyle(theme.textSecondary)
                 Spacer()
                 Image(systemName: symbol).font(.system(size: 10.5)).foregroundStyle(theme.textMuted)
             }
@@ -2004,12 +2010,12 @@ struct VideoStudioScreen: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.borderRow).frame(height: 1) }
     }
 
     private func trackHeader(_ label: String, tag: String) -> some View {
         HStack {
-            Text(label).font(.system(size: 11.5)).foregroundStyle(theme.textSecondary)
+            Text(label).font(theme.sansFont(11.5)).foregroundStyle(theme.textSecondary)
             Spacer()
             Text(tag).font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
         }
@@ -2099,19 +2105,19 @@ struct AiStudioScreen: View {
                             HStack {
                                 Spacer()
                                 Text(model.lastAiUserPrompt)
-                                    .font(.system(size: 12.5))
+                                    .font(theme.sansFont(12.5))
                                     .foregroundStyle(theme.textPrimary)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 12)
+                                    .padding(.horizontal, theme.spaceLg)
+                                    .padding(.vertical, theme.spaceMd)
                                     .frame(maxWidth: 560, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.elevated))
-                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
+                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                             }
                         }
 
                         // Assistant Surface Card
                         VStack(alignment: .leading, spacing: 14) {
-                            HStack(spacing: 8) {
+                            HStack(spacing: theme.spaceSm) {
                                 Text("▸ \(model.aiDraft.traceLabel)")
                                     .font(theme.monoFont(11))
                                     .foregroundStyle(model.aiDraft.isActive ? theme.warning : theme.success)
@@ -2122,14 +2128,14 @@ struct AiStudioScreen: View {
                                         .controlSize(.mini)
                                 }
                             }
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, theme.spaceMd)
                             .padding(.vertical, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(model.aiDraft.isActive ? theme.warningSoft : theme.successSoft))
                             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
                             Text(displayedAssistantText.isEmpty && model.aiDraft.isActive ? "Waiting for first token…" : displayedAssistantText)
-                                .font(.system(size: 13))
+                                .font(theme.sansFont(13))
                                 .foregroundStyle(displayedAssistantText.isEmpty ? theme.textMuted : theme.textPrimary)
                                 .lineSpacing(3)
                                 .textSelection(.enabled)
@@ -2144,9 +2150,9 @@ struct AiStudioScreen: View {
                                 .id("ai_proposal_anchor")
                             } else {
                                 // Clean compact starter hints when no pending proposals exist
-                                HStack(spacing: 8) {
+                                HStack(spacing: theme.spaceSm) {
                                     Text("Quick proposals:")
-                                        .font(.system(size: 11.5))
+                                        .font(theme.sansFont(11.5))
                                         .foregroundStyle(theme.textMuted)
                                     FerroActionButton(title: "Demo Sanitizer", height: 26) {
                                         model.triggerProposalStarter(kind: .demoSanitize)
@@ -2166,7 +2172,7 @@ struct AiStudioScreen: View {
                         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
                     }
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, theme.spaceXl)
                     .padding(.vertical, 20)
                     .frame(maxWidth: 980)
                     .frame(maxWidth: .infinity)
@@ -2183,8 +2189,8 @@ struct AiStudioScreen: View {
             // Bottom Docked Composer Footer (solid opaque dock, zero content peek/overlap)
             VStack(spacing: 0) {
                 Rectangle().fill(theme.borderSubtle).frame(height: 1)
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
+                VStack(spacing: theme.spaceSm) {
+                    HStack(spacing: theme.spaceSm) {
                         FerroActionButton(title: "Ask AI: Last 30s", height: 26) { model.askAiAboutLastReplay() }
                         FerroActionButton(title: "Bug Report", height: 26) { model.runOfflineAiHelper(mode: "bug") }
                         FerroActionButton(title: "Design X-Ray", height: 26) { model.runOfflineAiHelper(mode: "xray") }
@@ -2197,15 +2203,14 @@ struct AiStudioScreen: View {
                             .foregroundStyle(theme.textMuted)
                             .lineLimit(1)
                     }
-                    HStack(spacing: 8) {
+                    HStack(spacing: theme.spaceSm) {
                         TextField("Ask AI about this capture…", text: $model.aiPrompt)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12.5))
+                            .font(theme.sansFont(12.5))
                             .foregroundStyle(theme.textPrimary)
                             .padding(.horizontal, 10)
                             .frame(height: 32)
-                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                            .ferroField()
                             .onSubmit {
                                 model.submitAiPrompt()
                             }
@@ -2226,12 +2231,12 @@ struct AiStudioScreen: View {
                         }
                     }
                 }
-                .padding(12)
+                .padding(theme.spaceMd)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
                 .frame(maxWidth: 980)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
+                .padding(.horizontal, theme.spaceXl)
+                .padding(.vertical, theme.spaceMd)
             }
             .frame(maxWidth: .infinity)
             .background(theme.canvas)
@@ -2240,17 +2245,17 @@ struct AiStudioScreen: View {
     }
 
     private func proposalCard(_ proposal: FerroCaptureProposal, isPrimaryCta: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: theme.spaceSm) {
+            HStack(spacing: theme.spaceSm) {
                 Text("Proposal · \(proposal.title)")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(theme.sansFont(12.5, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 FerroCategoryTag(label: proposal.kind.rawValue)
             }
             Text(proposal.summary)
-                .font(.system(size: 11.5))
+                .font(theme.sansFont(11.5))
                 .foregroundStyle(theme.textSecondary)
             if !proposal.changes.isEmpty {
                 Text(proposal.changes.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
@@ -2261,7 +2266,7 @@ struct AiStudioScreen: View {
                     .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                     .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 FerroActionButton(title: "Approve & Apply", height: 28, isPrimary: isPrimaryCta) {
                     model.approveProposal(proposal)
                 }
@@ -2284,18 +2289,18 @@ struct AiStudioScreen: View {
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: theme.badgeRadius).fill(theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: theme.badgeRadius).strokeBorder(theme.borderSubtle, lineWidth: 1))
     }
 
     private func segBtn(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 12, weight: .medium))
+                .font(theme.sansFont(12, weight: .medium))
                 .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: max(2, theme.radiusSm - 1)).fill(active ? theme.elevated : .clear))
+                .background(RoundedRectangle(cornerRadius: theme.radiusInner).fill(active ? theme.elevated : .clear))
         }
         .buttonStyle(.plain)
     }

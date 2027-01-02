@@ -296,7 +296,7 @@ final class OverlayWindowManager {
 
         panel.contentView = NSHostingView(
             rootView: RegionCaptureOverlayView(state: state, onAction: emit)
-                .environment(\.uiTheme, theme)
+                .captureTheme(theme)
         )
         regionPanel = panel
 
@@ -413,7 +413,7 @@ final class OverlayWindowManager {
                 onClose: { [weak panel] in panel?.close() },
                 onOpacity: { [weak panel] alpha in panel?.alphaValue = alpha },
                 onGhost: { [weak panel] ghost in panel?.ignoresMouseEvents = ghost }
-            ).environment(\.uiTheme, theme)
+            ).captureTheme(theme)
         )
         panel.makeKeyAndOrderFront(nil)
         pinPanels.append(panel)
@@ -546,7 +546,7 @@ final class OverlayWindowManager {
                 onDismiss: { [weak self] in
                     self?.dismissQuickShelf()
                 }
-            ).environment(\.uiTheme, theme)
+            ).captureTheme(theme)
         )
         panel.orderFront(nil)
         scheduleQuickShelfAutoDismiss()
@@ -651,7 +651,7 @@ final class OverlayWindowManager {
         panel.isReleasedWhenClosed = false
         panel.contentView = NSHostingView(
             rootView: ScrollingCaptureHudView(state: hudState, onAction: onAction)
-                .environment(\.uiTheme, theme)
+                .captureTheme(theme)
         )
         scrollingPanel = panel
         panel.orderFront(nil)
@@ -773,7 +773,7 @@ final class OverlayWindowManager {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
 
-        let previewView = WebcamBubbleHostView(frame: NSRect(origin: .zero, size: rect.size), isCircle: isCircle, session: session, borderColor: NSColor(theme.borderStrong))
+        let previewView = WebcamBubbleHostView(frame: NSRect(origin: .zero, size: rect.size), isCircle: isCircle, session: session, theme: theme)
         panel.contentView = previewView
         webcamPanel = panel
         panel.orderFront(nil)
@@ -835,7 +835,7 @@ final class OverlayWindowManager {
 
         panel.contentView = NSHostingView(
             rootView: PresenterOverlayView(state: state, onDismiss: closeAction)
-                .environment(\.uiTheme, theme)
+                .captureTheme(theme)
         )
         presenterPanel = panel
 
@@ -908,11 +908,11 @@ final class OverlayWindowManager {
         panel.setFrame(rect, display: true)
         panel.contentView = NSHostingView(
             rootView: ClickRippleView(id: UUID())
-                .environment(\.uiTheme, theme)
+                .captureTheme(theme)
         )
         panel.orderFront(nil)
         rippleDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(480))
+            try? await Task.sleep(for: .seconds(max(0.48, theme.slowSeconds + 0.08)))
             guard !Task.isCancelled else { return }
             self?.ripplePanel?.orderOut(nil)
         }
@@ -949,7 +949,7 @@ final class OverlayWindowManager {
         panel.setFrame(rect, display: true)
         panel.contentView = NSHostingView(
             rootView: KeystrokeHudView(keys: trimmed)
-                .environment(\.uiTheme, theme)
+                .captureTheme(theme)
         )
         panel.orderFront(nil)
         keystrokeDismissTask = Task { @MainActor [weak self] in
@@ -1022,7 +1022,7 @@ final class OverlayWindowManager {
         framePanel.isReleasedWhenClosed = false
         framePanel.contentView = NSHostingView(
             rootView: RecordingFrameOverlayView(state: hudState)
-                .environment(\.uiTheme, theme)
+                .captureTheme(theme)
         )
         recordingFramePanel = framePanel
         framePanel.orderFront(nil)
@@ -1057,7 +1057,7 @@ final class OverlayWindowManager {
                 onTogglePause: onTogglePause,
                 onStop: onStop
             )
-            .environment(\.uiTheme, theme)
+            .captureTheme(theme)
         )
         recordingControlPanel = controlPanel
         controlPanel.orderFront(nil)
@@ -1149,7 +1149,7 @@ final class OverlayWindowManager {
 
         panel.contentView = NSHostingView(
             rootView: CountdownOverlayView(state: state, onCancel: cancelAction)
-                .environment(\.uiTheme, theme)
+                .captureTheme(theme)
         )
         countdownPanel = panel
 
@@ -1240,7 +1240,7 @@ final class OverlayWindowManager {
 
         panel.contentView = NSHostingView(
             rootView: PixelRulerOverlayView(state: state, onCopyColor: onCopyColor, onDismiss: closeAction)
-                .environment(\.uiTheme, theme)
+                .captureTheme(theme)
         )
         rulerPanel = panel
 
@@ -1598,15 +1598,15 @@ private struct RegionCaptureOverlayView: View {
                 HStack(spacing: 12) {
                     HStack(spacing: 8) {
                         Text("FerroCapture")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(theme.textPrimary)
+                            .font(theme.sansFont(12, weight: .semibold))
+                            .foregroundStyle(.white)
                         Text(
                             state.windowSnapEnabled
                                 ? "Smart Window Snap Active"
                                 : (isAiming ? state.mode.topHudSubtitle : "Region Selection Active")
                         )
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.textSecondary)
+                            .font(theme.sansFont(12))
+                            .foregroundStyle(.white.opacity(0.75))
                     }
                     Spacer()
                     Text(
@@ -1615,7 +1615,7 @@ private struct RegionCaptureOverlayView: View {
                             : "Space Window · C Copy Color · Esc Cancel"
                     )
                     .font(theme.monoFont(11))
-                    .foregroundStyle(theme.textSecondary)
+                    .foregroundStyle(.white.opacity(0.75))
                 }
                 .padding(.horizontal, 16)
                 .frame(height: 30)
@@ -1680,8 +1680,8 @@ private struct RegionCaptureOverlayView: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface.opacity(0.96)))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                         .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
                         .padding(.bottom, 22)
                         .onHover { hovering in
@@ -1703,8 +1703,8 @@ private struct RegionCaptureOverlayView: View {
                         .padding(.leading, 14)
                         .padding(.trailing, 8)
                         .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.94)))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface.opacity(0.94)))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                         .shadow(color: .black.opacity(0.4), radius: 12, y: 5)
                         .padding(.bottom, 22)
                         .onHover { hovering in
@@ -1875,9 +1875,9 @@ private struct RegionCaptureOverlayView: View {
                         .foregroundStyle(theme.textMuted)
                 }
                 HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 2)
+                    RoundedRectangle(cornerRadius: theme.radiusXs)
                         .fill(swatchColor)
-                        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(theme.textPrimary.opacity(0.6), lineWidth: 0.8))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusXs).strokeBorder(theme.textPrimary.opacity(0.6), lineWidth: 0.8))
                         .frame(width: 9, height: 9)
                     Text(state.sampledColors.hex)
                         .font(theme.monoFont(10.5))
@@ -1897,8 +1897,8 @@ private struct RegionCaptureOverlayView: View {
         }
         .padding(5)
         .frame(width: Self.loupeCardSize.width, height: Self.loupeCardSize.height)
-        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface.opacity(0.96)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
         .accessibilityLabel("Pixel loupe \(activeValue) at \(Int(qPt.x)), \(Int(qPt.y))")
     }
@@ -1906,14 +1906,14 @@ private struct RegionCaptureOverlayView: View {
     private func overlayActionButton(_ title: String, isPrimary: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: isPrimary ? .semibold : .medium))
+                .font(theme.sansFont(12, weight: isPrimary ? .semibold : .medium))
                 .foregroundStyle(isPrimary ? theme.accentFg : theme.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(isPrimary ? theme.accent : theme.elevated))
+                .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(isPrimary ? theme.accent : theme.elevated))
                 .overlay(
-                    RoundedRectangle(cornerRadius: theme.radiusSm)
+                    RoundedRectangle(cornerRadius: theme.buttonRadius)
                         .strokeBorder(isPrimary ? theme.accent : theme.borderSubtle, lineWidth: 1)
                 )
         }
@@ -1950,7 +1950,7 @@ private struct PinOverlayContentView: View {
                 Text("\(Int(opacity * 100))%").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
                 Button("Close", action: onClose)
                     .buttonStyle(.plain)
-                    .font(.system(size: 11.5))
+                    .font(theme.sansFont(11.5))
                     .foregroundStyle(theme.textSecondary)
             }
             if let pinnedImage {
@@ -1979,7 +1979,7 @@ private struct PinOverlayContentView: View {
                     onGhost(ghostMode)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11.5))
+                .font(theme.sansFont(11.5))
                 .foregroundStyle(ghostMode ? theme.accent : theme.textSecondary)
             }
         }
@@ -2042,7 +2042,7 @@ private struct QuickShelfView: View {
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(theme.textSecondary)
                             .frame(width: 20, height: 20)
-                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated.opacity(0.92)))
+                            .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.elevated.opacity(0.92)))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Dismiss Quick Shelf")
@@ -2062,7 +2062,7 @@ private struct QuickShelfView: View {
                     .truncationMode(.middle)
                 Spacer(minLength: 6)
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .font(theme.sansFont(11))
                     .foregroundStyle(theme.textMuted)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -2092,8 +2092,8 @@ private struct QuickShelfView: View {
                         }
                         if thumbnail != nil { Button("Float on screen", action: onPin) }
                         if !providers.isEmpty {
-                            Divider()
-                            Text("Upload original").font(.caption).foregroundStyle(theme.textMuted)
+                            FerroDivider()
+                            Text("Upload original").font(theme.sansFont(10)).foregroundStyle(theme.textMuted)
                         }
                         ForEach(providers) { provider in
                             Button {
@@ -2102,7 +2102,7 @@ private struct QuickShelfView: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     Text(provider.displayName)
-                                        .font(.system(size: 12))
+                                        .font(theme.sansFont(12))
                                         .foregroundStyle(theme.textPrimary)
                                     Spacer(minLength: 10)
                                     Text(provider.code)
@@ -2152,12 +2152,12 @@ private struct QuickShelfView: View {
             }
             Spacer(minLength: 4)
             Text("Capture ready in Local Vault")
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(theme.sansFont(12.5, weight: .semibold))
                 .foregroundStyle(theme.textPrimary)
             Text("Drag preview to share or annotate")
                 .font(theme.monoFont(10.5))
                 .foregroundStyle(theme.textSecondary)
-            RoundedRectangle(cornerRadius: 2)
+            RoundedRectangle(cornerRadius: theme.radiusXs)
                 .fill(theme.accent)
                 .frame(width: 118, height: 3.5)
                 .padding(.top, 2)
@@ -2169,12 +2169,12 @@ private struct QuickShelfView: View {
     private func shelfButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(theme.sansFont(12, weight: .medium))
                 .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.elevated))
+                .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.borderSubtle, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -2231,7 +2231,7 @@ private struct ScrollingCaptureHudView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Scrolling · \(state.frameCount) \(state.frameCount == 1 ? "frame" : "frames")")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(theme.sansFont(12, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
                 Text(state.statusText)
@@ -2264,26 +2264,26 @@ private struct ScrollingCaptureHudView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 52)
-        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.97)))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface.opacity(0.97)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
     }
 
     private func hudButton(_ title: String, isPrimary: Bool, isActive: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11.5, weight: isPrimary || isActive ? .semibold : .medium))
-                .foregroundStyle(isPrimary ? theme.accentFg : (isActive ? theme.accent : theme.textPrimary))
+                .font(theme.sansFont(11.5, weight: isPrimary || isActive ? .semibold : .medium))
+                .foregroundStyle(isPrimary ? theme.accentFg : theme.textPrimary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 9)
                 .frame(height: 28)
                 .background(
-                    RoundedRectangle(cornerRadius: theme.radiusSm)
-                        .fill(isPrimary ? theme.accent : (isActive ? theme.accent.opacity(0.14) : theme.elevated))
+                    RoundedRectangle(cornerRadius: theme.buttonRadius)
+                        .fill(isPrimary ? theme.accent : (isActive ? theme.accentSoft : theme.elevated))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: theme.radiusSm)
+                    RoundedRectangle(cornerRadius: theme.buttonRadius)
                         .strokeBorder(isPrimary || isActive ? theme.accent : theme.borderSubtle, lineWidth: 1)
                 )
         }
@@ -2296,15 +2296,17 @@ private struct ScrollingCaptureHudView: View {
 private final class WebcamBubbleHostView: NSView {
     private let previewLayer: AVCaptureVideoPreviewLayer
     private let isCircle: Bool
+    private let snapSeconds: Double
 
-    init(frame frameRect: NSRect, isCircle: Bool, session: AVCaptureSession, borderColor: NSColor) {
+    init(frame frameRect: NSRect, isCircle: Bool, session: AVCaptureSession, theme: UiThemeStyle) {
         self.isCircle = isCircle
+        snapSeconds = theme.mediumSeconds
         self.previewLayer = AVCaptureVideoPreviewLayer(session: session)
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.borderWidth = 2
-        layer?.borderColor = borderColor.cgColor
+        layer?.borderColor = NSColor(theme.borderStrong).cgColor
         layer?.backgroundColor = NSColor(srgbRed: 0.08, green: 0.1, blue: 0.14, alpha: 1).cgColor
         previewLayer.videoGravity = .resizeAspectFill
         layer?.addSublayer(previewLayer)
@@ -2336,7 +2338,7 @@ private final class WebcamBubbleHostView: NSView {
         let targetY: CGFloat = frame.midY < visible.midY ? (visible.minY + pad) : (visible.maxY - frame.height - pad)
         let snapped = NSRect(origin: NSPoint(x: targetX, y: targetY), size: frame.size)
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
+            ctx.duration = snapSeconds
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             window.animator().setFrame(snapped, display: true)
         }
@@ -2454,8 +2456,8 @@ private struct PresenterOverlayView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.95)))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface.opacity(0.95)))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
             .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
             .padding(.top, 20)
         }
@@ -2465,13 +2467,13 @@ private struct PresenterOverlayView: View {
     private func presenterBtn(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? theme.accent : theme.textPrimary)
+                .font(theme.sansFont(11.5, weight: active ? .semibold : .medium))
+                .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 10)
                 .frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(active ? theme.accent.opacity(0.16) : theme.elevated))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(active ? theme.accent : theme.borderSubtle, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(active ? theme.accentSoft : theme.elevated))
+                .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(active ? theme.accent : theme.borderSubtle, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -2495,7 +2497,9 @@ private struct ClickRippleView: View {
         }
         .frame(width: 84, height: 84)
         .onAppear {
-            withAnimation(theme.slowAnimation) {
+            // Without motion, the ring stays still until its panel closes.
+            guard let animation = theme.slowAnimation else { return }
+            withAnimation(animation) {
                 expanded = true
             }
         }
@@ -2520,8 +2524,8 @@ private struct KeystrokeHudView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.94)))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface.opacity(0.94)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
         .shadow(color: .black.opacity(0.42), radius: 12, y: 4)
     }
 }
@@ -2562,7 +2566,7 @@ private struct CountdownOverlayView: View {
                     .animation(theme.mediumAnimation, value: state.model.remainingSeconds)
 
                 Text(state.model.displayLabel)
-                    .font(.system(size: 56, weight: .bold).monospacedDigit())
+                    .font(theme.sansFont(56, weight: .bold).monospacedDigit())
                     .foregroundStyle(theme.textPrimary)
                     .contentTransition(.numericText(countsDown: true))
                     .animation(theme.fastAnimation, value: state.model.remainingSeconds)
@@ -2695,17 +2699,17 @@ private struct PixelRulerOverlayView: View {
                         .foregroundStyle(theme.textPrimary)
                 } else {
                     Text("Drag between two points to measure pixels")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(theme.sansFont(12, weight: .medium))
                         .foregroundStyle(theme.textPrimary)
                 }
 
                 Rectangle().fill(theme.borderSubtle).frame(width: 1, height: 16)
 
                 HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 2)
+                    RoundedRectangle(cornerRadius: theme.radiusXs)
                         .fill(Color(ferroHex: state.sampledColors.hex))
                         .frame(width: 10, height: 10)
-                        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(theme.textPrimary.opacity(0.6), lineWidth: 0.8))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusXs).strokeBorder(theme.textPrimary.opacity(0.6), lineWidth: 0.8))
                     Text(state.copiedNotice ?? "\(state.colorFormat.format(state.sampledColors))  ·  C copy  ·  Tab cycle")
                         .font(theme.monoFont(11))
                         .foregroundStyle(state.copiedNotice != nil ? theme.success : theme.textSecondary)
@@ -2715,21 +2719,21 @@ private struct PixelRulerOverlayView: View {
                     onCopyColor(state.copyCurrentColor())
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(theme.sansFont(11.5, weight: .medium))
                 .foregroundStyle(theme.textPrimary)
                 .padding(.horizontal, 8)
                 .frame(height: 22)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
+                .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.elevated))
 
                 Button("Done (Esc)", action: onDismiss)
                     .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(theme.sansFont(11.5, weight: .medium))
                     .foregroundStyle(theme.textSecondary)
             }
             .padding(.horizontal, 14)
             .frame(height: 34)
-            .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.95)))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface.opacity(0.95)))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
             .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
             .padding(.top, 20)
             .frame(maxWidth: .infinity)
@@ -2827,7 +2831,7 @@ private struct RecordingControlBarView: View {
                 .fixedSize()
 
             Text(state.isPaused ? "Paused" : state.dimensionLabel)
-                .font(.system(size: 11))
+                .font(theme.sansFont(11))
                 .foregroundStyle(theme.textMuted)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -2836,12 +2840,12 @@ private struct RecordingControlBarView: View {
 
             Button(action: onTogglePause) {
                 Text(state.isPaused ? "Resume" : "Pause")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(theme.sansFont(11.5, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
                     .padding(.horizontal, 9)
                     .frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.elevated))
+                    .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.borderStrong, lineWidth: 1))
             }
             .buttonStyle(.plain)
             .fixedSize()
@@ -2849,16 +2853,16 @@ private struct RecordingControlBarView: View {
 
             Button(action: onStop) {
                 HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 1.5)
+                    RoundedRectangle(cornerRadius: min(1.5, theme.radiusSm))
                         .fill(theme.accentFg)
                         .frame(width: 7, height: 7)
                     Text("Stop")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(theme.sansFont(11.5, weight: .semibold))
                         .foregroundStyle(theme.accentFg)
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.accent))
+                .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.accent))
             }
             .buttonStyle(.plain)
             .fixedSize()
@@ -2866,7 +2870,7 @@ private struct RecordingControlBarView: View {
         }
         .padding(.horizontal, 12)
         .frame(width: 316, height: 40)
-        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface.opacity(0.96)))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface.opacity(0.96)))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
     }
 }

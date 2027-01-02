@@ -27,16 +27,16 @@ struct VaultLibrary: View {
             HStack(spacing: 0) {
                 if wide {
                     sidebar.frame(width: 190)
-                    Divider()
+                    FerroDivider()
                 }
                 VStack(spacing: 0) {
                     toolbar(wide: wide)
-                    Divider()
+                    FerroDivider()
                     results
                 }
                 .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
                 if showDetails {
-                    Divider()
+                    FerroDivider()
                     VaultInspector(model: model, state: state, entries: selected)
                         .frame(width: inspector)
                         .background(theme.surface)
@@ -58,10 +58,10 @@ struct VaultLibrary: View {
                 case .drafts: VaultDraftsSheet(model: model)
                 }
             }
-            .environment(\.uiTheme, theme)
+            .captureTheme(theme)
         }
         .sheet(isPresented: $state.showMetadata) {
-            VaultMetadataSheet(model: model, entries: selected).environment(\.uiTheme, theme)
+            VaultMetadataSheet(model: model, entries: selected).captureTheme(theme)
         }
         .onChange(of: state.selected) { _, _ in
             if focus != .search { focus = .results }
@@ -92,11 +92,12 @@ struct VaultLibrary: View {
                 Text(title).lineLimit(2).truncationMode(.middle)
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+            .font(theme.sansFont(12.5, weight: active ? .semibold : .regular))
             .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(active ? theme.elevated : .clear))
             .overlay(alignment: .leading) { if active { Rectangle().fill(theme.accent).frame(width: 3) } }
+            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
@@ -104,14 +105,14 @@ struct VaultLibrary: View {
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Library").font(theme.displayFont(14)).padding(8)
+                Text("Library").font(theme.displayFont(14)).padding(theme.spaceSm)
                 ForEach(VaultKind.allCases, id: \.self) { kind in
                     route(kind.rawValue, icon: kind.icon, active: state.filter.kind == kind && state.filter.session == nil) {
                         state.filter = VaultFilter(kind: kind)
                     }
                 }
                 if !state.saved.isEmpty {
-                    Text("Saved views").font(theme.displayFont(14)).padding(8)
+                    Text("Saved views").font(theme.displayFont(14)).padding(theme.spaceSm)
                     ForEach(state.saved) { view in
                         route(view.name, icon: "magnifyingglass", active: state.filter == view.filter) { state.filter = view.filter }
                             .contextMenu { Button("Remove saved view") { state.saveViews(in: root, views: state.saved.filter { $0.id != view.id }) } }
@@ -122,14 +123,14 @@ struct VaultLibrary: View {
                     Spacer()
                     Button { sheet = .session } label: { Image(systemName: "plus") }
                         .buttonStyle(.plain).help("Name the next captures").accessibilityLabel("New capture session")
-                }.padding(8)
+                }.padding(theme.spaceSm)
                 ForEach(state.sessions) { session in
                     route(sessionLabel(session), icon: "folder", active: state.filter.session == session.id) {
                         state.filter = VaultFilter(session: session.id)
                     }
                 }
-            }.padding(12)
-        }.background(theme.surface)
+            }.padding(theme.spaceMd)
+        }.background(theme.rail)
     }
 
     private func sessionLabel(_ session: CaptureSessionGroup) -> String {
@@ -146,7 +147,7 @@ struct VaultLibrary: View {
     }
 
     private func toolbar(wide: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
             HStack(spacing: 10) {
                 Text(title).font(theme.displayFont(16)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
@@ -175,7 +176,7 @@ struct VaultLibrary: View {
                 } label: { Label("Actions", systemImage: "ellipsis") }
                 .fixedSize()
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(theme.textSecondary)
                     TextField("Search captures, apps or text", text: $state.filter.query)
@@ -186,8 +187,8 @@ struct VaultLibrary: View {
                     }
                 }
                 .padding(.horizontal, 10).frame(height: 32)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).stroke(focus == .search ? theme.accent : theme.borderStrong))
+                .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).stroke(focus == .search ? theme.focusRing : theme.borderStrong, lineWidth: focus == .search ? 1.5 : 1))
                 if !wide {
                     Menu("Views") {
                         ForEach(VaultKind.allCases, id: \.self) { kind in
@@ -226,7 +227,7 @@ struct VaultLibrary: View {
                 Text("Agent access · \(grant.sources.count) sources until \(grant.expiresAt.formatted(date: .omitted, time: .shortened))")
                     .foregroundStyle(theme.warning)
             }
-        }.font(.system(size: 12)).padding(16)
+        }.font(theme.sansFont(12)).padding(theme.spaceLg)
     }
 
     private var filterMenu: some View {
@@ -262,14 +263,14 @@ struct VaultLibrary: View {
             ContentUnavailableView("Vault unavailable", systemImage: "externaldrive.badge.exclamationmark",
                 description: Text("Choose an accessible folder in Storage Providers."))
         } else if model.vaultEntries.isEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: theme.spaceMd) {
                 Image(systemName: "photo.on.rectangle.angled").font(.largeTitle).foregroundStyle(theme.textSecondary)
                 Text("Your captures will appear here").font(theme.displayFont(16))
                 Text("Take a screenshot or add existing images and recordings.").foregroundStyle(theme.textSecondary)
                 FerroActionButton(title: "Import captures…") { model.importVaultFiles() }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if state.results.isEmpty && !state.isSearching {
-            VStack(spacing: 12) {
+            VStack(spacing: theme.spaceMd) {
                 Text("No matches").font(theme.displayFont(16))
                 FerroActionButton(title: "Clear search and filters") { state.filter = VaultFilter() }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)

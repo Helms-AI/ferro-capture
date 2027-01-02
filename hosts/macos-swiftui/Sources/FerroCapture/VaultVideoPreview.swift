@@ -62,7 +62,7 @@ private struct RecordingInspector: View {
             } else if source?.hasAudio == true, !unavailable {
                 transcription
             } else if player != nil, !unavailable {
-                Text("This recording has no audio track.").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                Text("This recording has no audio track.").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
             }
         }
         .task(id: entry.filePath) { await loadPreview() }
@@ -95,11 +95,11 @@ private struct RecordingInspector: View {
             VaultPlaybackControls(player: player)
                 .frame(maxWidth: .infinity)
                 .frame(height: source.hasVideo ? 210 : 48)
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                .clipShape(RoundedRectangle(cornerRadius: source.hasVideo ? theme.radiusMd : theme.radiusSm))
                 .accessibilityLabel(source.hasVideo ? "Video preview" : "Audio preview")
         } else {
             Label(unavailable ? "Preview unavailable" : "Preparing preview…", systemImage: "film")
-                .font(.system(size: 13, weight: .medium))
+                .font(theme.sansFont(13, weight: .medium))
                 .foregroundStyle(theme.textSecondary)
                 .frame(maxWidth: .infinity, minHeight: 96)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.elevated))
@@ -124,17 +124,17 @@ private struct RecordingInspector: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .font(.system(size: 12))
+        .font(theme.sansFont(12))
     }
 
     private var transcript: some View {
         let chapters = timeline.chapters
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: theme.spaceSm) {
             HStack {
                 Text("Transcript").font(theme.displayFont(14))
                 Spacer()
                 if chapters.count > 1 {
-                    Text("\(chapters.count) chapters").font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                    Text("\(chapters.count) chapters").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                 }
             }
             ForEach(chapters) { chapter in
@@ -152,7 +152,7 @@ private struct RecordingInspector: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(VaultSearch.time(chapter.startSec)).font(theme.monoFont(11))
-                            Text(chapter.title).font(.system(size: 12, weight: .medium))
+                            Text(chapter.title).font(theme.sansFont(12, weight: .medium))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -162,10 +162,10 @@ private struct RecordingInspector: View {
     }
 
     private func rows(_ chapter: VaultChapter) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: theme.spaceXs) {
             ForEach(Array(chapter.cues.enumerated()), id: \.offset) { _, cue in
                 let time = VaultSearch.time(cue.startSec)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: theme.spaceSm) {
                     if ready, !unavailable {
                         Button(time) { seek(cue.startSec) }
                             .buttonStyle(.plain)
@@ -178,7 +178,7 @@ private struct RecordingInspector: View {
                     }
                     Text(cue.text)
                         .textSelection(.enabled)
-                        .font(.system(size: 12.5))
+                        .font(theme.sansFont(12.5))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
