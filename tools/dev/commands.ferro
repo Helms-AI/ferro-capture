@@ -4,7 +4,7 @@ namespace dev;
 
 // One comparable line per property. wording adds summaries, argument help and examples.
 pub fn command_facts(help: str, wording: bool) -> Vec<str> {
-    let entries: Vec<JsonEntry> = flatten_json(help)
+    let entries: Vec<json.Entry> = json.parse(help).entries
     let names: Vec<str> = Vec.new()
     let i: u64 = 0u64
     while i < entries.len() {
@@ -111,7 +111,10 @@ pub fn check_platform_commands(root: str, platform: str, help_command: str) -> b
 
 // Windows is compared in test windows, which builds the Windows CLI.
 pub fn check_commands(root: str) -> bool {
-    let linux: bool = check_platform_commands(root, "linux", "PYTHONDONTWRITEBYTECODE=1 python3 ${q(join(root, linux_runtime()))} help --json")
+    let work: str = make_temp_dir()
+    let program: str = linux_cli(root, work)
+    let linux: bool = program.len() > 0u64 && check_platform_commands(root, "linux", "${program} help --json")
+    drop_temp_dir(work)
     let runtime: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
     if output("uname -s") != "Darwin" || !exists(runtime) {
         say("SKIPPED: macOS command comparison (run ferro-capture-dev build macos on a Mac first)")

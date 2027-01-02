@@ -50,11 +50,54 @@ priv fn check_hidden_flag(server: str, work: str) -> bool {
     true
 }
 
-pub fn check_mic_policy(root: str, record_screen: bool) -> bool {
-    let binary: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
-    if !exists(binary) { return fail_with("${binary} is missing. Run: ferro-capture-dev build macos") }
+// The launcher that users and agents start, or "" when this machine cannot run the macOS program.
+priv fn mac_launcher(root: str) -> str {
+    if output("uname -s") != "Darwin" || !exists(join(root, "plugin/runtime/ferro-capture-macos-arm64")) { return "" }
+    q(join(root, "plugin/runtime/ferro-capture"))
+}
+
+priv fn check_typed_commands(launcher: str, work: str) -> bool {
+    let vault: str = "--vault-root ${q(work)}"
+    if !has(output("${launcher} vault-search --query ${vault}"), "MISSING_VALUE") { return fail_with("typed commands do not use the shared rules") }
+    if !sh("${launcher} vault-retention --dry-run ${vault} > /dev/null") { return fail_with("a typed command failed") }
+    if sh("${launcher} storage-upload --id x --provider box ${vault} > /dev/null") { return fail_with("a refused command returned exit code 0") }
+    let mic: str = output("${launcher} record-start --mic=on ${vault}")
+    if !has(mic, "POLICY_AV_DISABLED") {
+        // A broken policy starts a real recording, so end it at once.
+        let _ = output("${launcher} record-stop ${vault}")
+        return fail_with("a typed microphone request was not refused")
+    }
+    // Words that also name a mode must still work as values.
+    if !has(output("${launcher} vault-search --query mcp ${vault} < /dev/null"), "\"command\":\"vault-search\"") { return fail_with("the value 'mcp' started the server") }
+    has(output("${launcher} skills list"), "ferro-capture") || fail_with("skills list gave no skills")
+}
+
+// Runs the real launcher, which puts the shared front end before the macOS program.
+pub fn check_relay(root: str) -> bool {
+    let launcher: str = mac_launcher(root)
+    if launcher.len() == 0u64 { say("SKIPPED: relay check (run ferro-capture-dev build macos on a Mac first)"); return true }
     let work: str = make_temp_dir()
-    let server: str = "${q(binary)} mcp --vault-root ${q(work)}"
+    let input: str = join(work, "relay.jsonl")
+    let text: str = call_line(1u64, "vault_retention", "{\"dry_run\":true}")
+    text.push(call_line(2u64, "vault_retention", "{\"dry_run\":\"maybe\"}"))
+    text.push(call_line(3u64, "storage_upload", "{\"id\":\"x\",\"provider\":\"box\"}"))
+    let server: str = "${launcher} --vault-root ${q(work)} mcp"
+    let ok: bool = write(input, text) && check_refusals(server, work) && check_typed_commands(launcher, work)
+    let replies: str = output("${server} < ${q(input)}")
+    let ran: bool = line_has(replies, 1u64, "\"isError\":false") && line_has(replies, 2u64, "INVALID_BOOLEAN") && line_has(replies, 3u64, "POLICY_UPLOAD_DISABLED")
+    let audited: bool = has(read(join(work, "audit.jsonl")), "Blocked (policy)")
+    drop_temp_dir(work)
+    if ok && !ran { return fail_with("the launcher gave unexpected replies to agent requests") }
+    if ok && !audited { return fail_with("a policy refusal is missing from the audit log") }
+    if ok { say("Shared front end: agent requests and typed commands run, refusals are returned and audited") }
+    ok
+}
+
+pub fn check_mic_policy(root: str, record_screen: bool) -> bool {
+    let launcher: str = mac_launcher(root)
+    if launcher.len() == 0u64 { return fail_with("the macOS program is missing. Run: ferro-capture-dev build macos") }
+    let work: str = make_temp_dir()
+    let server: str = "${launcher} mcp --vault-root ${q(work)}"
     let ok: bool = check_refusals(server, work) && (!record_screen || check_hidden_flag(server, work))
     drop_temp_dir(work)
     if ok && !record_screen { say("SKIPPED: hidden-flag test (add --record-screen to record the screen for 4 seconds)") }

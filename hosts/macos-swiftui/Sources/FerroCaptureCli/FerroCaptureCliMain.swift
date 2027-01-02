@@ -116,6 +116,12 @@ enum FerroCaptureCliMain {
             return
         }
 
+        if cmd == "run-checked" {
+            let outcome = CheckedCommand.run(FileHandle.standardInput.readDataToEndOfFile())
+            print(outcome.reply)
+            exit(outcome.exitCode)
+        }
+
         do {
             let stateDir = parsed.resolvedStateDirectory()
             let policy = McpPolicyGuard.resolveProcessPolicy(
@@ -131,7 +137,7 @@ enum FerroCaptureCliMain {
             }
             if cmd == "mcp" {
                 let server = McpServer(dispatcher: dispatcher)
-                server.runLoop()
+                server.runLoop(checkedInput: flags["checked-input"] != nil)
                 return
             }
 

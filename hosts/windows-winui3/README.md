@@ -6,7 +6,7 @@ Native Windows 11 WinUI 3 host pairing with the pure-Ferro **`ferro-capture-core
 
 | File | Responsibility |
 | :--- | :--- |
-| `FerroCapture.csproj` | WinUI 3 / Windows App SDK MSIX project (`net8.0-windows10.0.22621.0`, `Nullable`, `TreatWarningsAsErrors`, `WINDOWS_APP_SDK`, version `0.4.2`) |
+| `FerroCapture.csproj` | WinUI 3 / Windows App SDK MSIX project (`net8.0-windows10.0.22621.0`, `Nullable`, `TreatWarningsAsErrors`, `WINDOWS_APP_SDK`, version `0.6.0`) |
 | `Package.appxmanifest` | Declares `uap:FileTypeAssociation` for `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp` (Image Studio) and `.mp4`, `.mov` (Video Studio) |
 | `App.xaml` / `App.xaml.cs` | Routes headless CLI/MCP invocations (`--cli`, `help`, `mcp`) and handles MSIX/command-line file activation into Image Studio or Video Studio |
 | `MainWindow.xaml` / `MainWindow.xaml.cs` | Frameless 50pt top bar + 44pt sub-bar shell with live 6-theme `@ferro/theme@1` brush switching, settings persistence, and auto-open/auto-copy defaults |
@@ -14,7 +14,8 @@ Native Windows 11 WinUI 3 host pairing with the pure-Ferro **`ferro-capture-core
 | `FerroCoreBridge.cs` | `stdio_ndjson` client matching `src/main.ferro`, all **11 screens**, and all **6 `@ferro/theme@1` themes** |
 | `WindowsCaptureEngine.cs` | Win32 display/window capture, segmented recording with real pause/resume (`SegmentedRecordingPlan`), rolling segmented ring-buffer replay (`RollingReplayBuffer` + `SaveRollingReplayAsync`), native `Windows.Media.Ocr` with `tesseract` fallback, Win32 `CF_DIB`/`CF_HDROP`/`CF_UNICODETEXT` clipboard helper, and HKCU default image editor registrar |
 | `WindowsSettingsStore.cs` | Atomic JSON persistence for `settings.json`, `mcp-policy.json`, `vault-index.json`, `pipelines.json`, `audit.jsonl`, and `FileActivationRouter` |
-| `WindowsCliMcpHost.cs` | Portable headless CLI + stdio JSON-RPC 2.0 MCP server (`help --llms` < 2 KB, `help --json` `schema_version: 1`, `mcp` enforcing `mcp-policy.json`, and local `PiiScanner`) |
+| `WindowsCliMcpHost.cs` | Runs CLI commands and MCP requests that the shared front end has checked, checks policy again, and refuses what Windows cannot do |
+| `SharedFrontEnd.cs` | Starts the shared Ferro front end (`cli/`) for every command and MCP session. Without it, nothing runs |
 | `HotkeyAndTrayHost.cs` | All **26 `@ferro/hotkeys@1` actions**, **4 presets**, conflict detector, Win32 `RegisterHotKey` backend, and categorized NotifyIcon tray menu builder |
 | `StorageProviderClient.cs` | `@ferro/storage@1` contracts (zero placeholder client IDs), `OAuthAppConfig` resolving `FERRO_OAUTH_*` env/BYO overrides, Google active + OneDrive/Dropbox/Box marked **Coming Soon** unless configured, RFC 7636 PKCE `S256`, Credential Locker secret store, and idempotent upload router + DLQ |
 | `Tests/` | Portable `net8.0` xUnit test suite (`FerroCapture.Windows.Tests.csproj`) compiling all non-WinUI source files with `TreatWarningsAsErrors=true` |

@@ -1,0 +1,21 @@
+import './fonts';
+import './tokens.css';
+import './base.css';
+import './site.css';
+import { startBench } from './bench';
+import { startCompare } from './compare';
+import { startCopy } from './copy';
+import { startFrame } from './frame';
+import { startInstall } from './install';
+import { startLoupe } from './loupe';
+import { startMotion } from './motion';
+import { startPrivateText } from './private-text';
+
+startMotion();
+const moveFrame = startFrame();
+const bench = startBench(moveFrame);
+startLoupe(bench);
+startPrivateText();
+startCompare();
+startCopy();
+startInstall();

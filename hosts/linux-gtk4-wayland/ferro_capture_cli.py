@@ -2,10 +2,9 @@
 """FerroCapture Linux CLI & stdio JSON-RPC 2.0 MCP server (`schema_version: 1`).
 
 Matches the macOS `ferro-capture` AI-native CLI/MCP contract:
-- `help --llms` (< 2 KB)
+- the shared front end checks every command and agent request first (`shared_front_end.py`)
 - `help --json` (RFC 8259 command/workflow/capability catalog)
-- `<cmd> --help --json`
-- `mcp` (stdio JSON-RPC 2.0: `initialize`, `ping`, `tools/list`, `tools/call`)
+- `mcp` (stdio JSON-RPC 2.0)
 - `mcp-policy.json` enforcement + PII-redacted `audit.jsonl`
 - `--gui [file]` delegating directly to the GTK4 multi-view host
 """
@@ -21,7 +20,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -32,8 +31,9 @@ import ferro_capture_state as state  # noqa: E402
 import ferro_capture_v04 as v04  # noqa: E402
 import hotkeys_and_tray as ht  # noqa: E402
 import storage_providers as sp  # noqa: E402
+from shared_front_end import CheckedCommand, SharedFrontEnd, default_program, read_checked_command  # noqa: E402
 
-VERSION = "0.4.2"
+VERSION = "0.6.0"
 
 
 @dataclass(frozen=True)
@@ -67,10 +67,10 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("capture-region", "capture_region", "Capture a screen region (x,y,w,h or interactive) to the local vault.", "local_write", {"region": "optional x,y,w,h", "out": "optional output path"}, (), ("ferro-capture capture-region --region 0,0,640,480 --json",)),
     CommandSpec("capture-window", "capture_window", "Capture a window by ID or active window.", "local_write", {"window_id": "optional window id", "out": "optional output path"}, (), ("ferro-capture capture-window --json",)),
     CommandSpec("capture-display", "capture_display", "Capture the full primary display to the local vault.", "local_write", {"out": "optional output path"}, (), ("ferro-capture capture-display --json",)),
-    CommandSpec("capture-wait-for-change", "capture_wait_for_change", "Poll display captures until pixel diff exceeds threshold.", "local_write", {"threshold_percent": "optional float (default 0.5)", "timeout_sec": "optional float (default 10)"}, (), ("ferro-capture capture-wait-for-change --threshold-percent 0.5 --json",)),
-    CommandSpec("capture-assert-visual", "capture_assert_visual", "Compare two images pixel-by-pixel with optional heatmap.", "read_only", {"baseline": "required image path", "candidate": "required image path", "max_diff_percent": "optional float (default 1.0)", "heatmap": "optional output png path"}, (), ("ferro-capture capture-assert-visual --baseline a.png --candidate b.png --json",)),
+    CommandSpec("capture-wait-for-change", "capture_wait_for_change", "Poll display captures until pixel diff exceeds threshold.", "local_write", {"threshold": "optional percent (default 0.5)", "timeout_ms": "optional integer (default 10000)"}, (), ("ferro-capture capture-wait-for-change --threshold 0.5 --json",)),
+    CommandSpec("capture-assert-visual", "capture_assert_visual", "Compare two images pixel-by-pixel with optional heatmap.", "read_only", {"baseline": "required image path", "path": "required image path", "max_diff_percent": "optional float (default 1.0)", "pixel_threshold": "optional 0-255 (default 12)", "heatmap_out": "optional output png path"}, (), ("ferro-capture capture-assert-visual --baseline a.png --path b.png --json",)),
     CommandSpec("capture-annotate", "capture_annotate", "Apply JSON annotations/crop/shadow and export image.", "local_write", {"path": "required input image", "out": "optional output path", "annotations": "optional JSON array", "format": "optional PNG|JPEG|WEBP", "shadow": "optional bool"}, (), ("ferro-capture capture-annotate --path in.png --annotations '[]' --json",)),
-    CommandSpec("record-start", "record_start", "Start X11/Wayland screen recording (video-only by default).", "local_write", {"out": "optional output mp4 path", "region": "optional x,y,w,h", "mic": "optional bool", "camera": "optional bool"}, (), ("ferro-capture record-start --out clip.mp4 --json",)),
+    CommandSpec("record-start", "record_start", "Start X11/Wayland screen recording (video-only by default).", "av_capture", {"out": "optional output mp4 path", "region": "optional x,y,w,h", "fps": "optional integer (default 30)", "mic": "optional bool"}, ("allow_av (only when mic=true)",), ("ferro-capture record-start --out clip.mp4 --json",)),
     CommandSpec("record-stop", "record_stop", "Stop active screen recording and index it in the vault.", "local_write", {}, (), ("ferro-capture record-stop --json",)),
     CommandSpec("record-status", "record_status", "Report whether a recording session is active.", "read_only", {}, (), ("ferro-capture record-status --json",)),
     CommandSpec("replay-save", "replay_save", "Save rolling replay buffer to an MP4 in the local vault.", "local_write", {"last_seconds": "optional trailing seconds", "out": "optional output mp4 path"}, (), ("ferro-capture replay-save --last-seconds 30 --json",)),
@@ -78,13 +78,13 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("scroll-stitch", "scroll_stitch", "Stitch sequential scrolling frames into a single PNG.", "local_write", {"paths": "required csv image paths", "out": "optional output png path", "direction": "optional vertical|horizontal"}, (), ("ferro-capture scroll-stitch --paths a.png,b.png --out stitched.png --json",)),
     CommandSpec("studio-export", "studio_export", "Export an image file with optional drop shadow/format conversion.", "local_write", {"path": "required input image", "out": "optional output path", "format": "optional PNG|JPEG|WEBP", "shadow": "optional bool"}, (), ("ferro-capture studio-export --path in.png --format WEBP --json",)),
     CommandSpec("video-silence-trim", "video_silence_trim", "Trim silent pauses from a video via ffmpeg silenceremove.", "local_write", {"path": "required input video", "out": "optional output mp4 path", "threshold_db": "optional dBFS (default -42)", "min_silence_sec": "optional seconds (default 0.6)"}, (), ("ferro-capture video-silence-trim --path in.mp4 --out out.mp4 --json",)),
-    CommandSpec("video-reframe", "video_reframe", "Compute cursor-aware 9:16, 1:1, 4:5, or 16:9 reframe crop rect (and optional export).", "read_only", {"width": "optional source width", "height": "optional source height", "aspect": "optional 9:16|1:1|4:5|16:9", "path": "optional video path"}, (), ("ferro-capture video-reframe --width 1920 --height 1080 --aspect 9:16 --json",)),
+    CommandSpec("video-reframe", "video_reframe", "Compute cursor-aware 9:16, 1:1, 4:5, or 16:9 reframe crop rect (and optional export).", "local_write", {"width": "optional source width", "height": "optional source height", "aspect": "optional 9:16|1:1|4:5|16:9", "path": "optional video path", "out": "optional output mp4 path", "focus_x": "optional 0..1", "focus_y": "optional 0..1"}, (), ("ferro-capture video-reframe --width 1920 --height 1080 --aspect 9:16 --json",)),
     CommandSpec("sop-generate", "sop_generate", "Generate PII-scrubbed SOP, PR walkthrough, or bug ticket Markdown.", "read_only", {"format": "optional sop|pr|bug", "app": "optional app name", "notes": "optional step notes", "path": "optional video path"}, (), ("ferro-capture sop-generate --format sop --notes \"step 1\" --json",)),
     CommandSpec("vault-sessions", "vault_sessions", "Group local vault captures into app-based Smart Sessions.", "read_only", {}, (), ("ferro-capture vault-sessions --json",)),
     CommandSpec("vault-diff", "vault_diff", "Compute OCR and metadata diff between two vault entries.", "read_only", {"left": "required left entry id", "right": "required right entry id"}, (), ("ferro-capture vault-diff --left vc-1 --right vc-2 --json",)),
     CommandSpec("vault-semantic-search", "vault_semantic_search", "Search vault index using SQLite FTS5 BM25 ranking.", "read_only", {"query": "required query text", "limit": "optional integer"}, (), ("ferro-capture vault-semantic-search --query oauth --json",)),
     CommandSpec("vault-dedupe", "vault_dedupe", "Find near-duplicate vault images using 64-bit dHash.", "read_only", {"max_distance": "optional hamming distance (default 6)"}, (), ("ferro-capture vault-dedupe --max-distance 6 --json",)),
-    CommandSpec("vault-retention", "vault_retention", "Plan or execute vault retention cleanup (dry-run default).", "local_write", {"max_age_days": "optional int", "max_total_bytes": "optional int", "dry_run": "optional bool (default true)"}, (), ("ferro-capture vault-retention --max-age-days 90 --json",)),
+    CommandSpec("vault-retention", "vault_retention", "Plan or execute vault retention cleanup (dry-run default).", "local_write", {"max_age_days": "optional int", "max_total_bytes": "optional int", "apply": "optional bool (default false; dry-run)", "uploaded_only": "optional bool (default true)", "protect_pinned_and_tagged": "optional bool (default from settings)"}, (), ("ferro-capture vault-retention --max-age-days 90 --json",)),
     CommandSpec("ai-build-pipeline", "ai_build_pipeline", "Build a conflict-free pipeline definition from plain English.", "read_only", {"prompt": "required workflow description"}, (), ("ferro-capture ai-build-pipeline --prompt \"capture window redact secrets\" --json",)),
     CommandSpec("ocr-extract", "ocr_extract", "Run offline Tesseract OCR on an image file.", "read_only", {"path": "required image path"}, (), ("ferro-capture ocr-extract --path shot.png --json",)),
     CommandSpec("qr-decode", "qr_decode", "Decode QR/barcodes offline using zbarimg.", "read_only", {"path": "required image path"}, (), ("ferro-capture qr-decode --path qr.png --json",)),
@@ -109,34 +109,6 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
 
 _SPEC_BY_CMD: dict[str, CommandSpec] = {s.command: s for s in COMMAND_SPECS}
 _SPEC_BY_MCP: dict[str, CommandSpec] = {s.mcp_tool: s for s in COMMAND_SPECS}
-
-
-def build_help_llms() -> str:
-    return "\n".join(
-        [
-            f"# ferro-capture CLI & MCP (v{VERSION}, Linux)",
-            "Local-first capture, GTK4 Image/Video Studio, offline OCR/PII redaction, storage & stdio MCP.",
-            "",
-            "## Discovery",
-            "- `ferro-capture --gui [file]` — launch GTK4 app (optional image/video file in Studio)",
-            "- `ferro-capture help --json` — RFC 8259 command/workflow/capability catalog",
-            "- `ferro-capture <cmd> --help --json` — command schema & side effects",
-            "- `ferro-capture mcp` — stdio JSON-RPC 2.0 server",
-            "",
-            "## Core Commands (45 parity verbs, 26 hotkeys)",
-            "- Discovery: `status`, `permissions`, `list-displays`, `list-windows`",
-            "- Capture: `capture-region`, `capture-window`, `capture-display`, `capture-wait-for-change`, `capture-assert-visual`, `capture-annotate`",
-            "- Video: `record-start`, `record-stop`, `record-status`, `replay-save`, `replay-ask-ai`, `video-reframe`, `video-silence-trim`, `sop-generate`",
-            "- Studio/OCR: `scroll-stitch`, `studio-export`, `ocr-extract`, `qr-decode`, `redact-scan-pii`",
-            "- Vault: `vault-search`, `vault-semantic-search`, `vault-dedupe`, `vault-retention`, `vault-get`, `vault-tag`, `vault-delete`, `vault-sessions`, `vault-diff`",
-            "- Storage: `storage-list-providers`, `storage-upload --allow-upload`, `storage-queue-status`, `storage-retry-dlq`",
-            "- Auto/AI/Cfg: `pipeline-list`, `pipeline-run`, `ai-build-pipeline`, `hotkeys-list`, `hotkeys-set`, `hotkeys-preset`, `ai-analyze`, `settings-get`, `settings-set`",
-            "",
-            "## Policy Gates",
-            "- Cloud uploads & mic/camera OFF by default (`mcp-policy.json`, `--allow-upload`, `--allow-av`).",
-            "- Errors return `{ ok: false, schema_version: 1, error: { code, message, hint, fix_command, docs_command } }`.",
-        ]
-    ) + "\n"
 
 
 def build_help_json() -> dict[str, Any]:
@@ -272,7 +244,7 @@ class LinuxCliDispatcher:
                 "Enable 'Allow MCP cloud uploads' in Settings -> CLI & MCP, or pass --allow-upload.",
                 "ferro-capture storage-upload --help --json",
             )
-        wants_av = cmd == "record-start" and (_is_truthy(args.get("mic")) or _is_truthy(args.get("camera")) or _is_truthy(args.get("webcam")))
+        wants_av = cmd == "record-start" and (_is_truthy(args.get("mic")) or _is_truthy(args.get("camera")))
         if wants_av and not (policy.allow_av or allow_av):
             return _err(
                 cmd,
@@ -290,15 +262,19 @@ class LinuxCliDispatcher:
         harness: str = "CLI",
         allow_upload: bool = False,
         allow_av: bool = False,
+        redact_pii: bool = True,
     ) -> dict[str, Any]:
         cmd = self._normalize_command(command)
         denied = self._check_policy(cmd, args, allow_upload=allow_upload, allow_av=allow_av)
         if denied is not None:
             self.audit.append(harness, cmd, json.dumps(args)[:120], "denied", is_warning=True)
             return denied
+        unsupported = self._unsupported_argument(cmd, args)
+        if unsupported is not None:
+            return unsupported
 
         try:
-            result = self._execute(cmd, args)
+            result = self._execute(cmd, args, redact_pii)
         except Exception as exc:
             self.audit.append(harness, cmd, str(exc)[:120], "error", is_warning=True)
             return _err(cmd, "EXECUTION_ERROR", str(exc), "Verify tool availability with `ferro-capture permissions --json`.")
@@ -307,12 +283,29 @@ class LinuxCliDispatcher:
         self.audit.append(harness, cmd, target, "ok" if result.get("ok") else "error", is_warning=not result.get("ok"))
         return result
 
+    def audit_refusal(self, harness: str, command: str, target: str) -> None:
+        """Records a refusal made by the shared front end."""
+        self.audit.append(harness, command, target, "denied", is_warning=True)
+
+    @staticmethod
+    def _unsupported_argument(cmd: str, args: dict[str, str]) -> Optional[dict[str, Any]]:
+        """Names an argument that the shared definition accepts but Linux would ignore, which could do the wrong thing without a message."""
+        spec = _SPEC_BY_CMD.get(cmd)
+        if spec is None:
+            return None
+        for name, value in args.items():
+            if name in spec.args_schema or (cmd == "record-start" and name == "camera" and value == "false"):
+                continue
+            supported = ", ".join(spec.args_schema) or "no arguments"
+            return _err(cmd, "UNSUPPORTED_ARGUMENT", f"{cmd} does not support {name} on Linux yet.", f"Supported on Linux: {supported}.", f"ferro-capture {cmd} --help --json")
+        return None
+
     def _new_capture_path(self, prefix: str, ext: str) -> Path:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")[:19]
         self.vault_dir.mkdir(parents=True, exist_ok=True)
         return self.vault_dir / f"{prefix}-{stamp}.{ext.lstrip('.')}"
 
-    def _execute(self, cmd: str, args: dict[str, str]) -> dict[str, Any]:
+    def _execute(self, cmd: str, args: dict[str, str], redact_pii: bool = True) -> dict[str, Any]:
         caps = self.engine.capabilities()
         settings = self.settings_store.load()
         policy = self.policy_store.load()
@@ -411,7 +404,7 @@ class LinuxCliDispatcher:
             region = _parse_region(args.get("region"))
             out = Path(args["out"]) if args.get("out") else self._new_capture_path("recording", "mp4")
             audio = _is_truthy(args.get("mic"))
-            art = self.engine.start_video_recording(out, region=region, audio=audio)
+            art = self.engine.start_video_recording(out, region=region, audio=audio, fps=int(args.get("fps", "30")))
             return _ok(cmd, {"file_path": str(art.file_path), "backend": art.backend.value, "pid": art.pid})
 
         if cmd == "record-stop":
@@ -433,7 +426,7 @@ class LinuxCliDispatcher:
             if not raw_path:
                 return _err(cmd, "MISSING_ARG", "Missing required --path argument.", "Provide an image path.")
             text = self.engine.extract_text_offline(Path(raw_path))
-            if policy.auto_redact_pii:
+            if policy.auto_redact_pii and redact_pii:
                 scan = state.scan_pii(text)
                 return _ok(cmd, {"text": scan.redacted_text, "pii_redacted": scan.finding_count})
             return _ok(cmd, {"text": text, "pii_redacted": 0})
@@ -749,8 +742,8 @@ class LinuxCliDispatcher:
             return _ok(cmd, _asdict(self.settings_store.load()))
 
         if cmd == "capture-wait-for-change":
-            threshold = float(args.get("threshold_percent", "0.5") or "0.5")
-            timeout_sec = float(args.get("timeout_sec", "10") or "10")
+            threshold = float(args.get("threshold", "0.5") or "0.5")
+            timeout_sec = float(args.get("timeout_ms", "10000") or "10000") / 1000
             res = v04.wait_for_display_change(
                 capture_fn=lambda p: self.engine.capture_display(p).file_path,
                 work_dir=self.state_dir / "wait-for-change",
@@ -761,12 +754,12 @@ class LinuxCliDispatcher:
 
         if cmd == "capture-assert-visual":
             base_s = args.get("baseline", "")
-            cand_s = args.get("candidate", "")
+            cand_s = args.get("path", "")
             if not base_s or not cand_s:
-                return _err(cmd, "MISSING_ARG", "Both --baseline and --candidate paths are required.", "Pass two image file paths.")
+                return _err(cmd, "MISSING_ARG", "Both --baseline and --path are required.", "Pass two image file paths.")
             max_diff = float(args.get("max_diff_percent", "1.0") or "1.0")
-            hm = Path(args["heatmap"]) if args.get("heatmap") else None
-            res = v04.compare_images_pixel_diff(Path(base_s), Path(cand_s), max_diff_percent=max_diff, heatmap_path=hm)
+            hm = Path(args["heatmap_out"]) if args.get("heatmap_out") else None
+            res = v04.compare_images_pixel_diff(Path(base_s), Path(cand_s), pixel_threshold=int(args.get("pixel_threshold", "12")), max_diff_percent=max_diff, heatmap_path=hm)
             return _ok(cmd, res)
 
         if cmd == "capture-annotate":
@@ -802,11 +795,12 @@ class LinuxCliDispatcher:
         if cmd == "vault-retention":
             max_age = int(args.get("max_age_days", str(settings.retention_max_age_days)) or str(settings.retention_max_age_days))
             max_bytes = int(args["max_total_bytes"]) if args.get("max_total_bytes") else None
-            dry_run = args.get("dry_run", "true").lower() not in ("false", "0", "no")
+            dry_run = args.get("apply") != "true"
             policy = v04.RetentionPolicy(
                 max_age_days=max_age,
                 max_total_bytes=max_bytes,
-                protect_pinned_and_tagged=settings.retention_protect_tagged,
+                protect_pinned_and_tagged=_is_truthy(args["protect_pinned_and_tagged"]) if "protect_pinned_and_tagged" in args else settings.retention_protect_tagged,
+                uploaded_only=args.get("uploaded_only") != "false",
             )
             plan = v04.plan_vault_retention(self.vault.list_entries(), policy=policy)
             return _ok(cmd, v04.execute_vault_retention(plan, self.vault, dry_run=dry_run))
@@ -838,18 +832,34 @@ class LinuxCliDispatcher:
 class LinuxMcpServer:
     """Thin stdio JSON-RPC 2.0 MCP server delegating `tools/call` to `LinuxCliDispatcher`."""
 
-    def __init__(self, dispatcher: LinuxCliDispatcher) -> None:
+    def __init__(self, dispatcher: LinuxCliDispatcher, allow_upload: bool = False, allow_av: bool = False, redact_pii: bool = True) -> None:
         self._dispatcher = dispatcher
+        self._allow_upload = allow_upload
+        self._allow_av = allow_av
+        self._redact_pii = redact_pii
 
-    def run_loop(self) -> None:
-        for raw_line in sys.stdin:
+    def run_loop(self, lines: Iterable[str]) -> None:
+        """Reads lines from the shared relay (cli/mcp.ferro), never from the agent."""
+        for raw_line in lines:
             line = raw_line.strip()
             if not line:
                 continue
-            resp = self.handle_line(line)
+            resp = self.handle_checked_line(line)
             if resp is not None:
                 sys.stdout.write(resp + "\n")
                 sys.stdout.flush()
+
+    def handle_checked_line(self, line: str) -> Optional[str]:
+        """`=reply` to print, `!command TAB target TAB reply` for a refusal to audit and print, or a checked request to run."""
+        if line.startswith("="):
+            return line[1:]
+        if not line.startswith("!"):
+            return self.handle_line(line)
+        fields = line[1:].split("\t", 2)
+        if len(fields) != 3:
+            return self._error(None, -32603, "Internal error: malformed relay line")
+        self._dispatcher.audit_refusal("MCP", fields[0], fields[1])
+        return fields[2]
 
     def handle_line(self, line: str) -> Optional[str]:
         try:
@@ -899,7 +909,7 @@ class LinuxMcpServer:
                         str_args[str(k)] = "true" if v else "false"
                     else:
                         str_args[str(k)] = str(v)
-            envelope = self._dispatcher.dispatch(tool_name, str_args, harness="MCP")
+            envelope = self._dispatcher.dispatch(tool_name, str_args, "MCP", self._allow_upload, self._allow_av, self._redact_pii)
             return self._result(
                 req_id,
                 {
@@ -918,83 +928,85 @@ class LinuxMcpServer:
         return json.dumps({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}})
 
 
-def _parse_cli_flags(tokens: list[str]) -> tuple[list[str], dict[str, str], bool, bool]:
-    positional: list[str] = []
-    flags: dict[str, str] = {}
-    allow_upload = False
-    allow_av = False
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i]
-        if tok == "--allow-upload":
-            allow_upload = True
-            i += 1
-        elif tok == "--allow-av":
-            allow_av = True
-            i += 1
-        elif tok.startswith("--"):
-            key = tok[2:]
-            if "=" in key:
-                k, v = key.split("=", 1)
-                flags[k.replace("-", "_")] = v
-                i += 1
-            elif i + 1 < len(tokens) and not tokens[i + 1].startswith("--"):
-                flags[key.replace("-", "_")] = tokens[i + 1]
-                i += 2
-            else:
-                flags[key.replace("-", "_")] = "true"
-                i += 1
-        else:
-            positional.append(tok)
-            i += 1
-    return positional, flags, allow_upload, allow_av
+# Open the app or change the desktop, so they are not part of the shared command definition.
+_DESKTOP_COMMANDS = ("default-editor-status", "default-editor-set")
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def _open_app(path: Optional[Path]) -> int:
+    core = Path(__file__).resolve().parents[2] / ".build" / gtk_host.DEFAULT_CORE_BINARY_NAME
+    return gtk_host.run_gtk4_app(core_binary=core if core.exists() else None, open_path=path)
+
+
+def _fail(code: str, message: str, hint: str) -> int:
+    print(json.dumps(_err("ferro-capture", code, message, hint)))
+    return 1
+
+
+def _dispatcher_for(folder: str) -> LinuxCliDispatcher:
+    """A folder named with --vault-root holds both the state and the captures."""
+    return LinuxCliDispatcher(Path(folder), Path(folder)) if folder else LinuxCliDispatcher()
+
+
+def _serve_agents(front: SharedFrontEnd, tokens: list[str], folder: str) -> int:
+    server = LinuxMcpServer(
+        _dispatcher_for(folder),
+        allow_upload="--allow-upload" in tokens,
+        allow_av="--allow-av" in tokens,
+        redact_pii="--no-auto-redact-pii" not in tokens,
+    )
+    relay = front.start_relay(["--state-dir", folder or str(state.default_state_dir()), *tokens])
+    assert relay.stdout is not None
+    server.run_loop(relay.stdout)
+    return relay.wait()
+
+
+def _run_checked(checked: CheckedCommand) -> int:
+    if checked.reply is not None:
+        if checked.refused_command:
+            _dispatcher_for(checked.state_dir).audit_refusal("CLI", checked.refused_command, checked.refused_target)
+        print(checked.reply)
+        return checked.exit_code
+    if checked.command == "help":  # Describes what this machine can do, so the platform answers it.
+        print(json.dumps(build_help_json()))
+        return 0
+    envelope = _dispatcher_for(checked.state_dir).dispatch(
+        checked.command, checked.arguments or {}, "CLI", checked.allow_upload, checked.allow_av, checked.redact_pii
+    )
+    print(json.dumps(envelope))
+    return 0 if envelope.get("ok") else 1
+
+
+def main(argv: Optional[list[str]] = None, program: Optional[Path] = None) -> int:
     tokens = list(sys.argv[1:] if argv is None else argv)
     if not tokens or tokens[0] == "--gui":
-        open_file = Path(tokens[1]) if len(tokens) > 1 and tokens[0] == "--gui" else None
-        core = Path(__file__).resolve().parents[2] / ".build" / gtk_host.DEFAULT_CORE_BINARY_NAME
-        return gtk_host.run_gtk4_app(core_binary=core if core.exists() else None, open_path=open_file)
-
+        return _open_app(Path(tokens[1]) if len(tokens) > 1 else None)
     if tokens[0] in ("--version", "-V", "version"):
         print(f"ferro-capture {VERSION} (linux-{platform.machine()})")
         return 0
+    if len(tokens) == 1 and tokens[0] not in _SPEC_BY_CMD and Path(tokens[0]).is_file():
+        return _open_app(Path(tokens[0]))
+    if tokens[0] in _DESKTOP_COMMANDS:
+        envelope = LinuxCliDispatcher().dispatch(tokens[0], {})
+        print(json.dumps(envelope))
+        return 0 if envelope.get("ok") else 1
 
-    if tokens[0] in ("help", "--help", "-h"):
-        if "--llms" in tokens:
-            sys.stdout.write(build_help_llms())
-            return 0
-        if "--json" in tokens:
-            sys.stdout.write(json.dumps(build_help_json()) + "\n")
-            return 0
-        sys.stdout.write(build_help_llms())
-        return 0
-
-    if tokens[0] == "mcp":
-        dispatcher = LinuxCliDispatcher()
-        LinuxMcpServer(dispatcher).run_loop()
-        return 0
-
-    positional, flags, allow_upload, allow_av = _parse_cli_flags(tokens)
-    if not positional:
-        sys.stdout.write(build_help_llms())
-        return 0
-
-    cmd = positional[0]
-    if cmd in _SPEC_BY_CMD and flags.get("help") == "true":
-        sys.stdout.write(json.dumps(_SPEC_BY_CMD[cmd].to_dict(), indent=2) + "\n")
-        return 0
-
-    # Handle direct file path invocation (`ferro-capture screenshot.png`)
-    if Path(cmd).exists() and cmd not in _SPEC_BY_CMD:
-        core = Path(__file__).resolve().parents[2] / ".build" / gtk_host.DEFAULT_CORE_BINARY_NAME
-        return gtk_host.run_gtk4_app(core_binary=core if core.exists() else None, open_path=Path(cmd))
-
-    dispatcher = LinuxCliDispatcher()
-    envelope = dispatcher.dispatch(cmd, flags, harness="CLI", allow_upload=allow_upload, allow_av=allow_av)
-    sys.stdout.write(json.dumps(envelope) + "\n")
-    return 0 if envelope.get("ok") else 1
+    # There is no way around the front end: without it, nothing else runs.
+    front = SharedFrontEnd(program if program is not None else default_program())
+    if not front.is_installed:
+        return _fail("RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-capture-dev build linux.")
+    home = str(Path.home())
+    if "mcp" in tokens:
+        # "mcp" may also be a value, such as `vault-search --query mcp`, so the front end decides.
+        code, route = front.run(["route", home, *tokens])
+        if code != 0:
+            return _fail("INVALID_ARGUMENT", "--vault-root needs one folder.", "Example: --vault-root ~/captures")
+        if route.startswith("mcp "):
+            return _serve_agents(front, tokens, route[4:].rstrip("\n"))
+    _, plan = front.run(["plan", str(state.default_state_dir()), home, *tokens])
+    checked = read_checked_command(plan)
+    if checked is None:
+        return _fail("INVALID_CHECKED_COMMAND", "The checked command could not be read.", "Reinstall the plugin so that both programs have the same version.")
+    return _run_checked(checked)
 
 
 if __name__ == "__main__":

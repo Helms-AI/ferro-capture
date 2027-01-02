@@ -1,0 +1,7 @@
+[
+  { "title": "Start", "pages": ["install", "first-capture", "permissions"] },
+  { "title": "Use the app", "pages": ["capture", "record", "studio", "vault", "pipelines", "shortcuts"] },
+  { "title": "Protect and share", "pages": ["private-text", "storage"] },
+  { "title": "Automate", "pages": ["agents", "visual-tests", "local-ai"] },
+  { "title": "Look up", "pages": ["commands", "settings", "errors", "build"] }
+]

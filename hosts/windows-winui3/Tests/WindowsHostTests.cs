@@ -134,9 +134,6 @@ public sealed class WindowsHostTests : IDisposable
             Assert.Contains(WindowsAiNativeHelp.CommandSpecs, s => s.Command == cmd);
         }
 
-        var llmsBytes = Encoding.UTF8.GetByteCount(WindowsAiNativeHelp.LlmsCheatSheet());
-        Assert.InRange(llmsBytes, 1, 2047);
-
         var dispatcher = new WindowsCliDispatcher(_tempDir);
         var server = new WindowsMcpServer(dispatcher);
         var listResp = await server.HandleLineAsync("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/list\"}");
@@ -472,16 +469,9 @@ public sealed class WindowsHostTests : IDisposable
     }
 
     [Fact]
-    public async Task CliAndMcp_HelpSchemaLlmsSizeAndPolicyEnforcement()
+    public async Task CliAndMcp_HelpSchemaAndPolicyEnforcement()
     {
-        var llms = WindowsAiNativeHelp.LlmsCheatSheet();
-        var llmsBytes = Encoding.UTF8.GetByteCount(llms);
-        Assert.InRange(llmsBytes, 1, 2047);
-
-        using var outWriter = new StringWriter();
-        var code = await WindowsCliMcpHost.RunAsync(["help", "--json"], TextReader.Null, outWriter, _tempDir);
-        Assert.Equal(0, code);
-        using var doc = JsonDocument.Parse(outWriter.ToString());
+        using var doc = JsonDocument.Parse(WindowsAiNativeHelp.RootHelpJson());
         Assert.Equal(1, doc.RootElement.GetProperty("schema_version").GetInt32());
         Assert.Equal("windows-x86_64", doc.RootElement.GetProperty("platform").GetString());
         Assert.True(doc.RootElement.GetProperty("commands").GetArrayLength() >= 10);
@@ -515,4 +505,165 @@ public sealed class WindowsHostTests : IDisposable
         Assert.DoesNotContain("user@example.com", piiResult.RedactedText);
         Assert.Equal(2, piiResult.Findings.Count);
     }
+
+    private sealed class RecordingEngine : IWindowsCaptureEngine
+    {
+        public WindowsCaptureRequest? LastCapture { get; private set; }
+        public bool RecordingStarted { get; private set; }
+        public bool IsRecording => RecordingStarted;
+        public bool IsRecordingPaused => false;
+        public bool IsRollingReplayActive => false;
+        public int ReplayBufferSeconds => 60;
+
+        public Task<IReadOnlyList<WindowsDisplayInfo>> ListDisplaysAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<WindowsWindowInfo>> ListWindowsAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<WindowsCaptureArtifact> CaptureAsync(WindowsCaptureRequest request, CancellationToken ct = default)
+        {
+            LastCapture = request;
+            throw new NotSupportedException("test engine");
+        }
+        public Task StartRecordingAsync(WindowsRecordingConfig config, CancellationToken ct = default)
+        {
+            RecordingStarted = true;
+            return Task.CompletedTask;
+        }
+        public Task PauseOrResumeRecordingAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<WindowsRecordingSummary> StopRecordingAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task StartRollingReplayAsync(WindowsRecordingConfig config, CancellationToken ct = default) => Task.CompletedTask;
+        public Task StopRollingReplayAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<WindowsRecordingSummary> SaveRollingReplayAsync(string outputDirectory, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<string> ExtractTextOfflineAsync(string imagePath, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<WindowsQrResult>> DecodeQrCodesAsync(string imagePath, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<bool> SetDesktopIconsVisibleAsync(bool visible, CancellationToken ct = default) => Task.FromResult(true);
+    }
+
+    private static byte[] OnePixelBmp()
+    {
+        var bmp = new byte[58];
+        bmp[0] = (byte)'B'; bmp[1] = (byte)'M'; bmp[2] = 58; bmp[10] = 54; bmp[14] = 40; bmp[18] = 1; bmp[22] = 1; bmp[26] = 1; bmp[28] = 24;
+        return bmp;
+    }
+
+    private static Dictionary<string, string> Args(params (string Key, string Value)[] pairs)
+        => pairs.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+
+    [Fact]
+    public async Task Commands_RefuseWhatWindowsCannotDoInsteadOfIgnoringIt()
+    {
+        var engine = new RecordingEngine();
+        var dispatcher = new WindowsCliDispatcher(_tempDir, engine);
+
+        foreach (var ignored in new[] { "region", "window_id", "camera", "duration" })
+        {
+            var refused = await dispatcher.DispatchAsync("record-start", Args((ignored, "true")), "MCP", allowAvOverride: true);
+            Assert.Equal("UNSUPPORTED_ARGUMENT", refused.Error?.Code);
+        }
+        Assert.False(engine.RecordingStarted);
+
+        // A typed command ends at once, so it cannot hold a recording open.
+        var typed = await dispatcher.DispatchAsync("record-start", Args(), "CLI");
+        Assert.Equal("RECORDING_NEEDS_SESSION", typed.Error?.Code);
+        Assert.False(engine.RecordingStarted);
+        Assert.True((await dispatcher.DispatchAsync("record-start", Args(("mic", "false"), ("camera", "false")), "MCP")).Ok);
+
+        // Comparing two images works. Watching the screen does not.
+        Assert.Equal("NOT_SUPPORTED", (await dispatcher.DispatchAsync("capture-wait-for-change", Args())).Error?.Code);
+        var image = Path.Combine(_tempDir, "same.bmp");
+        await File.WriteAllBytesAsync(image, OnePixelBmp());
+        var compared = await dispatcher.DispatchAsync("capture-wait-for-change", Args(("left", image), ("right", image), ("threshold", "1")));
+        Assert.False(compared.Data?.GetProperty("passed").GetBoolean());
+        var pipeline = new PipelineDefinition { Id = "p1", Name = "Share", Trigger = "manual", Steps = ["capture"] };
+        new PipelineStore(_tempDir).Save([pipeline]);
+        Assert.Equal("NOT_SUPPORTED", (await dispatcher.DispatchAsync("pipeline-run", Args(("id", pipeline.Id)))).Error?.Code);
+    }
+
+    [Fact]
+    public async Task CaptureRegion_UsesTheRegionAndNeverFallsBackToTheWholeScreen()
+    {
+        var engine = new RecordingEngine();
+        var dispatcher = new WindowsCliDispatcher(_tempDir, engine);
+        await dispatcher.DispatchAsync("capture-region", Args(("region", "10,20,300,200"), ("out", _tempDir)));
+        Assert.Equal(new WindowsCaptureRect(10, 20, 300, 200), engine.LastCapture?.Region);
+
+        var fresh = new RecordingEngine();
+        dispatcher = new WindowsCliDispatcher(_tempDir, fresh);
+        foreach (var bad in new[] { "", "1,2,3", "1,2,0,5", "a,b,c,d" })
+        {
+            Assert.Equal("INVALID_ARGUMENT", (await dispatcher.DispatchAsync("capture-region", Args(("region", bad)))).Error?.Code);
+        }
+        Assert.Equal("MISSING_ARG", (await dispatcher.DispatchAsync("capture-region", Args())).Error?.Code);
+        Assert.Equal("MISSING_ARG", (await dispatcher.DispatchAsync("capture-window", Args())).Error?.Code);
+        Assert.Null(fresh.LastCapture);
+    }
+
+    [Fact]
+    public async Task VaultRetention_DeletesOnlyWhenApplyIsTrue()
+    {
+        var dispatcher = new WindowsCliDispatcher(_tempDir);
+        foreach (var (args, dryRun) in new[] { (Args(), true), (Args(("apply", "false")), true), (Args(("apply", "true")), false) })
+        {
+            var reply = await dispatcher.DispatchAsync("vault-retention", args);
+            Assert.Equal(dryRun, reply.Data?.GetProperty("dryRun").GetBoolean());
+        }
+        Assert.Equal("UNSUPPORTED_ARGUMENT", (await dispatcher.DispatchAsync("vault-retention", Args(("use_trash", "true"), ("apply", "true")))).Error?.Code);
+
+        // Windows does not record uploads, so an old capture stays unless the caller says it need not be uploaded.
+        var store = new VaultIndexStore(_tempDir);
+        store.Upsert(new VaultEntry { Id = "old", FileName = "a.bmp", FilePath = "a.bmp", Kind = "image", CreatedAtIso = "2020-01-01T00:00:00Z", ByteCount = 1, ProviderId = "box" });
+        await dispatcher.DispatchAsync("vault-retention", Args(("apply", "true")));
+        Assert.Single(store.Load());
+        await dispatcher.DispatchAsync("vault-retention", Args(("apply", "true"), ("uploaded_only", "false")));
+        Assert.Empty(store.Load());
+    }
+
+    [Fact]
+    public async Task CheckedInput_RunsCallsPrintsRepliesAndAuditsRefusals()
+    {
+        var server = new WindowsMcpServer(new WindowsCliDispatcher(_tempDir));
+        Assert.Equal("{\"id\":1}", await server.HandleCheckedLineAsync("={\"id\":1}"));
+        var ran = await server.HandleCheckedLineAsync("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"hotkeys_list\",\"arguments\":{}}}");
+        Assert.Contains("\"isError\":false", ran);
+        Assert.Equal("{\"id\":3}", await server.HandleCheckedLineAsync("!storage-upload\tbox\t{\"id\":3}"));
+        var entry = new AuditLogStore(_tempDir).ReadRecent(1)[0];
+        Assert.Equal(("storage-upload", "box", "denied"), (entry.Tool, entry.Target, entry.Status));
+        Assert.Contains("-32603", await server.HandleCheckedLineAsync("!broken"));
+        // Policy is checked again here, so a faulty front end cannot turn on the microphone.
+        Assert.Contains("POLICY_AV_DISABLED", await server.HandleCheckedLineAsync("{\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"record_start\",\"arguments\":{\"mic\":\"true\"}}}"));
+    }
+
+    [Fact]
+    public async Task CheckedCommand_RunsEnforcesPolicyAndFailsClosed()
+    {
+        var folder = JsonSerializer.Serialize(_tempDir);
+        Task<CheckedCommand.Outcome> Run(string json) => CheckedCommand.RunAsync(json, "/unused", null);
+
+        var ran = await Run($"{{\"state_dir\":{folder},\"command\":\"hotkeys-list\",\"arguments\":{{}}}}");
+        Assert.Equal(0, ran.ExitCode);
+        Assert.Equal(new CheckedCommand.Outcome("a\nb", 0), await Run("{\"reply\":\"a\\nb\",\"exit_code\":0}"));
+        Assert.Contains("windows-x86_64", (await Run("{\"command\":\"help\",\"arguments\":{}}")).Reply);
+
+        var refused = await Run($"{{\"reply\":\"no\",\"exit_code\":1,\"state_dir\":{folder},\"refused_command\":\"storage-upload\",\"refused_target\":\"box\"}}");
+        Assert.Equal(new CheckedCommand.Outcome("no", 1), refused);
+        Assert.Equal("CLI", new AuditLogStore(_tempDir).ReadRecent(1)[0].Harness);
+
+        var mic = await Run($"{{\"state_dir\":{folder},\"command\":\"record-start\",\"arguments\":{{\"mic\":\"true\"}}}}");
+        Assert.Equal(1, mic.ExitCode);
+        Assert.Contains("POLICY_AV_DISABLED", mic.Reply);
+        foreach (var broken in new[] { "", "{}", "garbage", "null", "{\"command\":\"status\",\"arguments\":{\"a\":1}}" })
+        {
+            var outcome = await Run(broken);
+            Assert.Equal(1, outcome.ExitCode);
+            Assert.Contains("INVALID_CHECKED_COMMAND", outcome.Reply);
+        }
+    }
+
+    [Fact]
+    public async Task Host_RunsNothingWithoutTheSharedProgram()
+    {
+        using var output = new StringWriter();
+        var code = await WindowsCliMcpHost.RunAsync(["status"], output, _tempDir, sharedProgram: Path.Combine(_tempDir, "missing.exe"));
+        Assert.Equal(1, code);
+        Assert.Contains("RUNTIME_MISSING", output.ToString());
+    }
+
 }

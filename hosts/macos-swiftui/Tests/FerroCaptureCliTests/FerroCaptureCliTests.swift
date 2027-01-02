@@ -15,7 +15,7 @@ final class FerroCaptureCliTests: XCTestCase {
         let data = try XCTUnwrap(jsonStr.data(using: .utf8))
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(root["schema_version"] as? Int, 1)
-        XCTAssertEqual(root["version"] as? String, "0.4.2")
+        XCTAssertEqual(root["version"] as? String, "0.6.0")
         let commands = try XCTUnwrap(root["commands"] as? [[String: Any]])
         XCTAssertGreaterThanOrEqual(commands.count, 35)
         XCTAssertTrue(commands.contains { ($0["mcp_tool"] as? String) == "capture_region" })
@@ -37,7 +37,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let llms = AiNativeHelp.llmsCheatSheet()
         XCTAssertLessThan(llms.utf8.count, 2048, "help --llms must stay strictly under 2 KB (got \(llms.utf8.count) bytes)")
-        XCTAssertTrue(llms.contains("v0.4.2"))
+        XCTAssertTrue(llms.contains("v0.6.0"))
         XCTAssertTrue(llms.contains("ferro-capture help --json"))
     }
 
@@ -137,7 +137,7 @@ final class FerroCaptureCliTests: XCTestCase {
 
         let initOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#))
         XCTAssertTrue(initOut.contains("ferro-capture"))
-        XCTAssertTrue(initOut.contains("0.4.2"))
+        XCTAssertTrue(initOut.contains("0.6.0"))
 
         let listOut = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#))
         XCTAssertTrue(listOut.contains("capture_region"))
@@ -1150,4 +1150,68 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertEqual(replayData["usedOfflineFallback"] as? Bool, true)
         XCTAssertNotNil(replayData["summary"] as? String)
     }
+
+    func testCheckedInputRunsCallsPrintsRepliesAndAuditsRefusals() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-checked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dispatcher = try CommandDispatcher(vaultRoot: dir, policy: McpPolicyConfig())
+        let server = McpServer(dispatcher: dispatcher)
+
+        XCTAssertEqual(server.handleCheckedLine(#"={"id":1,"result":{}}"#), #"{"id":1,"result":{}}"#)
+
+        let call = #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hotkeys_list","arguments":{}}}"#
+        XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine(call)).contains(#""isError":false"#))
+
+        XCTAssertEqual(server.handleCheckedLine("!storage-upload\tbox\t{\"id\":3}"), #"{"id":3}"#)
+        let refused = try XCTUnwrap(dispatcher.policyGuard.readRecentAuditEntries(limit: 1).first)
+        XCTAssertEqual(refused.tool, "storage-upload")
+        XCTAssertEqual(refused.target, "box")
+        XCTAssertEqual(refused.harness, "MCP")
+        XCTAssertEqual(refused.status, "Blocked (policy)")
+        XCTAssertTrue(refused.isWarning)
+    }
+
+    /// The platform checks policy again, so a faulty relay cannot turn on the microphone.
+    func testCheckedInputStillEnforcesPolicyAndRejectsMalformedLines() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-checked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = McpServer(dispatcher: try CommandDispatcher(vaultRoot: dir, policy: McpPolicyConfig()))
+        let mic = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"record_start","arguments":{"mic":"true"}}}"#
+        XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine(mic)).contains("POLICY_AV_DISABLED"))
+        XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine("!no-fields")).contains("-32603"))
+        XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine("garbage")).contains("-32700"))
+    }
+
+
+    func testCheckedCommandRunsPrintsAndAuditsRefusals() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-plan-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func run(_ json: String) -> CheckedCommand.Outcome { CheckedCommand.run(Data(json.utf8)) }
+
+        let listed = run(#"{"state_dir":"\#(dir.path)","command":"hotkeys-list","arguments":{}}"#)
+        XCTAssertEqual(listed.exitCode, 0)
+        XCTAssertTrue(listed.reply.contains(#""command":"hotkeys-list""#))
+
+        XCTAssertEqual(run(#"{"command":"help","arguments":{}}"#).reply, AiNativeHelp.rootHelpJSON())
+        XCTAssertEqual(run(#"{"reply":"a\nb","exit_code":0}"#), CheckedCommand.Outcome(reply: "a\nb", exitCode: 0))
+
+        let refused = run(#"{"reply":"no","exit_code":1,"state_dir":"\#(dir.path)","refused_command":"storage-upload","refused_target":"box"}"#)
+        XCTAssertEqual(refused, CheckedCommand.Outcome(reply: "no", exitCode: 1))
+        let entry = try XCTUnwrap(try CommandDispatcher(vaultRoot: dir, policy: McpPolicyConfig()).policyGuard.readRecentAuditEntries(limit: 1).first)
+        XCTAssertEqual([entry.tool, entry.target, entry.harness, entry.status], ["storage-upload", "box", "CLI", "Blocked (policy)"])
+    }
+
+    func testCheckedCommandEnforcesPolicyAndFailsClosed() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-plan-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mic = CheckedCommand.run(Data(#"{"state_dir":"\#(dir.path)","command":"record-start","arguments":{"mic":"true"}}"#.utf8))
+        XCTAssertEqual(mic.exitCode, 1)
+        XCTAssertTrue(mic.reply.contains("POLICY_AV_DISABLED"))
+        for broken in ["", "{}", "garbage", #"{"command":"status","arguments":{"a":1}}"#] {
+            let outcome = CheckedCommand.run(Data(broken.utf8))
+            XCTAssertEqual(outcome.exitCode, 1, broken)
+            XCTAssertTrue(outcome.reply.contains("INVALID_CHECKED_COMMAND"), broken)
+        }
+    }
+
 }

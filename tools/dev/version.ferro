@@ -3,7 +3,7 @@ namespace dev;
 
 // Each entry is "minimum occurrences:path".
 priv fn version_sites() -> Vec<str> {
-    "2:README.md|1:docs/PLAN.md|1:hosts/linux-gtk4-wayland/README.md|1:hosts/linux-gtk4-wayland/ferro_capture_cli.py|1:hosts/linux-gtk4-wayland/meson.build|1:hosts/macos-swiftui/Info.plist|2:hosts/macos-swiftui/Sources/FerroCaptureCli/AiNativeHelp.swift|1:hosts/macos-swiftui/Sources/FerroCaptureCli/CommandDispatcher.swift|1:hosts/macos-swiftui/Sources/FerroCaptureCli/McpServer.swift|3:hosts/macos-swiftui/Tests/FerroCaptureCliTests/FerroCaptureCliTests.swift|3:hosts/windows-winui3/Cli/FerroCapture.Windows.Cli.csproj|3:hosts/windows-winui3/FerroCapture.csproj|1:hosts/windows-winui3/Package.appxmanifest|1:hosts/windows-winui3/README.md|2:hosts/windows-winui3/WindowsCliMcpHost.cs|1:plugin/.antigravity-plugin/plugin.json|1:plugin/.claude-plugin/plugin.json|1:plugin/.codex-plugin/plugin.json|1:plugin/.cursor-plugin/plugin.json|1:plugin/plugin.json".split("|")
+    "1:cli/version.ferro|2:README.md|1:docs/PLAN.md|1:hosts/linux-gtk4-wayland/README.md|1:hosts/linux-gtk4-wayland/ferro_capture_cli.py|1:hosts/linux-gtk4-wayland/meson.build|1:hosts/macos-swiftui/Info.plist|2:hosts/macos-swiftui/Sources/FerroCaptureCli/AiNativeHelp.swift|1:hosts/macos-swiftui/Sources/FerroCaptureCli/CommandDispatcher.swift|1:hosts/macos-swiftui/Sources/FerroCaptureCli/McpServer.swift|3:hosts/macos-swiftui/Tests/FerroCaptureCliTests/FerroCaptureCliTests.swift|3:hosts/windows-winui3/Cli/FerroCapture.Windows.Cli.csproj|3:hosts/windows-winui3/FerroCapture.csproj|1:hosts/windows-winui3/Package.appxmanifest|1:hosts/windows-winui3/README.md|1:hosts/windows-winui3/WindowsCliMcpHost.cs|1:plugin/.antigravity-plugin/plugin.json|1:plugin/.claude-plugin/plugin.json|1:plugin/.codex-plugin/plugin.json|1:plugin/.cursor-plugin/plugin.json|1:plugin/plugin.json".split("|")
 }
 
 priv fn site_path(site: str) -> str { slice(site, 2u64, site.len()) }
@@ -76,6 +76,7 @@ pub fn check_version(root: str) -> bool {
     }
     if changelog_section(read(join(root, "CHANGELOG.md")), version).len() == 0u64 { ok = fail_with("CHANGELOG.md has no section for ${version}") }
     if !check_windows_runtime(join(root, windows_runtime()), version) { ok = false }
+    if !check_front_file(root, windows_front(), "MZ", "build windows") { ok = false }
     let files: u64 = sites.len() + 3u64
     if ok { say("Version ${version} matches in ${files} files") }
     ok
@@ -118,7 +119,7 @@ pub fn set_version(root: str, version: str) -> bool {
     if !write(log_path, replace_all(log, "## [Unreleased]\n", heading)) { return false }
     if !write(join(root, "VERSION"), "${version}\n") { return false }
     if !build_linux(root) { return false }
-    say("Version ${old} -> ${version}. Next: ferro-capture-dev build windows (needs dotnet), then ferro-capture-dev check version")
+    say("Version ${old} -> ${version}. Next: ferro-capture-dev build linux and build windows (needs dotnet and zig), then ferro-capture-dev check version")
     true
 }
 
