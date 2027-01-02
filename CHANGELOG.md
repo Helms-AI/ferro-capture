@@ -7,6 +7,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Added
 
+- The app shows its version as the same quiet text as every Ferro app. Click it to copy the full version for a bug report.
 - **Theme style files on macOS** — A theme can come with a style file, and FerroCapture follows it: floating panels, shadows, corners, borders, hover, pressed and selected colors, links, text sizes and weights, headings, line spacing, icon weight, faded controls, movement and text comparisons. Without a style file, nothing changes. Large values stop where the smallest window could no longer hold them, and floating panels keep their text sizes.
 - On macOS, **Settings > Appearance** says why a theme's style file is not in use. The theme itself keeps working.
 
