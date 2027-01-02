@@ -542,7 +542,7 @@ final class VaultPerfAutomationTests: XCTestCase {
 
     func testAskAiReplayHotkeyPresentAcrossAllPresetsWithZeroConflicts() {
         XCTAssertEqual(HotkeyAction.askAiReplay.rawValue, "ask_ai_replay")
-        XCTAssertEqual(HotkeyAction.askAiReplay.title, "Ask AI About Last 30s")
+        XCTAssertEqual(HotkeyAction.askAiReplay.title, "Ask AI about the last 30 seconds")
         XCTAssertEqual(HotkeyAction.askAiReplay.category, .tools)
 
         for preset in HotkeyPreset.allCases {
@@ -560,6 +560,6 @@ final class VaultPerfAutomationTests: XCTestCase {
             recentCount: 0
         )
         let toolsSection = sections.first { $0.id == "tools" }
-        XCTAssertNotNil(toolsSection?.items.first { $0.id == "ask_ai_replay" && $0.title == "Ask AI About Last 30s" && $0.shortcut == "⌥⌘A" })
+        XCTAssertNotNil(toolsSection?.items.first { $0.id == "ask_ai_replay" && $0.title == "Ask AI about the last 30 seconds" && $0.shortcut == "⌥⌘A" })
     }
 }

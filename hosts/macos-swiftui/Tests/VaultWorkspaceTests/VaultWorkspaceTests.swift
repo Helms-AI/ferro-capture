@@ -369,4 +369,41 @@ extension VaultWorkspaceTests {
             XCTAssertEqual(model.replaySeconds, 0, "Nothing keeps the screen until someone asks for it")
         }
     }
+
+    func testARuleRunsOnThePictureJustTaken() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try LocalVaultStore(rootDirectory: root)
+        let model = FerroCaptureAppModel(isolatedVault: store)
+        let file = root.appendingPathComponent("a.png")
+        try Data("picture".utf8).write(to: file)
+        let entry = try store.recordEntry(fileName: "a.png", filePath: file.path, mediaType: .image, width: 1, height: 1,
+            byteCount: 7, appName: "Safari", ocrText: "")
+        model.pipelines = [PipelineDefinition(id: "keep", name: "Keep", enabled: true,
+            steps: ["Capture Region", "Save Local Vault"], shortcut: "")]
+        model.addAutoPipelineRule(appNameContains: "Safari", windowTitleContains: "", pipelineId: "keep")
+        XCTAssertEqual(model.autoPipelineRules.count, 1)
+        model.addAutoPipelineRule(appNameContains: " ", windowTitleContains: "", pipelineId: "keep")
+        XCTAssertEqual(model.autoPipelineRules.count, 1, "A rule needs a condition")
+        model.captureFinished(entry)
+        for _ in 0..<40 where !model.statusNotice.hasPrefix("Done") { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(model.statusNotice, "Done: Keep.")
+        XCTAssertEqual(store.allEntries().count, 1)
+    }
+
+    func testTheWatchFolderSwitchNeverShowsOnWhenItIsNot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = FerroCaptureAppModel(isolatedVault: try LocalVaultStore(rootDirectory: root))
+        model.setWatchFolder(path: root.appendingPathComponent("none").path, on: true)
+        XCTAssertFalse(model.isWatchingFolder)
+        let inbox = root.appendingPathComponent("inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        model.setWatchFolder(path: inbox.path, on: true)
+        XCTAssertTrue(model.isWatchingFolder)
+        let again = FerroCaptureAppModel(isolatedVault: try LocalVaultStore(rootDirectory: root))
+        XCTAssertTrue(again.isWatchingFolder, "The choice survives a restart")
+        model.setWatchFolder(path: inbox.path, on: false)
+        XCTAssertFalse(model.isWatchingFolder)
+    }
 }

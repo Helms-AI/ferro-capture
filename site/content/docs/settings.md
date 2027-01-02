@@ -26,7 +26,7 @@ The tool checks a value before it saves it, and refuses a name it does not know.
 | Hide desktop icons, until you change it back | `hideDesktopIcons` | Off |
 | Play a sound | `playCaptureSound` | Off |
 | Copy each picture | `autoCopyToClipboard` | On |
-| What goes to the clipboard | `clipboardFormatPreset` | `raw_image` |
+| What goes to the clipboard: the picture, a Markdown link, a table or the text | `clipboardFormatPreset` | `raw_image` |
 | Open the studio after a capture | `openInEditorAfterCapture` | On |
 | Show the small shelf after a capture | `showQuickShelfAfterCapture` | On |
 | Seconds before the shelf closes | `quickShelfAutoDismissSeconds` | `6` |
@@ -69,7 +69,9 @@ On a Mac, macOS keeps `launchAtLogin` and `hideDesktopIcons`. Change them in the
 
 ## Windows left out of recordings
 
-Three rules are on by default. They keep matching windows out of recordings: windows with `.env` in the title, Slack windows, and system notifications.
+Three rules are on by default. They keep windows with `.env` in the title, Slack and system notifications out of pictures, recordings, replay and GIFs.
+
+On macOS, this works for windows that open during a recording too. A new `.env` window, or Slack when it starts during a recording, can show for about a second. Version 0.6.0 and earlier still show notifications in every capture, so turn on a Focus before you record with them.
 
 ## Themes
 

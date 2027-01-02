@@ -45,7 +45,7 @@ codex plugin marketplace add Helms-AI/ferro-marketplace && codex plugin add ferr
 | Keys, tokens and email addresses are masked before a result goes back | On | `--no-auto-redact-pii` |
 | Uploads | Off | `--allow-upload` |
 | Microphone and camera | Off | `--allow-av` |
-| The menu bar icon shows when an agent works | On | **Settings**, **Advanced & CLI/MCP** |
+| The menu bar icon shows when an agent works | On | **Settings**, **Agents** |
 
 You set these when you start the tool, or in the app. A tool call cannot change them. Each call goes into a log, which the same settings page shows.
 

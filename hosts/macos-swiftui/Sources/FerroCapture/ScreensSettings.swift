@@ -7,12 +7,12 @@ struct SettingsShellScreen: View {
     @Bindable var model: FerroCaptureAppModel
 
     private let tabs: [(String, String)] = [
-        ("settings_hotkeys", "General & Hotkeys"),
-        ("settings_security", "Privacy & Security"),
-        ("settings_capture", "Capture & Audio"),
-        ("settings_storage", "Storage Providers"),
+        ("settings_hotkeys", "General and shortcuts"),
+        ("settings_security", "Privacy and security"),
+        ("settings_capture", "Capture and audio"),
+        ("settings_storage", "Storage"),
         ("settings_appearance", "Appearance"),
-        ("settings_mcp", "Advanced & CLI/MCP"),
+        ("settings_mcp", "Agents"),
     ]
 
     var body: some View {
@@ -124,30 +124,27 @@ struct SettingsShellScreen: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Global Hotkeys & System Tray")
+                    Text("General and shortcuts")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("Every capture mode, video control, tool, window, and custom pipeline supports a global shortcut with live conflict checks.")
+                    Text("Click a shortcut, then press the new keys. Changes are saved at once.")
                         .font(theme.sansFont(12))
                         .foregroundStyle(theme.textMuted)
                 }
                 Spacer()
-                FerroActionButton(title: "Save Profile", height: 28, isPrimary: true) {
-                    model.saveHotkeyProfile()
-                }
             }
 
             HStack(spacing: theme.spaceXl) {
                 HStack { Text("Launch at login").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.launchAtLogin) { model.setLaunchAtLogin(!model.launchAtLogin) } }
-                HStack { Text("Keep running in system tray").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.keepInTray) { model.keepInTray.toggle() } }
-                HStack { Text("Show shortcuts in tray menu").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showTrayShortcuts) { model.showTrayShortcuts.toggle(); model.onTrayStateChanged?() } }
+                HStack { Text("Keep in the menu bar").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.keepInTray) { model.keepInTray.toggle() } }
+                HStack { Text("Show shortcuts in the menu").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showTrayShortcuts) { model.showTrayShortcuts.toggle(); model.onTrayStateChanged?() } }
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
             .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
             HStack(spacing: 10) {
-                TextField("Filter actions or shortcuts…", text: $model.hotkeySearchQuery)
+                TextField("Find a shortcut…", text: $model.hotkeySearchQuery)
                     .textFieldStyle(.plain)
                     .font(theme.sansFont(12))
                     .foregroundStyle(theme.textPrimary)
@@ -170,7 +167,7 @@ struct SettingsShellScreen: View {
                 .fixedSize(horizontal: true, vertical: false)
 
                 if hasSystemHint {
-                    FerroActionButton(title: "macOS Shortcuts", height: 28) {
+                    FerroActionButton(title: "macOS shortcuts", height: 28) {
                         model.openMacKeyboardShortcutsSettings()
                     }
                     .fixedSize(horizontal: true, vertical: false)
@@ -187,16 +184,15 @@ struct SettingsShellScreen: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: theme.spaceMd), GridItem(.flexible(), spacing: theme.spaceMd)], spacing: theme.spaceMd) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: theme.spaceMd, alignment: .top), GridItem(.flexible(), spacing: theme.spaceMd, alignment: .top)], spacing: theme.spaceMd) {
                 ForEach(HotkeyCategory.allCases, id: \.self) { cat in
                     let rows = model.hotkeys.bindings(in: cat).filter { b in
                         q.isEmpty || b.action.title.lowercased().contains(q) || b.displayString.lowercased().contains(q)
                     }
                     VStack(spacing: 0) {
                         HStack {
-                            Text(cat.rawValue).font(theme.sansFont(12, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                            Text(cat.title).font(theme.sansFont(12, weight: .semibold)).foregroundStyle(theme.textPrimary)
                             Spacer()
-                            Text("\(rows.count) bindings").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                         }
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(theme.elevated)
@@ -208,10 +204,10 @@ struct SettingsShellScreen: View {
                             let noteText: String? = {
                                 if let regState {
                                     switch regState {
-                                    case .appLocal: return "App-only"
-                                    case .duplicateConflict: return "Duplicate"
-                                    case .osConflict: return "OS conflict"
-                                    case .unsupportedPlatform: return "Non-macOS"
+                                    case .appLocal: return "Only in this app"
+                                    case .duplicateConflict: return "Used twice"
+                                    case .osConflict: return "Used by another app"
+                                    case .unsupportedPlatform: return "Not on macOS"
                                     case .registered, .unbound: break
                                     }
                                 }
@@ -375,28 +371,28 @@ struct SettingsShellScreen: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Capture & Audio Defaults")
+                    Text("Capture and audio")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("Configure still, video, post-capture editor behavior, clipboard, overlay, and AI defaults.")
+                    Text("What happens when you take a picture or record.")
                         .font(theme.sansFont(12))
                         .foregroundStyle(theme.textMuted)
                 }
                 Spacer()
-                FerroActionButton(title: "Reset Defaults", height: 28) {
+                FerroActionButton(title: "Reset", height: 28) {
                     model.resetCaptureDefaults()
                 }
             }
 
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: theme.spaceMd) {
-                    Text("Still Capture & After Capture")
+                    Text("Pictures")
                         .font(theme.sansFont(13, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                     HStack {
-                        Text("Default Format").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("File format").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         FerroDropdown(
                             selection: $model.defaultImageFormat,
@@ -407,7 +403,7 @@ struct SettingsShellScreen: View {
                         )
                     }
                     HStack {
-                        Text("Clipboard Preset").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("Copy as").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         FerroDropdown(
                             selection: $model.clipboardFormatPreset,
@@ -418,12 +414,12 @@ struct SettingsShellScreen: View {
                         )
                     }
                     HStack {
-                        Text("Retina Scale").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("Size on Retina screens").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         FerroDropdown(selection: $model.defaultRetinaScale, options: ["2×", "1×"], label: { $0 }, minWidth: 120, height: 28)
                     }
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Filename Template").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        Text("File name").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                         TextField("{date}_{time}_{app}.{ext}", text: $model.filenameTemplate)
                             .textFieldStyle(.plain)
                             .font(theme.monoFont(11.5))
@@ -432,15 +428,15 @@ struct SettingsShellScreen: View {
                             .frame(height: 30)
                             .ferroField()
                     }
-                    HStack { Text("Include window shadow").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeWindowShadow) { model.includeWindowShadow.toggle() } }
-                    HStack { Text("Include cursor in screenshots").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeCursorInStillCapture) { model.includeCursorInStillCapture.toggle() } }
-                    HStack { Text("Play capture sound").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.playCaptureSound) { model.playCaptureSound.toggle() } }
-                    HStack { Text("Open Image Studio after capturing").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openInEditorAfterCapture) { model.openInEditorAfterCapture.toggle() } }
-                    HStack { Text("Auto-copy screenshots to clipboard").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyToClipboard) { model.autoCopyToClipboard.toggle() } }
-                    HStack { Text("Show Quick-Access shelf after capture").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showQuickShelfAfterCapture) { model.showQuickShelfAfterCapture.toggle() } }
+                    HStack { Text("Keep the window shadow").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeWindowShadow) { model.includeWindowShadow.toggle() } }
+                    HStack { Text("Show the pointer").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.includeCursorInStillCapture) { model.includeCursorInStillCapture.toggle() } }
+                    HStack { Text("Play a sound").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.playCaptureSound) { model.playCaptureSound.toggle() } }
+                    HStack { Text("Open in Studio afterwards").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openInEditorAfterCapture) { model.openInEditorAfterCapture.toggle() } }
+                    HStack { Text("Copy to the clipboard").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyToClipboard) { model.autoCopyToClipboard.toggle() } }
+                    HStack { Text("Show a preview afterwards").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showQuickShelfAfterCapture) { model.showQuickShelfAfterCapture.toggle() } }
                     if model.showQuickShelfAfterCapture {
                         HStack {
-                            Text("Auto-hide Quick-Access shelf").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                            Text("Hide the preview after").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                             Spacer()
                             FerroDropdown(
                                 selection: $model.quickShelfAutoDismissSeconds,
@@ -452,9 +448,9 @@ struct SettingsShellScreen: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: theme.spaceXs) {
-                        HStack { Text("Auto-upload to default cloud provider").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoUploadAfterCapture) { model.autoUploadAfterCapture.toggle() } }
+                        HStack { Text("Upload every picture").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoUploadAfterCapture) { model.autoUploadAfterCapture.toggle() } }
                         if model.defaultProvider == .local {
-                            Text("Select a cloud provider in Storage Providers to auto-upload.")
+                            Text("Choose a cloud service under Storage first.")
                                 .font(theme.sansFont(11))
                                 .foregroundStyle(theme.textMuted)
                         }
@@ -464,7 +460,7 @@ struct SettingsShellScreen: View {
 
                     VStack(alignment: .leading, spacing: theme.spaceSm) {
                         HStack {
-                            Text("Default Image Editor")
+                            Text("Open pictures with")
                                 .font(theme.sansFont(12, weight: .semibold))
                                 .foregroundStyle(theme.textPrimary)
                             Spacer()
@@ -495,18 +491,18 @@ struct SettingsShellScreen: View {
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
                 VStack(alignment: .leading, spacing: theme.spaceMd) {
-                    Text("Video, Audio & After Recording")
+                    Text("Recordings")
                         .font(theme.sansFont(13, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                     HStack {
-                        Text("Hardware Codec").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("Video format").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         FerroDropdown(selection: $model.videoCodec, options: ["H.264 Hardware", "HEVC 10-bit", "ProRes 422"], label: { $0 }, minWidth: 140, height: 28)
                     }
                     HStack {
-                        Text("Frame Rate").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("Frames per second").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         FerroDropdown(selection: $model.videoFps, options: ["60 fps", "30 fps", "24 fps"], label: { $0 }, minWidth: 140, height: 28)
                     }
@@ -525,27 +521,27 @@ struct SettingsShellScreen: View {
                         )
                     }
                     HStack {
-                        Text("Self-Timer Countdown").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("Delay before a picture").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         FerroDropdown(selection: $model.countdownSeconds, options: [0, 3, 5, 10], label: { $0 == 0 ? "Off" : "\($0) s" }, minWidth: 140, height: 28)
                     }
-                    HStack { Text("Open Video Studio after recording").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openVideoInEditorAfterRecording) { model.openVideoInEditorAfterRecording.toggle() } }
-                    HStack { Text("Auto-copy recordings to clipboard").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyVideoToClipboard) { model.autoCopyVideoToClipboard.toggle() } }
-                    HStack { Text("Record system audio by default").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.systemAudioOn) { model.systemAudioOn.toggle() } }
-                    HStack { Text("Record microphone by default").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.micOn) { model.setMicrophoneEnabled(!model.micOn) } }
-                    HStack { Text("Separate system & mic tracks").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.separateAudioTracks) { model.separateAudioTracks.toggle() } }
-                    HStack { Text("Show cursor in video recordings").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showCursorInVideo) { model.showCursorInVideo.toggle() } }
+                    HStack { Text("Open in Studio afterwards").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.openVideoInEditorAfterRecording) { model.openVideoInEditorAfterRecording.toggle() } }
+                    HStack { Text("Copy to the clipboard").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.autoCopyVideoToClipboard) { model.autoCopyVideoToClipboard.toggle() } }
+                    HStack { Text("Record the sound of the Mac").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.systemAudioOn) { model.systemAudioOn.toggle() } }
+                    HStack { Text("Record the microphone").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.micOn) { model.setMicrophoneEnabled(!model.micOn) } }
+                    HStack { Text("Keep both sounds on separate tracks").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.separateAudioTracks) { model.separateAudioTracks.toggle() } }
+                    HStack { Text("Show the pointer").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.showCursorInVideo) { model.showCursorInVideo.toggle() } }
                     HStack { Text("Hide desktop icons. Finder restarts.").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.hideDesktopIcons) { model.toggleHideDesktopIcons() } }
 
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                     VStack(alignment: .leading, spacing: theme.spaceSm) {
-                        Text("Live Privacy Exclusions")
+                        Text("Leave out of captures")
                             .font(theme.sansFont(12, weight: .semibold))
                             .foregroundStyle(theme.textPrimary)
                         ForEach(model.livePrivacyRules) { rule in
                             HStack {
-                                Text(rule.label)
+                                Text(rule.title)
                                     .font(theme.sansFont(12))
                                     .foregroundStyle(theme.textPrimary)
                                     .lineLimit(1)
@@ -582,7 +578,7 @@ struct SettingsShellScreen: View {
                         )
                     }
                     HStack {
-                        Text("Size Target").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("Largest file").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         FerroDropdown(
                             selection: $model.videoSizeTarget,
@@ -593,7 +589,7 @@ struct SettingsShellScreen: View {
                         )
                     }
                     HStack {
-                        Text("Webcam Layout").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("Camera picture").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         FerroDropdown(
                             selection: $model.videoWebcamLayout,
@@ -603,12 +599,12 @@ struct SettingsShellScreen: View {
                             height: 28
                         )
                     }
-                    HStack { Text("Auto-zoom on click").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoAutoZoom) { model.videoAutoZoom.toggle() } }
-                    HStack { Text("Cursor motion blur").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoMotionBlur) { model.videoMotionBlur.toggle() } }
-                    HStack { Text("Click ripples & keys HUD").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoClickRipples) { model.videoClickRipples.toggle() } }
+                    HStack { Text("Zoom in on clicks").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoAutoZoom) { model.videoAutoZoom.toggle() } }
+                    HStack { Text("Blur movement").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoMotionBlur) { model.videoMotionBlur.toggle() } }
+                    HStack { Text("Show clicks and keys").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoClickRipples) { model.videoClickRipples.toggle() } }
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Text("Cursor Smoothing").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            Text("Smooth zooming").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                             Spacer()
                             Text("\(Int((model.videoCursorSmoothing * 100).rounded()))%").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
                         }
@@ -621,18 +617,18 @@ struct SettingsShellScreen: View {
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
                 VStack(alignment: .leading, spacing: theme.spaceMd) {
-                    Text("AI Studio & Privacy Defaults")
+                    Text("AI and privacy")
                         .font(theme.sansFont(13, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
-                    HStack { Text("Offline-only AI mode").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiOfflineOnly) { model.aiOfflineOnly.toggle() } }
-                    HStack { Text("Require approval before applying AI proposals").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiProposeMode) { model.aiProposeMode.toggle() } }
+                    HStack { Text("Use AI only on this Mac").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiOfflineOnly) { model.aiOfflineOnly.toggle() } }
+                    HStack { Text("Let AI suggest changes").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiProposeMode) { model.aiProposeMode.toggle() } }
 
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                     HStack {
-                        Text("Default Storage").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
+                        Text("Save to").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         Text(defaultProviderName)
                             .font(theme.sansFont(12, weight: .medium))
@@ -650,9 +646,9 @@ struct SettingsShellScreen: View {
                     HStack {
                         Text("Watch Folder").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
-                        Text(model.watchFolderConfig.enabled ? "Active" : "Paused")
+                        Text(model.isWatchingFolder ? "On" : "Off")
                             .font(theme.monoFont(11))
-                            .foregroundStyle(model.watchFolderConfig.enabled ? theme.success : theme.textMuted)
+                            .foregroundStyle(model.isWatchingFolder ? theme.success : theme.textMuted)
                     }
                     HStack {
                         Text("Retention Policy").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
@@ -676,20 +672,20 @@ struct SettingsShellScreen: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Storage Providers")
+                    Text("Storage")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("Local, iCloud, Google Drive, Google Photos, Nextcloud & S3 ready. OneDrive, Dropbox & Box unlock automatically when configured.")
+                    Text("Choose where your captures go when you upload them.")
                         .font(theme.sansFont(12))
                         .foregroundStyle(theme.textMuted)
                 }
                 Spacer()
                 if model.pendingUploadsCount > 0 {
-                    FerroActionButton(title: "Retry Queue (\(model.pendingUploadsCount))", height: 28) {
+                    FerroActionButton(title: "Retry uploads (\(model.pendingUploadsCount))", height: 28) {
                         model.retryPendingUploads()
                     }
                 }
-                FerroActionButton(title: model.isTestingProvider ? "Testing…" : "Test Default", height: 28, isPrimary: true) {
+                FerroActionButton(title: model.isTestingProvider ? "Testing…" : "Test connection", height: 28) {
                     model.testDefaultStorageProvider()
                 }
             }
@@ -701,46 +697,35 @@ struct SettingsShellScreen: View {
                     let isDefault = model.defaultProvider == p.id
                     let isComingSoon = model.isProviderComingSoon(p.id)
                     let statusText: String = {
-                        if isSigningIn { return "Signing In…" }
-                        if isComingSoon { return "Coming Soon" }
-                        if isDefault { return isConnected ? "Default · Active" : "Default · Ready" }
-                        if p.id == .icloud { return isConnected ? "Native" : "Unavailable" }
-                        return isConnected ? "Connected" : "Ready"
+                        if isSigningIn { return "Signing in…" }
+                        if isComingSoon { return "Not available yet" }
+                        if isDefault { return isConnected ? "Default" : "Default, not signed in" }
+                        if p.id == .icloud { return isConnected ? "Ready" : "Unavailable" }
+                        return isConnected ? "Signed in" : "Not signed in"
                     }()
                     let actionLabel: String = {
                         if isSigningIn { return "Cancel" }
                         switch p.id {
-                        case .local: return "Choose Folder"
-                        case .icloud: return "Folder"
-                        case .nextcloud, .s3: return "Configure"
-                        default: return isConnected ? "Manage" : "Sign In"
+                        case .local: return "Choose folder"
+                        case .icloud: return "Open folder"
+                        case .nextcloud, .s3: return "Set up"
+                        default: return isConnected ? "Manage" : "Sign in"
                         }
                     }()
 
                     VStack(spacing: 0) {
                         HStack(spacing: 12) {
-                            Text(p.code)
-                                .font(theme.monoFont(11))
-                                .foregroundStyle(theme.textPrimary)
-                                .frame(width: 32, height: 32)
-                                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
-                                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(p.displayName).font(theme.sansFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                                Text(p.note)
+                                    .font(theme.sansFont(12))
+                                    .foregroundStyle(theme.textSecondary)
                                 Text(p.id == .local ? model.localVaultPathDisplay : p.defaultDestination)
                                     .font(theme.monoFont(11))
                                     .foregroundStyle(theme.textMuted)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
-                            .frame(width: 196, alignment: .leading)
-
-                            Text(p.note)
-                                .font(theme.sansFont(12))
-                                .foregroundStyle(theme.textSecondary)
-                                .lineLimit(1)
-
                             Spacer(minLength: 8)
 
                             FerroStatusLabel(
@@ -753,12 +738,9 @@ struct SettingsShellScreen: View {
                                 if isComingSoon {
                                     Color.clear.frame(width: 100, height: 26)
                                 } else if isDefault {
-                                    Text("Default")
-                                        .font(theme.sansFont(11.5, weight: .medium))
-                                        .foregroundStyle(theme.textMuted)
-                                        .frame(width: 100, alignment: .center)
+                                    Color.clear.frame(width: 100, height: 26)
                                 } else {
-                                    FerroActionButton(title: "Set Default", height: 26, fullWidth: true) {
+                                    FerroActionButton(title: "Make default", height: 26, fullWidth: true) {
                                         model.setDefaultProvider(p.id)
                                     }
                                     .frame(width: 100)
@@ -767,10 +749,7 @@ struct SettingsShellScreen: View {
 
                             Group {
                                 if isComingSoon {
-                                    Text("Not configured")
-                                        .font(theme.sansFont(11.5))
-                                        .foregroundStyle(theme.textMuted)
-                                        .frame(width: 104, alignment: .center)
+                                    Color.clear.frame(width: 104, height: 26)
                                 } else {
                                     FerroActionButton(title: actionLabel, height: 26, fullWidth: true) {
                                         if isSigningIn {
@@ -823,7 +802,7 @@ struct SettingsShellScreen: View {
 
             VStack(alignment: .leading, spacing: theme.spaceMd) {
                 HStack {
-                    Text("Custom OAuth App Override (Optional)")
+                    Text("Use your own sign-in app (optional)")
                         .font(theme.sansFont(12.5, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Spacer()
@@ -904,7 +883,7 @@ struct SettingsShellScreen: View {
     private func providerConfigureDrawer(for p: StorageProviderDescriptor) -> some View {
         let isS3 = p.id == .s3
         return VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: theme.spaceMd), GridItem(.flexible(), spacing: theme.spaceMd)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: theme.spaceMd, alignment: .top), GridItem(.flexible(), spacing: theme.spaceMd, alignment: .top)], spacing: 10) {
                 VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(isS3 ? "S3 Endpoint URL" : "Nextcloud Server URL")
                         .font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
@@ -1069,35 +1048,21 @@ struct SettingsShellScreen: View {
     // MARK: - Tab 5: Advanced & CLI/MCP (11-mcp-cli-settings.png)
 
     private var mcpTab: some View {
-        let harnesses = ["Antigravity", "Claude Code", "Codex", "Cursor"]
-        let installCmd: String = {
-            switch model.selectedPluginHarness {
-            case "Claude Code":
-                return "claude plugin add ferro-capture@helms-ai"
-            case "Codex":
-                return "codex mcp add ferro-capture -- ferro-capture mcp"
-            case "Cursor":
-                return "cursor --install-plugin ./plugin"
-            default:
-                return "/plugin install ferro-capture --marketplace Helms-AI/marketplace"
-            }
-        }()
-
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Agent connections")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("Review text in Vault → Agent brief before granting access. Test MCP checks this server and library.")
+                    Text("Let a coding agent take and read captures, within the limits below.")
                         .font(theme.sansFont(12))
                         .foregroundStyle(theme.textMuted)
                 }
                 Spacer()
-                FerroActionButton(title: model.isTestingMcp ? "Testing…" : "Test MCP", height: 28) {
+                FerroActionButton(title: model.isTestingMcp ? "Testing…" : "Test connection", height: 28) {
                     model.testMcpConnection()
                 }
-                FerroActionButton(title: "Copy MCP Config", height: 28, isPrimary: true) {
+                FerroActionButton(title: "Copy server settings", height: 28, isPrimary: true) {
                     model.copyMcpConfig()
                 }
             }
@@ -1113,15 +1078,14 @@ struct SettingsShellScreen: View {
             HStack(alignment: .top, spacing: theme.spaceLg) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("Install Universal Plugin").font(theme.sansFont(12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                        Text("Connect an agent").font(theme.sansFont(12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         Spacer()
-                        Text("Local server").foregroundStyle(theme.textMuted)
                     }
                     HStack(spacing: 2) {
-                        ForEach(harnesses, id: \.self) { h in
-                            let active = model.selectedPluginHarness == h
-                            Button { model.selectedPluginHarness = h } label: {
-                                Text(h)
+                        ForEach(AgentConnection.allCases) { h in
+                            let active = model.selectedAgent == h
+                            Button { model.selectedAgent = h } label: {
+                                Text(h.rawValue)
                                     .font(theme.sansFont(11.5, weight: .medium))
                                     .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
                                     .padding(.horizontal, 10)
@@ -1135,49 +1099,25 @@ struct SettingsShellScreen: View {
                     .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                     .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
-                    Text("One-Line Harness Command")
-                        .font(theme.sansFont(11, weight: .semibold))
-                        .foregroundStyle(theme.textSecondary)
-
-                    (
-                        Text("\(installCmd)\n")
-                            + Text("# CLI cheat sheet for agents:\n").foregroundStyle(theme.terminalMuted)
-                            + Text("ferro-capture help --llms   ")
-                            + Text("# < 2 KB context card\n").foregroundStyle(theme.terminalMuted)
-                            + Text("ferro-capture help --json   ")
-                            + Text("# RFC 8259 tool schemas").foregroundStyle(theme.terminalMuted)
-                    )
-                        .font(theme.monoFont(11))
-                        .foregroundStyle(theme.terminalFg)
+                    if let command = model.selectedAgent.installCommand {
+                        Text("Run this in Terminal:")
+                            .font(theme.sansFont(12))
+                            .foregroundStyle(theme.textSecondary)
+                        HStack(alignment: .top, spacing: theme.spaceMd) {
+                            Text(verbatim: command)
+                                .font(theme.monoFont(11.5))
+                                .foregroundStyle(theme.terminalFg)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            FerroActionButton(title: "Copy", height: 26) { model.copyInstallCommand(command) }
+                        }
                         .padding(theme.spaceMd)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.terminalBg))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("AI-Native Help Sample · ferro-capture capture-region --help --json")
-                        .font(theme.monoFont(11))
-                        .foregroundStyle(theme.textSecondary)
-                    Text("""
-                    {
-                      "schema_version": 1,
-                      "command": "capture-region",
-                      "mcp_tool": "capture_region",
-                      "side_effects": "local_write",
-                      "requires_permission": ["screen_recording"],
-                      "requires_policy": [],
-                      "examples": ["ferro-capture capture-region --snap smart --json"],
-                      "error_hint_mode": "fix_command + docs_command"
+                    } else {
+                        Text("Press Copy server settings, then paste them into the MCP settings of \(model.selectedAgent.rawValue).")
+                            .font(theme.sansFont(12))
+                            .foregroundStyle(theme.textSecondary)
                     }
-                    """)
-                    .font(theme.monoFont(10.5))
-                    .foregroundStyle(theme.terminalFg)
-                    .padding(theme.spaceMd)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.terminalBg))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
@@ -1187,15 +1127,15 @@ struct SettingsShellScreen: View {
 
             // 2×2 Process-Level Safety Gates
             VStack(alignment: .leading, spacing: 10) {
-                Text("Process-Level Harness Safety Gates (Cannot be overridden by MCP tool calls)")
+                Text("What agents may do")
                     .font(theme.sansFont(12, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 28), GridItem(.flexible(), spacing: 28)], spacing: theme.spaceMd) {
-                    HStack { Text("Auto-redact PII before MCP return").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.mcpPolicy.autoRedactPii) { model.toggleMcpAutoRedactPii() } }
-                    HStack { Text("Pulse tray icon on MCP activity").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.mcpPolicy.pulseTrayOnActivity) { model.toggleMcpPulseTray() } }
-                    HStack { Text("Allow MCP cloud uploads").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.mcpPolicy.allowUpload) { model.toggleMcpAllowUpload() } }
-                    HStack { Text("Allow MCP mic & camera").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.mcpPolicy.allowAv) { model.toggleMcpAllowAv() } }
+                    HStack { Text("Mask keys, tokens and email addresses").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.mcpPolicy.autoRedactPii) { model.toggleMcpAutoRedactPii() } }
+                    HStack { Text("Show agent work in the menu bar").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.mcpPolicy.pulseTrayOnActivity) { model.toggleMcpPulseTray() } }
+                    HStack { Text("Upload captures").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.mcpPolicy.allowUpload) { model.toggleMcpAllowUpload() } }
+                    HStack { Text("Use the microphone and camera").font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.mcpPolicy.allowAv) { model.toggleMcpAllowAv() } }
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
@@ -1205,29 +1145,29 @@ struct SettingsShellScreen: View {
             // Recent Audit Log Table
             VStack(alignment: .leading, spacing: theme.spaceSm) {
                 HStack {
-                    Text("Recent CLI & MCP Audit Log")
+                    Text("Recent agent and command-line calls")
                         .font(theme.sansFont(12, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Spacer()
-                    FerroActionButton(title: "Refresh Log", height: 24) {
+                    FerroActionButton(title: "Refresh", height: 24) {
                         model.reloadAuditLog()
                     }
                 }
 
                 VStack(spacing: 0) {
                     HStack(spacing: theme.spaceMd) {
-                        Text("TIME").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 72, alignment: .leading)
-                        Text("HARNESS").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 96, alignment: .leading)
-                        Text("TOOL").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 184, alignment: .leading)
-                        Text("TARGET").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(maxWidth: .infinity, alignment: .leading)
-                        Text("STATUS").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 130, alignment: .leading)
+                        Text("Time").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 72, alignment: .leading)
+                        Text("Agent").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 96, alignment: .leading)
+                        Text("Tool").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 184, alignment: .leading)
+                        Text("Target").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Result").font(theme.monoFont(10)).foregroundStyle(theme.textMuted).frame(width: 130, alignment: .leading)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(theme.elevated.opacity(0.6))
                     .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 
                     if model.auditLog.isEmpty {
-                        Text("No CLI or MCP activity recorded yet.")
+                        Text("No calls yet.")
                             .font(theme.sansFont(12))
                             .foregroundStyle(theme.textMuted)
                             .frame(maxWidth: .infinity, alignment: .center)

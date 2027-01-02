@@ -6,6 +6,16 @@ public struct LivePrivacyRule: Codable, Sendable, Identifiable, Equatable {
     public let matchPattern: String
     public var enabled: Bool
 
+    /// The words on screen. The stored label stays as it was in older versions.
+    public var title: String {
+        switch id {
+        case "env-secrets": return "Windows with .env in the title"
+        case "slack-dms": return "Slack"
+        case "os-toasts": return "Notifications"
+        default: return label
+        }
+    }
+
     public init(id: String, label: String, matchPattern: String, enabled: Bool = true) {
         self.id = id
         self.label = label
@@ -21,9 +31,24 @@ public enum LivePrivacyEngine {
         LivePrivacyRule(id: "os-toasts", label: "Incoming OS notification banners", matchPattern: "notification", enabled: true),
     ]
 
-    public static func shouldMaskWindow(title: String, ownerName: String, rules: [LivePrivacyRule]) -> LivePrivacyRule? {
-        let haystack = "\(ownerName) \(title)".lowercased()
-        return rules.first { $0.enabled && haystack.contains($0.matchPattern.lowercased()) }
+    private static let notificationCenter = "com.apple.notificationcenterui"
+
+    /// A whole app, with every window it opens later.
+    public static func hides(_ app: ShownApp, rules: [LivePrivacyRule]) -> Bool {
+        rules.contains { rule in
+            guard rule.enabled, !rule.matchPattern.isEmpty else { return false }
+            // The name of Notification Center differs in each language.
+            if rule.id == "os-toasts" { return app.bundleID == notificationCenter }
+            return app.name.localizedCaseInsensitiveContains(rule.matchPattern)
+        }
+    }
+
+    /// One window of an app that is otherwise shown.
+    public static func hides(windowTitle: String, rules: [LivePrivacyRule]) -> Bool {
+        rules.contains { rule in
+            rule.enabled && rule.id != "os-toasts" && !rule.matchPattern.isEmpty
+                && windowTitle.localizedCaseInsensitiveContains(rule.matchPattern)
+        }
     }
 }
 

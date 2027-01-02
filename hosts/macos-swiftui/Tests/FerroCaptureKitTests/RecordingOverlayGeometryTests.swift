@@ -116,7 +116,7 @@ final class RecordingOverlayGeometryTests: XCTestCase {
         )
         let firstActive = activeSections.first?.items ?? []
         XCTAssertEqual(firstActive.first?.id, "stop_recording")
-        XCTAssertEqual(firstActive.first?.title, "Stop Recording")
+        XCTAssertEqual(firstActive.first?.title, "Stop recording")
         XCTAssertTrue(firstActive.contains { $0.id == "pause_resume_record" })
 
         let idleSections = registry.buildTrayMenu(

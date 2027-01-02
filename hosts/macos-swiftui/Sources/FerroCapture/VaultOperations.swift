@@ -89,13 +89,14 @@ struct IndexedStill: Sendable {
 }
 
 extension FerroCaptureAppModel {
-    static func captureSource(for rect: CGRect) -> String {
+    /// The app and the title of the window that holds the whole area, or "Screen region" when no single window does.
+    static func captureSource(for rect: CGRect) -> (app: String, title: String) {
         let window = CaptureEngine.listWindows(limit: 100).first {
             CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).intersects(rect)
         }
         guard let window, CGRect(x: window.x, y: window.y, width: window.width, height: window.height).contains(rect)
-        else { return "Screen region" }
-        return window.ownerName
+        else { return ("Screen region", "") }
+        return (window.ownerName, window.title)
     }
 
     func indexStill(_ file: FinalizedCapture, in store: LocalVaultStore, app: String, session: String,

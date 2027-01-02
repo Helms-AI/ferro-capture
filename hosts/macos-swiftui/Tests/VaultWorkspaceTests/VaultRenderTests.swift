@@ -85,6 +85,12 @@ final class VaultRenderTests: XCTestCase {
         XCTAssertEqual(model.workspace.results.count, examples.count)
         model.activeScreen = "capture_hub"
         try await snapshot("capture", width: 1080, height: 680)
+        model.activeScreen = "pipelines"
+        try await snapshot("pipelines", width: 1080, height: 680)
+        model.addAutoPipelineRule(appNameContains: "Safari", windowTitleContains: "Invoice", pipelineId: "share-safe-capture")
+        model.togglePipelineEnabled("quick-ocr-clipboard")
+        model.addAutoPipelineRule(appNameContains: "Xcode", windowTitleContains: "", pipelineId: "quick-ocr-clipboard")
+        model.setWatchFolder(path: root.appendingPathComponent("none").path, on: true)
         model.activeScreen = "vault"
         model.workspace.select(source.id)
         try await snapshot("library")
@@ -96,6 +102,12 @@ final class VaultRenderTests: XCTestCase {
         try await snapshot("search", width: 1080, height: 680)
         model.activeScreen = "capture_hub"
         try await snapshot("capture-light", width: 1080, height: 680)
+        for tab in ["hotkeys", "security", "capture", "storage", "appearance", "mcp"] {
+            model.activeScreen = "settings_\(tab)"
+            try await snapshot("settings-\(tab)", width: 1080, height: 680)
+        }
+        model.activeScreen = "pipelines"
+        try await snapshot("pipelines-light", width: 1440, height: 900)
         model.activeScreen = "vault"
         model.workspace.filter.query = ""
         model.setTheme("ferro")

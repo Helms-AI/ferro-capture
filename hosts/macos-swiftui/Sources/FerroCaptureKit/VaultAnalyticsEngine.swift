@@ -82,6 +82,37 @@ public enum VaultAnalyticsEngine {
 // MARK: - Pipeline Step Catalog & Pure CRUD Builder
 
 public enum PipelineStepCatalog {
+    public enum Kind: Sendable { case capture, readText, redact, frame, save, upload, copyText, copyLink }
+    /// What a step does, or nil when FerroCapture does not know it.
+    public static func kind(of step: String) -> Kind? {
+        let name = step.lowercased()
+        if name.contains("capture") { return .capture }
+        if name.contains("ocr") { return .readText }
+        if name.contains("redact") { return .redact }
+        if name.contains("frame") || name.contains("beautify") { return .frame }
+        if name.contains("save") || name.contains("vault") { return .save }
+        if name.contains("copy text") { return .copyText }
+        if name.contains("upload") { return .upload }
+        if name.contains("copy share") || name.contains("copy link") { return .copyLink }
+        return nil
+    }
+
+    /// The words on screen. The stored name stays the same, because commands and older files use it.
+    public static func plainName(_ step: String) -> String {
+        switch kind(of: step) {
+        case .capture:
+            let name = step.lowercased()
+            return name.contains("window") ? "Capture a window" : name.contains("display") ? "Capture the screen" : "Capture an area"
+        case .readText: return "Read the text"
+        case .redact: return "Cover secrets"
+        case .frame: return "Add a frame"
+        case .save: return "Save in the vault"
+        case .copyText: return "Copy the text"
+        case .copyLink: return "Copy the link"
+        case .upload, nil: return step == "Upload to Provider" ? "Upload" : step
+        }
+    }
+
     public static let availableSteps: [String] = [
         "Capture Region",
         "Capture Window",

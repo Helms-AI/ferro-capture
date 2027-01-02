@@ -45,13 +45,13 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertEqual(sections.count, 5)
         let titles = sections.flatMap { $0.items }.map(\.title)
         XCTAssertTrue(titles.contains("Open FerroCapture"))
-        XCTAssertTrue(titles.contains("Capture Region"))
-        XCTAssertTrue(titles.contains("Record Screen"))
-        XCTAssertTrue(titles.contains("Save Rolling Replay (60s)"))
-        XCTAssertTrue(titles.contains("Ask AI About Region"))
-        XCTAssertTrue(titles.contains("Grab Text (Offline OCR)"))
-        XCTAssertTrue(titles.contains("Hide Desktop Icons"))
-        XCTAssertTrue(titles.contains("Save Target"))
+        XCTAssertTrue(titles.contains("Area"))
+        XCTAssertTrue(titles.contains("Screen recording"))
+        XCTAssertTrue(titles.contains("Save replay (60s)"))
+        XCTAssertTrue(titles.contains("Ask AI about an area"))
+        XCTAssertTrue(titles.contains("Copy text"))
+        XCTAssertTrue(titles.contains("Hide desktop icons"))
+        XCTAssertTrue(titles.contains("Save to"))
         XCTAssertTrue(titles.contains("Quit"))
     }
 
@@ -326,9 +326,6 @@ final class FerroCaptureKitTests: XCTestCase {
         let sessions = VaultAnalyticsEngine.groupSessions(entries: [a, b])
         XCTAssertEqual(sessions.count, 1)
         XCTAssertEqual(sessions.first?.entryIds.count, 2)
-
-        let match = LivePrivacyEngine.shouldMaskWindow(title: "DM from Alex", ownerName: "Slack", rules: LivePrivacyEngine.defaultRules)
-        XCTAssertNotNil(match)
 
         let pipe = PipelineBuilder.build(from: "Capture window, redact secrets, add dark frame, upload to OneDrive and copy link")
         XCTAssertTrue(pipe.steps.contains("Capture Window"))

@@ -1662,24 +1662,24 @@ struct VideoStudioScreen: View {
                             Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                             HStack {
-                                Text("Auto-zoom on click").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
+                                Text("Zoom in on clicks").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
                                 Spacer()
                                 FerroToggleSwitch(isOn: model.videoAutoZoom) { model.videoAutoZoom.toggle() }
                             }
                             HStack {
-                                Text("Motion blur").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
+                                Text("Blur movement").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
                                 Spacer()
                                 FerroToggleSwitch(isOn: model.videoMotionBlur) { model.videoMotionBlur.toggle() }
                             }
                             HStack {
-                                Text("Click ripples & keys HUD").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
+                                Text("Show clicks and keys").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary)
                                 Spacer()
                                 FerroToggleSwitch(isOn: model.videoClickRipples) { model.videoClickRipples.toggle() }
                             }
 
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
-                                    Text("Cursor Smoothing").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                                    Text("Smooth zooming").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                                     Spacer()
                                     Text("\(Int(model.videoCursorSmoothing * 100))%").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
                                 }
@@ -1755,12 +1755,12 @@ struct VideoStudioScreen: View {
                             Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("Live Privacy")
+                                Text("Leave out of captures")
                                     .font(theme.sansFont(11, weight: .semibold))
                                     .foregroundStyle(theme.textSecondary)
                                 ForEach(model.livePrivacyRules) { rule in
                                     HStack {
-                                        Text(rule.label)
+                                        Text(rule.title)
                                             .font(theme.sansFont(11.5))
                                             .foregroundStyle(theme.textPrimary)
                                             .lineLimit(1)

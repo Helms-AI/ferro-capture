@@ -1519,6 +1519,7 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         var replayStream: SCStream?
         var replayBridge: ReplayMonitorBridge?
         var onReplayStopped: (@Sendable () -> Void)?
+        var privacyRules: [LivePrivacyRule] = []
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: SessionState())
@@ -1683,11 +1684,12 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         let validated = config.validated()
         setReplayWindow(validated.replayWindow)
 
-        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let shareable = try await PrivacyPlan.content()
         guard let display = shareable.displays.first else {
             throw RecorderError.noActiveDisplay
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let plan = PrivacyPlan(content: shareable, rules: lock.withLock { $0.privacyRules }, alsoHidden: [])
+        let filter = plan.filter(display: display, content: shareable)
         let scCfg = SCStreamConfiguration()
         // Cap monitor dimensions to keep memory/CPU overhead minimal
         let maxDim = 1280
@@ -1710,6 +1712,32 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             state.replayStream = scStream
             state.replayBridge = bridge
             state.isMonitoringReplay = true
+        }
+        keepPrivate(scStream, displayID: display.displayID, from: plan, alsoHidden: [])
+    }
+
+    /// Applies to recordings, replay and GIFs, also to those that already run.
+    public func setPrivacyRules(_ rules: [LivePrivacyRule]) {
+        lock.withLock { $0.privacyRules = rules }
+    }
+
+    /// Looks every second for apps and windows that appeared after the start.
+    private func keepPrivate(_ stream: SCStream, displayID: CGDirectDisplayID, from start: PrivacyPlan, alsoHidden: [CGWindowID]) {
+        Task.detached(priority: .utility) { [weak self, weak stream] in
+            var applied = start
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let stream,
+                      let rules = lock.withLock({ $0.stream === stream || $0.replayStream === stream ? $0.privacyRules : nil }) else { return }
+                guard let content = try? await PrivacyPlan.content(),
+                      let display = content.displays.first(where: { $0.displayID == displayID }) else { continue }
+                let plan = PrivacyPlan(content: content, rules: rules, alsoHidden: alsoHidden)
+                guard plan != applied else { continue }
+                do {
+                    try await stream.updateContentFilter(plan.filter(display: display, content: content))
+                    applied = plan
+                } catch { continue }
+            }
         }
     }
 
@@ -1754,11 +1782,12 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
         guard CaptureEngine.hasScreenRecordingPermission() else {
             throw RecorderError.permissionDenied
         }
-        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let shareable = try await PrivacyPlan.content()
         guard let display = shareable.displays.first else {
             throw RecorderError.noActiveDisplay
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let plan = PrivacyPlan(content: shareable, rules: lock.withLock { $0.privacyRules }, alsoHidden: [])
+        let filter = plan.filter(display: display, content: shareable)
         let scCfg = SCStreamConfiguration()
         if rect.width >= 2 && rect.height >= 2 {
             scCfg.sourceRect = rect
@@ -1812,8 +1841,9 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
 
         let output = try RecordingOutput(requested: requestedURL)
 
-        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let shareable = try await PrivacyPlan.content()
         let filter: SCContentFilter
+        var shield: (displayID: CGDirectDisplayID, plan: PrivacyPlan)?
         if let lockedWindowID = validated.lockToWindowID {
             guard let matchedWindow = shareable.windows.first(where: { $0.windowID == lockedWindowID }) else {
                 throw RecorderError.noMatchingWindow(lockedWindowID)
@@ -1829,17 +1859,15 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             case .display(let displayID):
                 let display = shareable.displays.first(where: { $0.displayID == displayID }) ?? shareable.displays.first
                 guard let display else { throw RecorderError.noActiveDisplay }
-                let excluded = validated.excludedWindowNumbers.isEmpty
-                    ? []
-                    : shareable.windows.filter { validated.excludedWindowNumbers.contains($0.windowID) }
-                filter = SCContentFilter(display: display, excludingWindows: excluded)
+                let plan = PrivacyPlan(content: shareable, rules: lock.withLock { $0.privacyRules }, alsoHidden: validated.excludedWindowNumbers)
+                filter = plan.filter(display: display, content: shareable)
+                shield = (display.displayID, plan)
             case .region(_, let displayID):
                 let display = shareable.displays.first(where: { $0.displayID == displayID }) ?? shareable.displays.first
                 guard let display else { throw RecorderError.noActiveDisplay }
-                let excluded = validated.excludedWindowNumbers.isEmpty
-                    ? []
-                    : shareable.windows.filter { validated.excludedWindowNumbers.contains($0.windowID) }
-                filter = SCContentFilter(display: display, excludingWindows: excluded)
+                let plan = PrivacyPlan(content: shareable, rules: lock.withLock { $0.privacyRules }, alsoHidden: validated.excludedWindowNumbers)
+                filter = plan.filter(display: display, content: shareable)
+                shield = (display.displayID, plan)
             }
         }
 
@@ -1915,6 +1943,9 @@ public final class ScreenRecorderCoordinator: @unchecked Sendable {
             state.outputURL = requestedURL
             state.pendingOutput = output
             state.config = validated
+        }
+        if let shield {
+            keepPrivate(scStream, displayID: shield.displayID, from: shield.plan, alsoHidden: validated.excludedWindowNumbers)
         }
         return status()
     }

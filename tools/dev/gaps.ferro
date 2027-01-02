@@ -54,9 +54,9 @@ priv fn gates_a(r: str, mut g: GapReport) {
         "OAuthLoopbackServer lacks preferredPort or OAuthPkceOrchestrator lacks optional clientSecret")
     gate(mut g, "oauth-real-account-identity", !source_has(r, kit("StorageProviders.swift"), "accountLabel: \"Connected via PKCE\""),
         "StorageProviders.swift still hardcodes accountLabel: \"Connected via PKCE\"")
-    gate(mut g, "storage-default-provider-ui", source_has(r, app("ScreensSettings.swift"), "Set Default")
+    gate(mut g, "storage-default-provider-ui", source_has(r, app("ScreensSettings.swift"), "Make default")
         && exists(join(r, "docs/OAUTH_APP_REGISTRATION.md")),
-        "ScreensSettings.swift missing 'Set Default' action or docs/OAUTH_APP_REGISTRATION.md missing")
+        "ScreensSettings.swift missing 'Make default' action or docs/OAUTH_APP_REGISTRATION.md missing")
     gate(mut g, "onedrive-chunked-upload", source_has(r, kit("StorageProviders.swift"), "createUploadSession"),
         "OneDrive createUploadSession chunked upload missing in StorageProviders.swift")
     gate(mut g, "dropbox-box-share-links", source_has(r, kit("StorageProviders.swift"), "create_shared_link_with_settings")
@@ -141,8 +141,11 @@ priv fn gates_b(r: str, mut g: GapReport) {
         "Missing NSSpeechRecognitionUsageDescription, ensurePermissions gate, MacPermissionsSheetView, DraggableAppBundleChip, or CLI PERMISSION_SCREEN_RECORDING_REQUIRED")
     gate(mut g, "cli-no-screencapture-subprocess", !source_has(r, cli("CommandDispatcher.swift"), "runScreenCapture"),
         "CommandDispatcher.swift still invokes CaptureEngine.runScreenCapture")
-    gate(mut g, "live-privacy-wired-in-capture-engine", source_has(r, kit("CaptureEngine.swift"), "LivePrivacyEngine.shouldMaskWindow"),
-        "CaptureEngine.swift does not call LivePrivacyEngine.shouldMaskWindow")
+    gate(mut g, "live-privacy-wired-in-capture-engine", source_has(r, kit("CaptureEngine.swift"), "PrivacyPlan(content: content, rules: privacyRules")
+        && source_has(r, kit("VideoRecorderEngine.swift"), "keepPrivate(scStream, displayID: shield.displayID")
+        && source_has(r, kit("VideoRecorderEngine.swift"), "keepPrivate(scStream, displayID: display.displayID")
+        && source_has(r, kit("PrivacyPlan.swift"), "LivePrivacyEngine.hides("),
+        "Pictures, recordings or replay do not leave out what PrivacyPlan hides")
     gate(mut g, "plugin-wrapper-linux-x86_64", source_has(r, "plugin/runtime/ferro-capture", "ferro-capture-linux-x86_64"),
         "plugin/runtime/ferro-capture missing Linux x86_64 runtime dispatch")
     gate(mut g, "cli-settings-verbs-registered", source_has(r, cli("AiNativeHelp.swift"), "settings-get")
