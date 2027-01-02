@@ -706,20 +706,20 @@ public final class CommandDispatcher: @unchecked Sendable {
     private func captureLiveComparisonImage(region: String?, displayId: UInt32?) throws -> CGImage {
         let settings = settingsStore.load()
         let includeCursor = settings.includeCursorInStillCapture
-        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
+        let privacyRules = settings.livePrivacyRules
         return try AsyncBridge.run {
             if let rawRegion = region, !rawRegion.isEmpty {
                 let rect = try Self.parseRegionRect(rawRegion)
                 return try await CaptureEngine.captureRegionImage(
                     rect: rect,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: excludedIDs
+                    privacyRules: privacyRules
                 )
             }
             return try await CaptureEngine.captureDisplaySnapshot(
                 displayID: displayId,
                 includeCursor: includeCursor,
-                excludedWindowNumbers: excludedIDs
+                privacyRules: privacyRules
             )
         }
     }
@@ -1997,7 +1997,7 @@ public final class CommandDispatcher: @unchecked Sendable {
         let width = args["width"].flatMap(Int.init) ?? defaultWidth
         let height = args["height"].flatMap(Int.init) ?? defaultHeight
         let settings = settingsStore.load()
-        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
+        recorder.setPrivacyRules(settings.livePrivacyRules)
 
         let config = RecorderConfig(
             width: width,
@@ -2008,8 +2008,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             captureMic: mic,
             target: target,
             replayWindow: replayWindow,
-            showCursor: showCursor,
-            excludedWindowIDs: excludedIDs
+            showCursor: showCursor
         ).validated()
 
         let outURL = try videoOutput(explicit: args["out"], name: "record", fileExtension: codec.fileExtension)
@@ -2564,7 +2563,7 @@ public final class CommandDispatcher: @unchecked Sendable {
         let settings = settingsStore.load()
         let includeCursor = settings.includeCursorInStillCapture
         let includeShadow = settings.includeWindowShadow
-        let excludedIDs = CaptureEngine.excludedWindowIDs(for: settings.livePrivacyRules)
+        let privacyRules = settings.livePrivacyRules
 
         let cgImage: CGImage = try AsyncBridge.run {
             switch source.mode {
@@ -2587,19 +2586,19 @@ public final class CommandDispatcher: @unchecked Sendable {
                     return try await CaptureEngine.captureRegionImage(
                         rect: rect,
                         includeCursor: includeCursor,
-                        excludedWindowNumbers: excludedIDs
+                        privacyRules: privacyRules
                     )
                 }
                 return try await CaptureEngine.captureDisplaySnapshot(
                     displayID: displayId,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: excludedIDs
+                    privacyRules: privacyRules
                 )
             default:
                 return try await CaptureEngine.captureDisplaySnapshot(
                     displayID: displayId,
                     includeCursor: includeCursor,
-                    excludedWindowNumbers: excludedIDs
+                    privacyRules: privacyRules
                 )
             }
         }

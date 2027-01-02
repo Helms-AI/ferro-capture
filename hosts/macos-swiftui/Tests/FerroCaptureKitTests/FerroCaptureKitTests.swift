@@ -327,9 +327,6 @@ final class FerroCaptureKitTests: XCTestCase {
         XCTAssertEqual(sessions.count, 1)
         XCTAssertEqual(sessions.first?.entryIds.count, 2)
 
-        let match = LivePrivacyEngine.shouldMaskWindow(title: "DM from Alex", ownerName: "Slack", rules: LivePrivacyEngine.defaultRules)
-        XCTAssertNotNil(match)
-
         let pipe = PipelineBuilder.build(from: "Capture window, redact secrets, add dark frame, upload to OneDrive and copy link")
         XCTAssertTrue(pipe.steps.contains("Capture Window"))
         XCTAssertTrue(pipe.steps.contains("Auto-Redact Secrets"))

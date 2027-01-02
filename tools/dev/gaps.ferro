@@ -141,8 +141,11 @@ priv fn gates_b(r: str, mut g: GapReport) {
         "Missing NSSpeechRecognitionUsageDescription, ensurePermissions gate, MacPermissionsSheetView, DraggableAppBundleChip, or CLI PERMISSION_SCREEN_RECORDING_REQUIRED")
     gate(mut g, "cli-no-screencapture-subprocess", !source_has(r, cli("CommandDispatcher.swift"), "runScreenCapture"),
         "CommandDispatcher.swift still invokes CaptureEngine.runScreenCapture")
-    gate(mut g, "live-privacy-wired-in-capture-engine", source_has(r, kit("CaptureEngine.swift"), "LivePrivacyEngine.shouldMaskWindow"),
-        "CaptureEngine.swift does not call LivePrivacyEngine.shouldMaskWindow")
+    gate(mut g, "live-privacy-wired-in-capture-engine", source_has(r, kit("CaptureEngine.swift"), "PrivacyPlan(content: content, rules: privacyRules")
+        && source_has(r, kit("VideoRecorderEngine.swift"), "keepPrivate(scStream, displayID: shield.displayID")
+        && source_has(r, kit("VideoRecorderEngine.swift"), "keepPrivate(scStream, displayID: display.displayID")
+        && source_has(r, kit("PrivacyPlan.swift"), "LivePrivacyEngine.hides("),
+        "Pictures, recordings or replay do not leave out what PrivacyPlan hides")
     gate(mut g, "plugin-wrapper-linux-x86_64", source_has(r, "plugin/runtime/ferro-capture", "ferro-capture-linux-x86_64"),
         "plugin/runtime/ferro-capture missing Linux x86_64 runtime dispatch")
     gate(mut g, "cli-settings-verbs-registered", source_has(r, cli("AiNativeHelp.swift"), "settings-get")

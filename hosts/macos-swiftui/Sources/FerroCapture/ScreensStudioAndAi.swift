@@ -1755,12 +1755,12 @@ struct VideoStudioScreen: View {
                             Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("Live Privacy")
+                                Text("Leave out of captures")
                                     .font(theme.sansFont(11, weight: .semibold))
                                     .foregroundStyle(theme.textSecondary)
                                 ForEach(model.livePrivacyRules) { rule in
                                     HStack {
-                                        Text(rule.label)
+                                        Text(rule.title)
                                             .font(theme.sansFont(11.5))
                                             .foregroundStyle(theme.textPrimary)
                                             .lineLimit(1)
