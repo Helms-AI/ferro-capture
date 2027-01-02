@@ -20,6 +20,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 ### Changed
 
 - On macOS, Settings, the shortcuts and the menu bar use the names of the Capture screen, such as **Area** and **Long page**. **Save Profile** is gone, because each change is saved at once.
+- On macOS, three video and AI settings say what they really do: **Smooth zooming**, **Blur movement** and **Let AI suggest changes**.
 - On macOS, the Pipelines screen describes each pipeline in one sentence. The controls for its steps appear when you choose **Edit**.
 - On macOS, the Capture screen groups its buttons into pictures, video and tools, and says in plain words what each one does. The options for recordings sit below the video buttons, and your latest captures sit beside them.
 - On macOS, `settings-set` refuses `launchAtLogin` and `hideDesktopIcons`. macOS keeps both, so the command used to report success without changing anything.

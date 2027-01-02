@@ -600,11 +600,11 @@ struct SettingsShellScreen: View {
                         )
                     }
                     HStack { Text("Zoom in on clicks").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoAutoZoom) { model.videoAutoZoom.toggle() } }
-                    HStack { Text("Blur fast pointer moves").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoMotionBlur) { model.videoMotionBlur.toggle() } }
+                    HStack { Text("Blur movement").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoMotionBlur) { model.videoMotionBlur.toggle() } }
                     HStack { Text("Show clicks and keys").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoClickRipples) { model.videoClickRipples.toggle() } }
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Text("Smooth pointer moves").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            Text("Smooth zooming").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                             Spacer()
                             Text("\(Int((model.videoCursorSmoothing * 100).rounded()))%").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
                         }
@@ -623,7 +623,7 @@ struct SettingsShellScreen: View {
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
                     HStack { Text("Use AI only on this Mac").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiOfflineOnly) { model.aiOfflineOnly.toggle() } }
-                    HStack { Text("Ask before AI changes a picture").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiProposeMode) { model.aiProposeMode.toggle() } }
+                    HStack { Text("Let AI suggest changes").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.aiProposeMode) { model.aiProposeMode.toggle() } }
 
                     Rectangle().fill(theme.borderSubtle).frame(height: 1)
 
