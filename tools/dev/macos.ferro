@@ -185,24 +185,70 @@ priv fn sign_app(root: str, app: str) -> bool {
         && (!is_developer_id(identity) || (check_signature(app) && check_signature(cli)))
 }
 
+priv fn stage_swift_bundle(release: str, resources: str, name: str) -> bool {
+    let bundle: str = join(release, name)
+    std.sys.Fs.is_dir(bundle) && sh("test ! -L ${q(bundle)} && cp -R ${q(bundle)} ${q(resources)}")
+}
+
+// The native SwiftPM accessor can fall back to an absolute development path.
+// Both Swift Build and the older Xcode builder search Contents/Resources.
+priv fn swift_app_builder(help: str) -> str {
+    if has(help, "swiftbuild") { "swiftbuild" } else { "xcode" }
+}
+
+priv fn verified_theme_engine(engine: str) -> bool {
+    // ferro-theme v0.5.0 SHA256SUMS.txt
+    let digest: str = "6b20b335369b7f7365f55ced8547ac6a2da7933b0e8b02bdc334ad6b16fe5fac"
+    sh_quiet("test -f ${q(engine)} && test ! -L ${q(engine)}")
+        && output("shasum -a 256 < ${q(engine)}") == "${digest}  -"
+}
+
+priv fn theme_bundle() -> str { "ferro-ui_FerroUIThemeKit.bundle" }
+
+// Preserve SwiftPM's bundle names so Bundle.module resolves inside the installed app.
+priv fn stage_swift_resources(products: str, resources: str) -> bool {
+    let kit: str = theme_bundle()
+    stage_swift_bundle(products, resources, "FerroCapture_FerroCapture.bundle")
+        && stage_swift_bundle(products, resources, kit)
+        && verified_theme_engine(join(join(resources, kit), "Contents/Resources/theme.wasm"))
+}
+
+// Exercise packaging without launching or signing the app. Older swift test
+// produces flat bundles, which are suitable only for the test runner.
+pub fn check_swift_resources(products: str) -> bool {
+    let flat: str = join(join(products, theme_bundle()), "theme.wasm")
+    if exists(flat) { return verified_theme_engine(flat) }
+    let work: str = make_temp_dir()
+    if work.len() == 0u64 { return false }
+    let resources: str = join(work, "FerroCapture.app/Contents/Resources")
+    let ok: bool = sh("mkdir -p ${q(resources)}") && stage_swift_resources(products, resources)
+    drop_temp_dir(work)
+    if !ok { return fail_with("Missing SwiftPM resources or incorrect theme.wasm digest in ${products}") }
+    say("Verified SwiftPM bundles and ferro-theme v0.5.0")
+    true
+}
+
 // Builds dist/FerroCapture.app and refreshes the plugin's macOS runtime.
 pub fn build_macos(root: str) -> bool {
     if !build_core(root) || !build_front(root) { return false }
     let host: str = join(root, "hosts/macos-swiftui")
-    let release: str = join(host, ".build/release")
+    let builder: str = swift_app_builder(output("swift build --help"))
+    let build: str = "swift build -j 2 -c release --build-system ${q(builder)} --package-path ${q(host)}"
     let app: str = app_path(root)
     let contents: str = join(app, "Contents")
     let resources: str = join(contents, "Resources")
-    let bundle: str = join(release, "FerroCapture_FerroCapture.bundle")
     let runtime: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
     say("Building the SwiftUI app and CLI...")
-    if !sh("swift build -c release --package-path ${q(host)}") { return false }
+    if !sh(build) { return false }
+    let release: str = output("${build} --show-bin-path")
+    if !std.sys.Fs.is_dir(release) { return fail_with("SwiftPM did not report a build directory") }
     say("Assembling dist/FerroCapture.app...")
     let copied: bool = sh("rm -rf ${q(app)} && mkdir -p ${q(join(contents, "MacOS"))} ${q(resources)}")
         && sh("cp ${q(join(release, "FerroCapture"))} ${q(join(contents, "MacOS/FerroCapture"))}")
         && sh("cp ${q(join(root, ".build/ferro-capture-core"))} ${q(join(release, "ferro-capture"))} ${q(join(root, "branding/AppIcon.icns"))} ${q(resources)}")
-        && sh("if [ -d ${q(bundle)} ]; then cp -R ${q(bundle)} ${q(resources)}; fi")
-    if !copied || !write_info_plist(root, contents) || !sign_app(root, app) { return false }
+        && stage_swift_resources(release, resources)
+    if !copied { return fail_with("Failed to stage app files or verify the bundled theme engine") }
+    if !write_info_plist(root, contents) || !sign_app(root, app) { return false }
     // The plugin ships the same signed CLI as the app.
     if !sh("rm -f ${q(runtime)} && cp ${q(join(resources, "ferro-capture"))} ${q(runtime)} && chmod 755 ${q(runtime)}") { return false }
     say("Built ${app}")
@@ -246,6 +292,26 @@ test "oauth_entries_are_escaped_and_placed" {
     assert with_oauth(plist, "X\n") == "<plist>\n<dict>\n\t<key>A</key>\n\t<key>FerroOAuthApps</key>\n\t<dict>\nX\n\t</dict>\n</dict>\n</plist>\n"
 }
 
+test "only_requested_swift_bundles_are_staged_and_missing_resources_fail" {
+    let work: str = make_temp_dir()
+    let release: str = join(work, "release build")
+    let resources: str = join(work, "app's resources")
+    let app: str = "FerroCapture_FerroCapture.bundle"
+    let kit: str = theme_bundle()
+    let token: str = join(kit, "Contents/Resources/theme.wasm")
+    assert sh("mkdir -p ${q(join(release, app))} ${q(join(release, "Unused.bundle"))} ${q(resources)}")
+    let copied: bool = stage_swift_bundle(release, resources, app)
+    let missing: bool = stage_swift_bundle(release, resources, kit)
+    assert sh("mkdir -p ${q(join(release, join(kit, "Contents/Resources")))}")
+    assert write(join(release, token), "{}")
+    let ready: bool = stage_swift_bundle(release, resources, kit)
+        && read(join(resources, token)) == "{}" && std.sys.Fs.is_dir(join(resources, app))
+        && !exists(join(resources, "Unused.bundle"))
+    drop_temp_dir(work)
+    assert copied && ready
+    assert !missing
+}
+
 test "signature_report_needs_developer_id_runtime_and_entitlements" {
     let good: str = "flags=0x10000(runtime)\nAuthority=Developer ID Application: X (Y)\ncom.apple.security.device.audio-input\ncom.apple.security.device.camera\n"
     assert signature_problem(good) == ""
@@ -254,6 +320,27 @@ test "signature_report_needs_developer_id_runtime_and_entitlements" {
     assert has(signature_problem(replace_all(good, "device.audio-input", "x")), "microphone")
     assert has(signature_problem(replace_all(good, "device.camera", "x")), "camera")
     assert signature_problem("") != ""
+}
+
+test "packaging_rejects_missing_or_damaged_theme_engine" {
+    let work: str = make_temp_dir()
+    let release: str = join(work, "release")
+    let resources: str = join(work, "Resources")
+    let app: str = join(release, "FerroCapture_FerroCapture.bundle")
+    let engine: str = join(release, "ferro-ui_FerroUIThemeKit.bundle/Contents/Resources")
+    assert sh("mkdir -p ${q(app)} ${q(resources)}")
+    let missing: bool = stage_swift_resources(release, resources)
+    assert sh("mkdir -p ${q(engine)}")
+    assert write(join(engine, "theme.wasm"), "damaged")
+    let damaged: bool = stage_swift_resources(release, resources)
+    drop_temp_dir(work)
+    assert !missing && !damaged
+}
+
+test "app_build_uses_a_bundle_aware_builder_on_both_swift_toolchains" {
+    let modern: str = swift_app_builder("native swiftbuild xcode")
+    let older: str = swift_app_builder("native xcode")
+    assert modern == "swiftbuild" && older == "xcode"
 }
 
 test "the_oldest_macos_comes_from_the_load_commands" {

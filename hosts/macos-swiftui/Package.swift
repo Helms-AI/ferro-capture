@@ -31,11 +31,17 @@ let package = Package(
             name: "FerroCapture",
             dependencies: [
                 "FerroCaptureKit", "FerroCaptureAcp",
+                .product(name: "FerroUIThemeKit", package: "ferro-ui"),
                 .product(name: "FerroUIWindow", package: "ferro-ui"),
             ],
             resources: [
                 .process("Resources"),
             ]
+        ),
+        .testTarget(
+            name: "FerroCaptureTests",
+            dependencies: ["FerroCapture", "FerroCaptureKit"],
+            resources: [.copy("Fixtures/midnight.ferro-theme.json")]
         ),
         .testTarget(
             name: "FerroCaptureKitTests",

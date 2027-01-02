@@ -5,6 +5,12 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ## [Unreleased]
 
+### Added
+
+- **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
+
+## [0.6.0] - 2027-01-01
+
 ### Changed
 
 - **Windows uses the shared command rules.** Every typed command and agent request on Windows now goes through the same argument and policy checks as on macOS. Unknown, repeated or unclear arguments return an error instead of being ignored. Older argument names still work.
@@ -16,6 +22,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 ### Fixed
 
 - `capture-region` on Windows captures the region you name. It used to capture the whole screen.
+- A typed `record-start` on Linux now records until `record-stop`. It used to report success and save nothing. `record-stop` waits until the video file is complete.
 - A Linux policy file with a value in quotes, such as `"allow_upload": "false"`, no longer counts as permission.
 
 ## [0.5.0] - 2027-01-01

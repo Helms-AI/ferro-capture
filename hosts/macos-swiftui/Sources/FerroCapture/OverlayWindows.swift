@@ -2477,7 +2477,7 @@ private struct ClickRippleView: View {
         }
         .frame(width: 84, height: 84)
         .onAppear {
-            withAnimation(.easeOut(duration: 0.42)) {
+            withAnimation(theme.slowAnimation) {
                 expanded = true
             }
         }
@@ -2541,13 +2541,13 @@ private struct CountdownOverlayView: View {
                     .stroke(theme.accent, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .frame(width: 104, height: 104)
-                    .animation(.easeInOut(duration: 0.25), value: state.model.remainingSeconds)
+                    .animation(theme.mediumAnimation, value: state.model.remainingSeconds)
 
                 Text(state.model.displayLabel)
                     .font(.system(size: 56, weight: .bold).monospacedDigit())
                     .foregroundStyle(theme.textPrimary)
                     .contentTransition(.numericText(countsDown: true))
-                    .animation(.easeOut(duration: 0.18), value: state.model.remainingSeconds)
+                    .animation(theme.fastAnimation, value: state.model.remainingSeconds)
             }
 
             Button(action: onCancel) {
