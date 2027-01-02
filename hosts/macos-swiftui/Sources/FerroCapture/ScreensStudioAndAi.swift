@@ -1496,7 +1496,7 @@ struct VideoStudioScreen: View {
                                             if model.isRecording {
                                                 Text("● Recording")
                                                     .font(theme.monoFont(11))
-                                                    .foregroundStyle(theme.accent)
+                                                    .foregroundStyle(theme.accentText)
                                             } else if !model.videoReframeSummary.isEmpty {
                                                 Text(model.videoReframeSummary)
                                                     .font(theme.monoFont(10.5))

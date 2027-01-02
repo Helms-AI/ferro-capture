@@ -50,6 +50,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - On Linux, cleanup skips captures linked from other folders. One linked capture used to stop the whole cleanup.
 - The macOS app shows each theme's own fonts. It read the theme's list of fonts as the name of one font, so the wordmark and headings used a fallback font.
 - On macOS, the region capture help text is readable in light themes. Click ripples stay visible when animation is off.
+- On macOS, small red words are readable in the dark Ferro theme. **● Recording** in Video Studio and **Ghost On** now use the theme's lighter accent text color.
 
 ## [0.6.0] - 2027-01-01
 
