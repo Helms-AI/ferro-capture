@@ -813,7 +813,8 @@ public final class WatchFolderIngestor: @unchecked Sendable {
                     ocrText: ocrText,
                     providerId: .local,
                     tags: tags,
-                    windowTitle: folderURL.lastPathComponent
+                    windowTitle: folderURL.lastPathComponent,
+                    isLinked: true
                 )
                 lock.withLock {
                     seenHashes.insert(sha)
@@ -895,12 +896,14 @@ public struct RetentionCandidate: Codable, Sendable, Equatable {
     public let fileName: String
     public let byteCount: Int
     public let reason: String
+    public let revision: Int?
 
-    public init(entryId: String, fileName: String, byteCount: Int, reason: String) {
+    public init(entryId: String, fileName: String, byteCount: Int, reason: String, revision: Int? = nil) {
         self.entryId = entryId
         self.fileName = fileName
         self.byteCount = byteCount
         self.reason = reason
+        self.revision = revision
     }
 }
 
@@ -950,16 +953,13 @@ public enum RetentionPlanner {
         var eligible: [(entry: VaultEntry, date: Date)] = []
 
         for entry in entries {
-            let isProtected = policy.protectPinnedAndTagged && (
-                !entry.tags.isEmpty ||
-                entry.tags.contains(where: { $0.caseInsensitiveCompare("pinned") == .orderedSame })
-            )
+            let isProtected = entry.isLinked || entry.isKept || (policy.protectPinnedAndTagged && !entry.tags.isEmpty)
             if isProtected {
                 protectedCount += 1
                 continue
             }
             if policy.uploadedOnly {
-                let isUploaded = uploadedEntryIds.contains(entry.id) || entry.providerId != .local
+                let isUploaded = uploadedEntryIds.contains(entry.id) || entry.hasVerifiedUpload
                 if !isUploaded { continue }
             }
             eligible.append((entry, parseIsoDate(entry.createdAtISO)))
@@ -977,7 +977,8 @@ public enum RetentionPlanner {
                         entryId: item.entry.id,
                         fileName: item.entry.fileName,
                         byteCount: item.entry.byteCount,
-                        reason: "Older than \(maxAgeDays) days"
+                        reason: "Older than \(maxAgeDays) days",
+                        revision: item.entry.revision
                     )
                 )
             }
@@ -985,7 +986,7 @@ public enum RetentionPlanner {
 
         if let maxBytes = policy.maxTotalBytes, maxBytes >= 0 {
             var remainingBytes = entries.reduce(Int64(0)) { acc, entry in
-                selectedIds.contains(entry.id) ? acc : acc + Int64(max(0, entry.byteCount))
+                entry.isLinked || selectedIds.contains(entry.id) ? acc : acc + Int64(max(0, entry.byteCount))
             }
             if remainingBytes > maxBytes {
                 let oldestFirst = eligible
@@ -1000,7 +1001,8 @@ public enum RetentionPlanner {
                             entryId: item.entry.id,
                             fileName: item.entry.fileName,
                             byteCount: item.entry.byteCount,
-                            reason: "Exceeds vault size cap"
+                            reason: "Exceeds vault size cap",
+                            revision: item.entry.revision
                         )
                     )
                 }
@@ -1032,8 +1034,17 @@ public enum RetentionPlanner {
         }
         var deleted: [String] = []
         var reclaimed: Int64 = 0
+        // Reject a stale review before modifying even the first candidate. Each
+        // deletion also checks the revision in its own writer transaction.
         for candidate in plan.candidates {
-            if try vault.removeEntry(withId: candidate.entryId, deleteFile: true, permanent: !plan.useTrash) {
+            guard let entry = vault.entry(withId: candidate.entryId),
+                  entry.revision == candidate.revision, !entry.isKept, !entry.isLinked else {
+                throw VaultCatalogError.staleRevision
+            }
+        }
+        for candidate in plan.candidates {
+            if try vault.removeEntry(withId: candidate.entryId, deleteFile: true, permanent: !plan.useTrash,
+                                     expectedRevision: candidate.revision) {
                 deleted.append(candidate.entryId)
                 reclaimed += Int64(max(0, candidate.byteCount))
             }

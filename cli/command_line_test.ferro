@@ -69,3 +69,10 @@ test "folders_may_be_windows_paths" {
     assert named_state_dir("status|--vault-root|~\\caps".split("|"), "C:\\Users\\me") == "C:\\Users\\me\\caps"
     assert route("mcp|--vault-root|D:\\caps".split("|"), "C:\\Users\\me") == "mcp D:\\caps"
 }
+
+test "a_moved_vault_keeps_its_own_permissions" {
+    assert chosen_folder("", "/usual", "/home/me") == "/usual" && chosen_folder("{oops", "/usual", "/home/me") == "/usual"
+    assert chosen_folder("{\"localVaultPath\":null}", "/usual", "/home/me") == "/usual" && chosen_folder("{\"localVaultPath\":\"here\"}", "/usual", "/home/me") == "/usual"
+    assert chosen_folder("{\"localVaultPath\":\"/other/vault\"}", "/usual", "/home/me") == "/other/vault"
+    assert chosen_folder("{\"localVaultPath\":\"~/vault\"}", "/usual", "/home/me") == "/home/me/vault"
+}

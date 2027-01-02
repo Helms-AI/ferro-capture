@@ -35,7 +35,7 @@ enum CheckedCommand {
 
         func makeDispatcher() throws -> CommandDispatcher {
             let named = stateDirectory ?? ""
-            let directory = named.isEmpty ? StorageProviderCatalog.defaultStateDirectory() : URL(fileURLWithPath: named, isDirectory: true)
+            let directory = named.isEmpty ? LocalVaultStore.resolvedRoot() : URL(fileURLWithPath: named, isDirectory: true)
             let policy = McpPolicyGuard.resolveProcessPolicy(
                 stateDirectory: directory,
                 allowUploadFlag: allowUpload ?? false,

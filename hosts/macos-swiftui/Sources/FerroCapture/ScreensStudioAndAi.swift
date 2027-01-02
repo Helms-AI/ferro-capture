@@ -2072,13 +2072,20 @@ struct AiStudioScreen: View {
                     VStack(alignment: .leading, spacing: 14) {
                         // Single-line Attached Context Strip (zero wrap at 1080px+)
                         HStack(spacing: 6) {
-                            Text("Attached context:")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(theme.textMuted)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                            ForEach(model.attachedAiContextLabels, id: \.self) { label in
-                                contextChip(label)
+                            if model.aiSources.isEmpty {
+                                Text("No capture attached").foregroundStyle(theme.textMuted)
+                            } else {
+                                Menu {
+                                    ForEach(model.aiSources) { source in
+                                        Button(source.title) { model.showInVault([source]) }
+                                    }
+                                } label: {
+                                    Label(model.aiSources.count == 1 ? (model.aiSources.first?.title ?? "Source") :
+                                            "\(model.aiSources.count) sources", systemImage: "paperclip")
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                                .frame(maxWidth: 340)
+                                .help("Show a source in Vault")
                             }
                             Spacer(minLength: 6)
                             let avail = model.probedAiProviders.filter(\.isAvailable).count

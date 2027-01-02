@@ -36,14 +36,8 @@ priv fn tools_json() -> str {
     let i: u64 = 0u64
     while i < all.len() {
         if i > 0u64 { out.push(",") }
-        out.push("{\"name\":${json_text(all[i].mcp_tool)},\"description\":${json_text("${all[i].summary} [side_effects=${effect_id(all[i].effect)}]")},\"inputSchema\":{\"type\":\"object\",\"properties\":{")
-        let j: u64 = 0u64
-        while j < all[i].arguments.len() {
-            if j > 0u64 { out.push(",") }
-            out.push("${json_text(all[i].arguments[j].name)}:{\"type\":\"string\",\"description\":${json_text(all[i].arguments[j].help)}}")
-            j = j + 1u64
-        }
-        out.push("}}}")
+        let effect: str = if is_preview_only(all[i].mcp_tool) { "read_only" } else { effect_id(all[i].effect) }
+        out.push("{\"name\":${json_text(all[i].mcp_tool)},\"description\":${json_text("${all[i].summary} [side_effects=${effect}]")},\"inputSchema\":${input_schema(all[i])}}")
         i = i + 1u64
     }
     out.push("]}")
@@ -111,6 +105,10 @@ priv fn checked_call(id: str, r: Request) -> str {
     "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"tools/call\",\"params\":{\"name\":${json_text(tool)},\"arguments\":${values_json(r.values)}}}"
 }
 
+priv fn invalid_argument(id: str, tool: str, message: str) -> str {
+    tool_error(id, tool, Problem { code: "INVALID_ARGUMENT", message: message, hint: "Pass structured data as text that contains JSON, unless the tool asks for a list.", fix_command: "ferro-capture help --json" })
+}
+
 priv fn relay_call(id: str, d: json.Document, policy: Policy) -> str {
     let tool: str = json.first(d, "params.name")
     if tool.len() == 0u64 || has_child(d, "params.name") { return protocol_error(id, "-32602", "Invalid params: missing tool name") }
@@ -118,12 +116,30 @@ priv fn relay_call(id: str, d: json.Document, policy: Policy) -> str {
     let prefix: str = "params.arguments."
     let values: Vec<Value> = Vec.new()
     let i: u64 = 0u64
+    while i < d.groups.len() {
+        let path: str = d.groups[i].path
+        if starts_with(path, prefix) {
+            let name: str = slice_from(path, prefix.len())
+            // A group inside a list is checked together with that list.
+            if name.find(".") == name.len() {
+                if has_value(values, name) { return invalid_argument(id, tool, "${name} was given more than once.") }
+                let list: Typed = list_text(d, name, path)
+                if list.problem.len() > 0u64 { return invalid_argument(id, tool, list.problem) }
+                values.push(Value { name: name, value: list.value })
+            }
+        }
+        i = i + 1u64
+    }
+    i = 0u64
     while i < d.entries.len() {
         let path: str = d.entries[i].path
         if starts_with(path, prefix) {
             let name: str = slice_from(path, prefix.len())
-            if name.find(".") < name.len() { return tool_error(id, tool, Problem { code: "INVALID_ARGUMENT", message: "Arguments must be text, numbers or booleans, not lists or objects.", hint: "Pass structured values as JSON text.", fix_command: "ferro-capture help --json" }) }
-            if d.entries[i].quoted || d.entries[i].value != "null" { values.push(Value { name: name, value: d.entries[i].value }) }
+            if name.find(".") == name.len() && (d.entries[i].quoted || d.entries[i].value != "null") {
+                let problem: str = exact_type_problem(name, d.entries[i].value, d.entries[i].quoted)
+                if problem.len() > 0u64 { return invalid_argument(id, tool, problem) }
+                values.push(Value { name: name, value: d.entries[i].value })
+            }
         }
         i = i + 1u64
     }

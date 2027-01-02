@@ -52,7 +52,7 @@ priv fn read_command_line(args: Vec<str>, home: str) -> CommandLine {
             else { c.bare.push(name) }
             if name == "vault-root" {
                 c.state_dirs = c.state_dirs + 1u64
-                c.state_dir = if starts_with(value, "~/") || starts_with(value, "~\\") { "${home}${slice_from(value, 1u64)}" } else if value == "~" { home } else { value }
+                c.state_dir = from_home(value, home)
             } else { c.values.push(Value { name: name, value: value }) }
         }
     }
@@ -72,6 +72,16 @@ priv fn missing_value(c: CommandLine, command: str) -> str {
 }
 
 priv fn true_or_false(b: bool) -> str { if b { "true" } else { "false" } }
+
+priv fn from_home(path: str, home: str) -> str {
+    if starts_with(path, "~/") || starts_with(path, "~\\") { "${home}${slice_from(path, 1u64)}" } else if path == "~" { home } else { path }
+}
+
+// Where the macOS app keeps its Vault and permissions: the folder chosen in Settings, or the usual one.
+pub fn chosen_folder(settings: str, usual: str, home: str) -> str {
+    let chosen: str = from_home(json.first(json.parse(settings), "localVaultPath"), home)
+    if is_absolute(chosen) { chosen } else { usual }
+}
 
 // The folder named on the command line, or "".
 pub fn named_state_dir(args: Vec<str>, home: str) -> str { read_command_line(args, home).state_dir }

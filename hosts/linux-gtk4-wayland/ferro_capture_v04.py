@@ -23,6 +23,7 @@ import sqlite3
 import subprocess
 import time
 import uuid
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -84,13 +85,15 @@ class VaultIndexFts5:
         self._ensure_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path))
         conn.row_factory = sqlite3.Row
         return conn
 
     def _ensure_schema(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
+            self.db_path.chmod(0o600)
+            conn.execute("CREATE TABLE IF NOT EXISTS vault_revisions (id TEXT PRIMARY KEY, revision INTEGER, modified INTEGER)")
             conn.execute(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS vault_fts USING fts5(
@@ -114,6 +117,33 @@ class VaultIndexFts5:
                 """
             )
 
+    def reconcile(self, entries: list[state.VaultEntry]) -> None:
+        live = {entry.id for entry in entries}
+        with self._lock, closing(self._connect()) as conn, conn:
+            existing = {row[0] for row in conn.execute("SELECT id FROM vault_fts UNION SELECT id FROM vault_hashes")}
+            versions = {row[0]: (row[1], row[2]) for row in conn.execute("SELECT id, revision, modified FROM vault_revisions")}
+            stale = [(item,) for item in (existing | versions.keys()) - live]
+            conn.executemany("DELETE FROM vault_fts WHERE id = ?", stale)
+            conn.executemany("DELETE FROM vault_hashes WHERE id = ?", stale)
+            conn.executemany("DELETE FROM vault_revisions WHERE id = ?", stale)
+        for entry in entries:
+            if entry.id in existing and versions.get(entry.id) == (entry.revision, self._modified(Path(entry.file_path))):
+                continue
+            detail = " ".join([entry.display_title, entry.session_name, entry.notes]).strip()
+            self.index_entry(entry, window_title=detail)
+
+    @staticmethod
+    def _modified(path: Path) -> int:
+        try:
+            return path.stat().st_mtime_ns
+        except OSError:
+            return -1
+
+    def index_current(self, vault: state.LocalVaultStore, entry: state.VaultEntry) -> None:
+        with vault.index_snapshot() as entries:
+            if entry in entries:
+                self.index_entry(entry, window_title=" ".join([entry.display_title, entry.session_name, entry.notes]).strip())
+
     def index_entry(
         self,
         entry: state.VaultEntry,
@@ -122,10 +152,11 @@ class VaultIndexFts5:
     ) -> None:
         tags_str = " ".join(entry.tags)
         src = image_path if image_path is not None else Path(entry.file_path)
+        modified = self._modified(src)
         dhash = ""
         width = 0
         height = 0
-        if src.exists() and src.suffix.lower() in state.IMAGE_EXTENSIONS:
+        if src.is_file() and src.suffix.lower() in state.IMAGE_EXTENSIONS:
             dhash = compute_dhash(src)
             if state.has_pillow():
                 from PIL import Image  # type: ignore[import-not-found]
@@ -136,13 +167,17 @@ class VaultIndexFts5:
                 except OSError:
                     pass
 
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO vault_revisions (id, revision, modified) VALUES (?, ?, ?)",
+                         (entry.id, entry.revision, modified))
             conn.execute("DELETE FROM vault_fts WHERE id = ?", (entry.id,))
             conn.execute(
                 "INSERT INTO vault_fts (id, file_name, app_name, ocr_text, tags, window_title) VALUES (?, ?, ?, ?, ?, ?)",
                 (entry.id, entry.file_name, entry.app_name, entry.ocr_text, tags_str, window_title),
             )
-            if dhash:
+            if not dhash:
+                conn.execute("DELETE FROM vault_hashes WHERE id = ?", (entry.id,))
+            else:
                 conn.execute(
                     """
                     INSERT INTO vault_hashes (id, dhash, width, height)
@@ -158,7 +193,7 @@ class VaultIndexFts5:
         if not tokens:
             return []
         fts_query = " OR ".join(f"{t}*" for t in tokens)
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 """
                 SELECT id, file_name, app_name, ocr_text, tags, window_title, bm25(vault_fts) AS rank
@@ -183,7 +218,7 @@ class VaultIndexFts5:
         ]
 
     def find_near_duplicates(self, max_distance: int = 6) -> list[dict[str, Any]]:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute("SELECT id, dhash, width, height FROM vault_hashes ORDER BY id").fetchall()
         items = [{"id": str(r["id"]), "dhash": str(r["dhash"]), "width": int(r["width"]), "height": int(r["height"])} for r in rows]
         visited: set[str] = set()
@@ -353,7 +388,9 @@ def plan_vault_retention(
     entries: list[state.VaultEntry],
     policy: RetentionPolicy,
     now: Optional[datetime] = None,
+    vault_dir: Optional[Path] = None,
 ) -> dict[str, Any]:
+    """Files outside `vault_dir` are only linked, so cleanup leaves them alone."""
     ref_now = now if now is not None else datetime.now(timezone.utc)
     delete_ids: list[str] = []
     protected_ids: list[str] = []
@@ -362,7 +399,12 @@ def plan_vault_retention(
 
     for entry in entries:
         # Only a share link proves an upload: the provider is also set when an upload fails.
-        is_protected = (policy.protect_pinned_and_tagged and bool(entry.tags)) or (policy.uploaded_only and not entry.remote_link)
+        is_protected = (
+            entry.is_kept
+            or (vault_dir is not None and not state.is_owned_file(entry.file_path, vault_dir))
+            or (policy.protect_pinned_and_tagged and bool(entry.tags))
+            or (policy.uploaded_only and not entry.remote_link)
+        )
         if is_protected:
             protected_ids.append(entry.id)
             kept.append(entry)
@@ -397,6 +439,7 @@ def plan_vault_retention(
 
     return {
         "delete_ids": delete_ids,
+        "revisions": {entry.id: entry.revision for entry in entries},
         "protected_ids": protected_ids,
         "reclaimable_bytes": reclaimable_bytes,
         "total_scanned": len(entries),
@@ -416,8 +459,11 @@ def execute_vault_retention(
 ) -> dict[str, Any]:
     deleted = 0
     if not dry_run:
+        revisions = plan.get("revisions")
         for eid in plan.get("delete_ids", []):
-            if vault.remove_entry(str(eid), delete_file=True):
+            if not isinstance(revisions, dict) or type(revisions.get(eid)) is not int:
+                raise ValueError("Run a fresh cleanup preview before removing captures.")
+            if vault.remove_entry(str(eid), delete_file=True, revision=revisions[eid]):
                 deleted += 1
     return {**plan, "dry_run": dry_run, "deleted_count": deleted}
 

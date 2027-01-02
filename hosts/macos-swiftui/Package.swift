@@ -39,6 +39,10 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "VaultWorkspaceTests",
+            dependencies: ["FerroCapture", "FerroCaptureKit", "FerroCaptureAcp"]
+        ),
+        .testTarget(
             name: "FerroCaptureTests",
             dependencies: ["FerroCapture", "FerroCaptureKit"],
             resources: [.copy("Fixtures/midnight.ferro-theme.json")]

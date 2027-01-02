@@ -1098,7 +1098,7 @@ def run_gtk4_app(
         gi.require_version("Gtk", "4.0")
         gi.require_version("Gdk", "4.0")
         gi.require_version("GdkPixbuf", "2.0")
-        from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # type: ignore[import-not-found]
+        from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # type: ignore[import-not-found]
     except Exception as exc:
         print(
             f"GTK4 (`gi` / `Gtk 4.0`) unavailable in this environment: {exc}",
@@ -1114,7 +1114,6 @@ def run_gtk4_app(
 
     vault_dir = Path(settings.local_vault_path) if settings.local_vault_path else state.default_vault_dir()
     vault_store = state.LocalVaultStore(state_dir=state_dir, vault_dir=vault_dir)
-    vault_store.sync_vault_dir()
     policy_store = state.McpPolicyStore(state_dir / "mcp-policy.json")
     audit_store = state.AuditLogStore(state_dir / "audit.jsonl")
     pipeline_store = state.PipelineStore(state_dir / "pipelines.json")
@@ -1176,6 +1175,8 @@ def run_gtk4_app(
             # Vault state
             self.vault_query = ""
             self.vault_filter = "all"
+            self.vault_selection: set[str] = set()
+            self.vault_review = False
 
             # AI Studio state
             self.ai_mode = "stacktrace-pack"
@@ -1375,9 +1376,7 @@ def run_gtk4_app(
         # --- Capture & File Routing Helpers ---
 
         def _new_output_path(self, prefix: str, ext: str) -> Path:
-            vault_dir.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-            return vault_dir / f"{prefix}-{stamp}.{ext.lstrip('.')}"
+            return state.capture_output_path(vault_dir, prefix, ext)
 
         def _show_quick_shelf(self, path: Path, byte_count: int) -> None:
             if not settings.show_quick_shelf_after_capture:
@@ -1420,7 +1419,11 @@ def run_gtk4_app(
                 display = Gdk.Display.get_default()
                 if display is not None:
                     display.beep()
-            entry = vault_store.add_file(path, kind="image", app_name=app_name)
+            try:
+                entry = vault_store.add_file(path, kind="image", app_name=app_name)
+            except (OSError, ValueError) as error:
+                self.set_status(f"Saved {path.name} on disk. Vault unavailable. {error}")
+                return
             notes = [f"Saved {entry.file_name} ({state.format_bytes(entry.byte_count)})"]
             if settings.auto_copy_to_clipboard:
                 ok, msg = clipboard.copy_image(path)
@@ -1429,9 +1432,17 @@ def run_gtk4_app(
             self._show_quick_shelf(path, entry.byte_count)
             if settings.open_in_editor_after_capture:
                 self.open_file_in_studio(path)
+            elif self.active_nav == "vault":
+                self._inspect_capture(entry)
+            elif self.active_nav == "capture_hub":
+                self.navigate("capture_hub")
 
         def _post_video_capture(self, path: Path) -> None:
-            entry = vault_store.add_file(path, kind="video", app_name="Recording")
+            try:
+                entry = vault_store.add_file(path, kind="video", app_name="Recording")
+            except (OSError, ValueError) as error:
+                self.set_status(f"Saved {path.name} on disk. Vault unavailable. {error}")
+                return
             notes = [f"Saved {entry.file_name} ({state.format_bytes(entry.byte_count)})"]
             if settings.auto_copy_video_to_clipboard:
                 ok, msg = clipboard.copy_file_uri(path)
@@ -1440,6 +1451,10 @@ def run_gtk4_app(
             self._show_quick_shelf(path, entry.byte_count)
             if settings.open_video_in_editor_after_recording:
                 self.open_file_in_studio(path)
+            elif self.active_nav == "vault":
+                self._inspect_capture(entry)
+            elif self.active_nav == "capture_hub":
+                self.navigate("capture_hub")
 
         def open_file_in_studio(self, path: Path) -> None:
             if not path.exists():
@@ -1744,10 +1759,16 @@ def run_gtk4_app(
             page.append(grid)
 
             # Recent real vault items strip (honest empty state if 0 items)
-            recent = vault_store.list_entries()[:4]
+            try:
+                vault_store.sync_vault_dir()
+                catalog = vault_store.list_entries()
+            except (OSError, ValueError) as error:
+                page.append(self._vault_label(str(error)))
+                return self._make_scrolled(page)
+            recent = catalog[:4]
             rec_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             rec_card.add_css_class("ferro-card")
-            rh = Gtk.Label(label=f"Recent Captures ({len(vault_store.list_entries())} in Vault)")
+            rh = Gtk.Label(label=f"Recent Captures ({len(catalog)} in Vault)")
             rh.add_css_class("ferro-section-title")
             rh.set_xalign(0.0)
             rec_card.append(rh)
@@ -1759,9 +1780,7 @@ def run_gtk4_app(
             else:
                 for entry in recent:
                     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-                    name_lbl = Gtk.Label(label=entry.file_name)
-                    name_lbl.set_xalign(0.0)
-                    name_lbl.set_hexpand(True)
+                    name_lbl = self._vault_label(entry.display_title or entry.file_name)
                     meta = Gtk.Label(label=f"{entry.kind.upper()} · {state.format_bytes(entry.byte_count)}")
                     meta.add_css_class("ferro-muted")
                     open_btn = Gtk.Button(label="Open")
@@ -1770,6 +1789,7 @@ def run_gtk4_app(
                     row.append(name_lbl)
                     row.append(meta)
                     row.append(open_btn)
+                    row.append(self._vault_button("Inspect in Vault", lambda item=entry: self._inspect_capture(item)))
                     rec_card.append(row)
             page.append(rec_card)
             return self._make_scrolled(page)
@@ -1874,7 +1894,11 @@ def run_gtk4_app(
                 )
                 ebtns.append(cap_b)
                 ebtns.append(op_b)
-                latest_imgs = [e for e in vault_store.list_entries() if e.kind == "image" and Path(e.file_path).exists()]
+                try:
+                    latest_imgs = [e for e in vault_store.list_entries() if e.kind == "image" and Path(e.file_path).exists()]
+                except (OSError, ValueError) as error:
+                    self.set_status(str(error))
+                    latest_imgs = []
                 if latest_imgs:
                     lv_b = Gtk.Button(label="Load Latest Vault Item")
                     lv_b.add_css_class("ferro-secondary-btn")
@@ -2298,101 +2322,301 @@ def run_gtk4_app(
 
         # --- View 4: Vault ---
 
-        def _build_vault(self) -> Any:
-            vault_store.sync_vault_dir()
+        @staticmethod
+        def _vault_label(value: str, style: str = "") -> Gtk.Label:
+            label = Gtk.Label(label=value, xalign=0.0, wrap=True, hexpand=True)
+            label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            label.set_max_width_chars(78)
+            if style:
+                label.add_css_class(style)
+            return label
+
+        @staticmethod
+        def _vault_button(label: str, action: Callable[[], object], primary: bool = False) -> Gtk.Button:
+            button = Gtk.Button(label=label)
+            button.add_css_class("ferro-primary-btn" if primary else "ferro-secondary-btn")
+            button.connect("clicked", lambda _button: action())
+            return button
+
+        def _vault_run(self, action: Callable[[], object], message: str) -> None:
+            try:
+                action()
+                self.navigate("vault")
+                self.set_status(message)
+            except (ValueError, OSError) as error:
+                self.set_status(str(error))
+
+        def _inspect_capture(self, item: state.VaultEntry) -> None:
+            self.vault_query = ""
+            self.vault_filter = "all"
+            self.vault_selection = {item.id}
+            self._show_selection(True)
+
+        def _show_selection(self, review: bool) -> None:
+            self.vault_review = review
+            self.navigate("vault")
+
+        def _build_vault(self) -> Gtk.Widget:
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
             page.set_margin_top(20)
             page.set_margin_bottom(20)
             page.set_margin_start(24)
             page.set_margin_end(24)
-
-            bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            title = Gtk.Label(label="Vault")
-            title.add_css_class("ferro-page-title")
-            bar.append(title)
-
-            search = Gtk.Entry()
-            search.set_placeholder_text("Search captures…")
-            search.set_text(self.vault_query)
-            search.set_hexpand(True)
-            search.connect("changed", lambda e: setattr(self, "vault_query", e.get_text()))
-            search.connect("activate", lambda _e: self.navigate("vault"))
-            bar.append(search)
-
-            filters = ["all", "image", "video", "gif"]
-            f_dd = Gtk.DropDown.new_from_strings(["All Types", "Images", "Videos", "GIFs"])
-            f_dd.set_selected(filters.index(self.vault_filter) if self.vault_filter in filters else 0)
-            f_dd.connect("notify::selected", lambda dd, _p: (setattr(self, "vault_filter", filters[dd.get_selected()]), self.navigate("vault")))
-            bar.append(f_dd)
-
-            refresh = Gtk.Button(label="Refresh")
-            refresh.add_css_class("ferro-secondary-btn")
-            refresh.connect("clicked", lambda _b: self.navigate("vault"))
-            bar.append(refresh)
-            page.append(bar)
-
-            entries = vault_store.search(query=self.vault_query, media_type=self.vault_filter)
-            if not entries:
-                empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-                empty.add_css_class("ferro-card")
-                empty.set_margin_top(30)
-                t = Gtk.Label(label="No captures in your vault yet." if not self.vault_query else "No captures match your filter.")
-                t.add_css_class("ferro-section-title")
-                b = Gtk.Button(label="Capture Region")
-                b.add_css_class("ferro-primary-btn")
-                b.set_halign(Gtk.Align.CENTER)
-                b.connect("clicked", lambda _b: self._action_capture_region())
-                empty.append(t)
-                empty.append(b)
-                page.append(empty)
+            try:
+                vault_store.sync_vault_dir()
+                entries = vault_store.search(query=self.vault_query, media_type=self.vault_filter)
+            except (ValueError, OSError) as error:
+                page.append(self._vault_label(str(error)))
+                page.append(self._vault_button("Try again", lambda: self.navigate("vault")))
+                return page
+            self.vault_selection.intersection_update(entry.id for entry in entries)
+            shared = vault_store.granted()
+            if shared:
+                access = Gtk.Box(spacing=8)
+                access.append(self._vault_label(f"MCP access active for {len(shared)} capture(s)", "ferro-muted"))
+                access.append(self._vault_button("Revoke access", lambda: self._vault_run(vault_store.revoke, "Access revoked.")))
+                page.append(access)
+            if self.vault_review and self.vault_selection:
+                selected = [entry for entry in entries if entry.id in self.vault_selection]
+                selected.sort(key=lambda item: item.created_at_iso)
+                self._vault_inspector(page, selected)
                 return self._make_scrolled(page)
 
-            count_lbl = Gtk.Label(label=f"{len(entries)} item(s) · {vault_dir}")
-            count_lbl.add_css_class("ferro-muted")
-            count_lbl.set_xalign(0.0)
-            page.append(count_lbl)
+            self.vault_review = False
+            bar = Gtk.Box(spacing=10)
+            bar.append(Gtk.Label(label="Search"))
+            search = Gtk.Entry(hexpand=True)
+            search.set_placeholder_text("Title, app, session or screen text")
+            search.set_text(self.vault_query)
 
+            def apply_filter() -> None:
+                self.vault_query = search.get_text().strip()
+                self.vault_filter = filters[dropdown.get_selected()]
+                self.navigate("vault")
+
+            search.connect("activate", lambda _entry: apply_filter())
+            bar.append(search)
+            filters = ["all", "kept", "image", "video", "gif", "ocr"]
+            dropdown = Gtk.DropDown.new_from_strings(["All captures", "Kept", "Images", "Recordings", "GIFs", "Text captures"])
+            dropdown.set_selected(filters.index(self.vault_filter))
+            dropdown.connect("notify::selected", lambda _dd, _prop: apply_filter())
+            bar.append(dropdown)
+            apply = self._vault_button("Refresh", apply_filter)
+            bar.append(apply)
+            search.connect("changed", lambda field: apply.set_label("Search" if field.get_text().strip() != self.vault_query else "Refresh"))
+            page.append(bar)
+            if not entries:
+                if self.vault_query or self.vault_filter != "all":
+                    page.append(self._vault_label("No captures match these filters.", "ferro-section-title"))
+
+                    def clear() -> None:
+                        self.vault_query = ""
+                        self.vault_filter = "all"
+                        self.navigate("vault")
+
+                    page.append(self._vault_button("Clear filters", clear))
+                else:
+                    page.append(self._vault_label("Your Vault is empty.", "ferro-section-title"))
+                    page.append(self._vault_button("Capture region", self._action_capture_region, True))
+                return page
+
+            results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            page.append(self._make_scrolled(results))
+            footer = Gtk.Box(spacing=8)
+            count = self._vault_label("", "ferro-muted")
+            review = self._vault_button("Review selection", lambda: self._show_selection(True), True)
+            footer.append(count)
+            footer.append(review)
+            page.append(footer)
+
+            def update_count() -> None:
+                total = len(self.vault_selection)
+                cue = f"{total} selected" if total else "Select captures to inspect or compare"
+                count.set_text(f"{len(entries)} results · {cue}")
+                review.set_sensitive(total > 0)
+
+            def toggle(button: Gtk.CheckButton, entry_id: str) -> None:
+                if button.get_active():
+                    self.vault_selection.add(entry_id)
+                else:
+                    self.vault_selection.discard(entry_id)
+                update_count()
+
+            update_count()
             for entry in entries:
-                card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-                card.add_css_class("ferro-card")
-                p = Path(entry.file_path)
-                if entry.kind in ("image", "gif") and p.exists():
-                    try:
-                        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(p), 96, 60, True)
-                        pic = Gtk.Picture.new_for_pixbuf(pb)
-                        pic.set_size_request(96, 60)
-                        card.append(pic)
-                    except Exception:
-                        pass
-                info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-                info.set_hexpand(True)
-                nl = Gtk.Label(label=entry.file_name)
-                nl.set_xalign(0.0)
-                ml = Gtk.Label(label=f"{entry.kind.upper()} · {state.format_bytes(entry.byte_count)} · {entry.created_at_iso[:16].replace('T', ' ')}")
-                ml.add_css_class("ferro-muted")
-                ml.set_xalign(0.0)
-                info.append(nl)
-                info.append(ml)
-                card.append(info)
+                checkbox = Gtk.CheckButton()
+                checkbox.set_active(entry.id in self.vault_selection)
+                checkbox.connect("toggled", toggle, entry.id)
+                row = Gtk.Box(spacing=12)
+                row.add_css_class("ferro-card")
+                self._vault_preview(row, entry, 96, 60)
+                info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
+                info.append(self._vault_label(entry.display_title or entry.file_name))
+                detail = [entry.created_at_iso[:16].replace("T", " "), entry.kind.title(),
+                          entry.app_name, entry.session_name, "Kept" if entry.is_kept else ""]
+                info.append(self._vault_label(" · ".join(field for field in detail if field), "ferro-muted"))
+                evidence = state.match_evidence(entry, self.vault_query)
+                if evidence:
+                    info.append(self._vault_label(evidence))
+                row.append(info)
+                checkbox.set_child(row)
+                results.append(checkbox)
+            return page
 
-                open_b = Gtk.Button(label="Open")
-                open_b.add_css_class("ferro-secondary-btn")
-                open_b.connect("clicked", lambda _b, fp=p: self.open_file_in_studio(fp))
-                copy_b = Gtk.Button(label="Copy")
-                copy_b.add_css_class("ferro-secondary-btn")
-                copy_b.connect("clicked", lambda _b, fp=p, k=entry.kind: self.set_status((clipboard.copy_image(fp) if k == "image" else clipboard.copy_file_uri(fp))[1]))
-                rev_b = Gtk.Button(label="Reveal")
-                rev_b.add_css_class("ferro-secondary-btn")
-                rev_b.connect("clicked", lambda _b, fp=p: self._reveal_file(fp))
-                del_b = Gtk.Button(label="Delete")
-                del_b.add_css_class("ferro-secondary-btn")
-                del_b.connect("clicked", lambda _b, eid=entry.id: (vault_store.remove_entry(eid, delete_file=True), self.navigate("vault")))
-                card.append(open_b)
-                card.append(copy_b)
-                card.append(rev_b)
-                card.append(del_b)
-                page.append(card)
-            return self._make_scrolled(page)
+        @staticmethod
+        def _vault_preview(box: Gtk.Box, item: state.VaultEntry, width: int, height: int) -> None:
+            if item.kind not in ("image", "gif", "ocr") or not Path(item.file_path).is_file():
+                return
+            try:
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(item.file_path, width, height, True)
+                picture = Gtk.Picture.new_for_pixbuf(pixbuf)
+                picture.set_can_shrink(True)
+                box.append(picture)
+            except GLib.Error:
+                return
+
+        def _vault_inspector(self, page: Gtk.Box, selected: list[state.VaultEntry]) -> None:
+            header = Gtk.Box(spacing=12)
+            header.append(self._vault_button("Back to captures", lambda: self._show_selection(False)))
+            header.append(self._vault_label(f"{len(selected)} selected", "ferro-section-title"))
+            page.append(header)
+            if len(selected) == 1:
+                self._vault_editor(page, selected[0])
+            elif len(selected) == 2:
+                page.append(self._vault_label("Compare · earlier first", "ferro-section-title"))
+                for item in selected:
+                    page.append(self._vault_label(item.display_title or item.file_name))
+                    self._vault_preview(page, item, 600, 220)
+                diff = state.diff_vault_entries(*selected)
+                if diff["ocr_removed"] or diff["ocr_added"]:
+                    for field, label in (("ocr_removed", "Removed"), ("ocr_added", "Added")):
+                        if diff[field]:
+                            page.append(self._vault_label(label + " · " + " · ".join(diff[field])))
+                else:
+                    hint = "Screen text is unchanged." if selected[0].ocr_text else "No screen text to compare."
+                    page.append(self._vault_label(hint, "ferro-muted"))
+            if len(selected) > 20:
+                page.append(self._vault_label("Select up to 20 captures to prepare an agent brief."))
+                return
+
+            brief = state.vault_brief(selected)
+            page.append(self._vault_label("Agent brief", "ferro-section-title"))
+            if brief.isTruncated:
+                page.append(self._vault_label("Long fields have been shortened. Review the excerpts before sharing."))
+            preview = self._vault_label(brief.markdown)
+            preview.set_selectable(True)
+            page.append(preview)
+
+            def export(path: Path) -> None:
+                if path.suffix.lower() != ".md":
+                    self.set_status("Use a .md filename for the brief.")
+                    return
+                try:
+                    path.write_text(brief.markdown, encoding="utf-8")
+                    self.set_status("Brief saved.")
+                except OSError as error:
+                    self.set_status(str(error))
+
+            def analyze() -> None:
+                self.ai_input = brief.markdown
+                self.ai_result = None
+                self.ai_mode = "bug-report"
+                self.navigate("ai_studio")
+
+            tools = Gtk.Box(spacing=8)
+            tools.append(self._vault_button("Copy brief", lambda: self.set_status(clipboard.copy_text(brief.markdown)[1])))
+            tools.append(self._vault_button("Save Markdown", lambda: self._save_file_dialog("Save brief", "capture-brief.md", export)))
+            tools.append(self._vault_button("Open in AI Studio", analyze))
+            page.append(tools)
+            page.append(self._vault_label("Allow local MCP clients to read the text above for 30 minutes. This replaces any previous selection. Files stay private.", "ferro-muted"))
+            share = self._vault_button("Share selection with MCP", lambda: self._vault_run(
+                lambda: vault_store.grant(selected), "MCP access enabled for 30 minutes."))
+            share.set_halign(Gtk.Align.START)
+            page.append(share)
+
+        def _vault_editor(self, page: Gtk.Box, item: state.VaultEntry) -> None:
+            path = Path(item.file_path)
+            page.append(self._vault_label(item.file_name, "ferro-section-title"))
+            if path.is_file():
+                self._vault_preview(page, item, 680, 300)
+                actions = Gtk.Box(spacing=8)
+                actions.append(self._vault_button("Edit", lambda: self.open_file_in_studio(path)))
+                actions.append(self._vault_button("Copy", lambda: self.set_status((
+                    clipboard.copy_image(path) if item.kind == "image" else clipboard.copy_file_uri(path))[1])))
+                actions.append(self._vault_button("Reveal", lambda: self._reveal_file(path)))
+                if item.kind in ("image", "ocr"):
+                    read = self._vault_button("Read text", lambda: self._read_vault_text(item, read))
+                    actions.append(read)
+                page.append(actions)
+            else:
+                page.append(self._vault_label("File unavailable. You can still organize this capture."))
+            if item.ocr_text:
+                label = self._vault_label(item.ocr_text)
+                label.set_selectable(True)
+                details = Gtk.Expander(label="Screen text")
+                details.set_child(label)
+                page.append(details)
+
+            def field(label: str, text: str, limit: int) -> Gtk.Entry:
+                row = Gtk.Box(spacing=8)
+                name = Gtk.Label(label=label, xalign=0.0)
+                name.set_width_chars(9)
+                row.append(name)
+                control = Gtk.Entry(text=text, hexpand=True)
+                control.set_max_length(max(limit, len(text)))
+                row.append(control)
+                page.append(row)
+                return control
+
+            title = field("Title", item.display_title, 160)
+            session = field("Session", item.session_name, 80)
+            page.append(self._vault_label("Notes"))
+            notes = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR)
+            buffer = notes.get_buffer()
+            buffer.set_text(item.notes)
+            notes_box = self._make_scrolled(notes)
+            notes_box.set_min_content_height(78)
+            page.append(notes_box)
+            keep = Gtk.CheckButton(label="Keep during cleanup", active=item.is_kept)
+            page.append(keep)
+
+            def save() -> None:
+                text = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False)
+                self._vault_run(lambda: vault_store.update_details(item, title=title.get_text(),
+                                session=session.get_text(), notes=text, kept=keep.get_active()), "Details saved.")
+
+            save_button = self._vault_button("Save details", save, True)
+            save_button.set_halign(Gtk.Align.START)
+            page.append(save_button)
+            confirm = Gtk.Expander(label="Remove from Vault…")
+            warning = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            warning.append(self._vault_label("The file will stay on disk. This removes saved details and screen text."))
+            warning.append(self._vault_button("Remove from Vault only", lambda: self._vault_run(
+                lambda: vault_store.remove_entry(item.id, delete_file=False, revision=item.revision), "Capture removed from Vault.")))
+            confirm.set_child(warning)
+            page.append(confirm)
+
+        def _read_vault_text(self, item: state.VaultEntry, button: Gtk.Button) -> None:
+            button.set_sensitive(False)
+            self.set_status("Reading screen text…")
+
+            def finish(message: str) -> bool:
+                button.set_sensitive(True)
+                if self.active_nav == "vault" and item.id in self.vault_selection:
+                    self.navigate("vault")
+                self.set_status(message)
+                return False
+
+            def read() -> None:
+                try:
+                    text = engine.extract_text_offline(Path(item.file_path))
+                    if text.strip():
+                        vault_store.update_details(item, text=text)
+                    GLib.idle_add(finish, "Screen text saved." if text.strip() else "No text detected.")
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                    GLib.idle_add(finish, str(error))
+
+            threading.Thread(target=read, daemon=True).start()
 
         def _reveal_file(self, path: Path) -> None:
             target = str(path.parent if path.exists() else vault_dir)

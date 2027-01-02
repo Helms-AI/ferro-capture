@@ -50,7 +50,8 @@
                     <TextBlock x:Name="EmptyStateText"
                                Text="No captures yet. Capture your display or open a file from Explorer."
                                FontSize="12.5" Foreground="{ThemeResource FerroTextMuted}"/>
-                    <ListView x:Name="RecentList" SelectionMode="None" MaxHeight="320" Visibility="Collapsed">
+                    <ListView x:Name="RecentList" SelectionMode="None" IsItemClickEnabled="True"
+                              ItemClick="OnInspectCapture" MaxHeight="320" Visibility="Collapsed">
                         <ListView.ItemTemplate>
                             <DataTemplate>
                                 <Grid Padding="0,6">
@@ -59,12 +60,12 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="2">
-                                        <TextBlock Text="{Binding FileName}" FontSize="13" FontWeight="Medium"
+                                        <TextBlock Text="{Binding FileName}" FontSize="13" FontWeight="Medium" TextWrapping="Wrap"
                                                    Foreground="{ThemeResource FerroTextPrimary}"/>
                                         <TextBlock Text="{Binding Kind}" FontSize="11.5"
                                                    Foreground="{ThemeResource FerroTextMuted}"/>
                                     </StackPanel>
-                                    <TextBlock Grid.Column="1" Text="{Binding CreatedAtIso}" FontSize="11"
+                                    <TextBlock Grid.Column="1" Text="Inspect in Vault" FontSize="12"
                                                Foreground="{ThemeResource FerroTextMuted}" VerticalAlignment="Center"/>
                                 </Grid>
                             </DataTemplate>

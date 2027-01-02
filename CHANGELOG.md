@@ -7,10 +7,22 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Added
 
+- Select captures in order, inspect their text, edit titles, notes and sessions, protect keepers and prepare a redacted Markdown brief on macOS, Linux and Windows.
+- On macOS, browse in list or grid view, save drafts with their sources, save filters, compare chosen screenshots, search timestamped recording captions and review cleanup candidates. Open a saved capture from the Quick Shelf or ask AI about it directly.
+- Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.
 - **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
+
+### Changed
+
+- Vault reads through MCP require a time-limited selection. Every local client of the same server can read the approved excerpts for up to 30 minutes. Editing a source or revoking access invalidates the selection. Existing automations that relied on unrestricted Vault reads need a grant.
+- macOS migrates the legacy catalog to SQLite on first open and retains the JSON file as a backup. Use the updated app and CLI together. Older versions cannot see new writes.
 
 ### Fixed
 
+- AI uses the attached captures even when more recent items exist. A missing or changed source requires reselection.
+- Concurrent edits no longer overwrite the full catalog. A failed Trash move on macOS preserves the file and its entry. Linked imports and protected captures stay out of cleanup.
+- The command line and agents follow the Vault folder chosen in Settings on macOS, including its permissions.
+- On Linux, cleanup skips captures linked from other folders. One linked capture used to stop the whole cleanup.
 - The macOS app shows each theme's own fonts. It read the theme's list of fonts as the name of one font, so the wordmark and headings used a fallback font.
 
 ## [0.6.0] - 2027-01-01

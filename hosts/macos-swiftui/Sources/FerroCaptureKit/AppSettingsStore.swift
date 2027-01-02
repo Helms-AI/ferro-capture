@@ -313,8 +313,7 @@ public enum CaptureDefaultsProcessor {
             ext: encoded.fileExtension,
             date: date
         )
-        let finalURL = targetDirectory.appendingPathComponent(fileName)
-        try encoded.data.write(to: finalURL, options: .atomic)
+        let finalURL = try LocalVaultStore.saveUnique(encoded.data, fileName: fileName, in: targetDirectory)
         return FinalizedCapture(
             finalURL: finalURL,
             data: encoded.data,
@@ -382,8 +381,7 @@ public enum CaptureDefaultsProcessor {
             ext: ext,
             date: date
         )
-        let finalURL = targetDirectory.appendingPathComponent(fileName)
-        try encodedData.write(to: finalURL, options: .atomic)
+        let finalURL = try LocalVaultStore.saveUnique(encodedData, fileName: fileName, in: targetDirectory)
         if tempPNGURL.standardizedFileURL != finalURL.standardizedFileURL {
             try? fm.removeItem(at: tempPNGURL)
         }

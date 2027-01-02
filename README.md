@@ -4,6 +4,12 @@ Cross-platform native screen capture, video recording, annotation, and local-fir
 
 Zero proprietary cloud hosting. Zero memberships. Zero subscriptions. Zero Electron.
 
+## Capture to Vault
+
+Open a saved capture in **Vault**, select the items you want to use together, then inspect their text or prepare an **Agent brief**. Reviewing or exporting a brief grants no access. A separate confirmation shares the reviewed excerpts with local MCP clients for 30 minutes. Existing MCP workflows need a selection before reading Vault content.
+
+See [Vault workflows and host support](docs/VAULT_WORKSPACE.md) and [MCP access and examples](docs/AI_AND_MCP.md#macos-vault-access-for-agents). Upgrade the app and plugin together. The new macOS catalog retains a copy of the old JSON data, but older builds cannot read later edits.
+
 ## Three Distinct Binaries
 
 | Binary | Role | Edited in This Repo? |
@@ -22,7 +28,7 @@ Zero proprietary cloud hosting. Zero memberships. Zero subscriptions. Zero Elect
 - **Universal Global Hotkeys (`@ferro/hotkeys@1`):** All **26 actions** across 4 categories (adding `ask_ai_replay` `⌥⌘A` / `Alt+Super+A` / `Alt+Win+A`) with live conflict detection and 4 presets (`Ferro Default`, `macOS Native`, `CleanShot`, `ShareX`) — mirrored across macOS, Windows, and Linux hosts.
 - **9 Storage Providers (`@ferro/storage@1`):** Local Folder, Google Drive (`drive.file`), Google Photos (`photoslibrary.appendonly` + `photoslibrary.readonly.appcreateddata`, `supportsShareLink: false`), Apple iCloud Drive / Photos (macOS-only in pickers), Nextcloud / WebDAV, and S3-Compatible BYO are active; Microsoft OneDrive, Dropbox, and Box are labeled **Coming Soon** until OAuth credentials are supplied via build-time `FERRO_OAUTH_*` injection or BYO override (PR #13; zero committed placeholder client IDs), with RFC 7636 PKCE (`S256`), OS secret store abstractions (Keychain / Credential Locker / `libsecret`), and idempotent upload router + DLQ.
 - **4-Transport AI Core (`FerroCaptureAcp`):** Local Ollama `/api/chat` streaming, ACP stdio (`claude-code-acp`, `codex-acp`), streaming CLIs (`claude`, `codex`), and offline deterministic helpers (`Bug Report`, `Stacktrace Pack`, `Design X-Ray`, `SOP Guide`) with `FERRO_PROPOSAL` parsing.
-- **Universal Plugin (`plugin/`) & AI-Native CLI/MCP:** 11 validated JSON manifests (5 plugin manifests in strict `0.6.0` lockstep across Antigravity, Claude Code, Codex, Cursor, and Agent Plugins; 5 MCP configs; `vendor.json`), 1:1 CLI == stdio MCP (**`45` commands across macOS, Linux, and Windows**, `4` workflows), fail-closed `<stateDir>/mcp-policy.json` loading, `O_APPEND` JSONL audit log, `help --json` (RFC 8259), `help --llms` (`1,643 B` macOS, `1,594 B` Linux, `1,177 B` Windows), and actionable JSON error envelopes.
+- **Universal Plugin (`plugin/`) & AI-Native CLI/MCP:** 11 validated JSON manifests (5 plugin manifests in strict `0.6.0` lockstep across Antigravity, Claude Code, Codex, Cursor, and Agent Plugins; 5 MCP configs; `vendor.json`), 1:1 CLI == stdio MCP (**`45` commands across macOS, Linux, and Windows**, `4` workflows), fail-closed `<stateDir>/mcp-policy.json` loading, `O_APPEND` JSONL audit log, `help --json` (RFC 8259), `help --llms` (`1,802 B` macOS, `1,594 B` Linux, `1,177 B` Windows), and actionable JSON error envelopes.
 - **Cross-Platform Host Parity:**
   - **Linux GTK4/Wayland + X11 (`hosts/linux-gtk4-wayland/`, PR #17, #44, #50):** Complete 7-view GTK4 app across all 6 themes, 26 hotkeys, 45 CLI/MCP verbs (`1,594 B`), `sqlite3` FTS5, `dHash` dedupe, pixel-diff, retention planner, watch folders, and `events.jsonl` event bus. Live-verified on `mass-laptop01` (`30/30` tests, Xvfb GTK4 mapped).
   - **Windows WinUI 3 (`hosts/windows-winui3/`, PR #15, #45, #49):** Native WGC + Media Foundation interop (`NativeWgcMediaFoundation.cs`), native QR decoder (`NativeQrDecoder.cs`), 26 hotkeys, 45 CLI/MCP verbs (`1,177 B`), `dHash` dedupe, pixel-diff, retention planner, clipboard tables, `events.jsonl` bus, and cross-compiled `plugin/runtime/ferro-capture-windows-x86_64.exe` (`535 KB`). Verified `13/13` xUnit tests on `mass-laptop01` (.NET 8.0.34); `win11-ide` GUI launch awaits adding `~/.ssh/vm_ed25519.pub` to `administrators_authorized_keys`.

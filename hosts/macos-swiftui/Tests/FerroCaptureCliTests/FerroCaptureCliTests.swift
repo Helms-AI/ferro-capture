@@ -760,6 +760,9 @@ final class FerroCaptureCliTests: XCTestCase {
         XCTAssertEqual(data["filePath"] as? String, outURL.path)
         XCTAssertGreaterThan(data["byteCount"] as? Int ?? 0, 0)
         XCTAssertGreaterThan(data["durationSec"] as? Double ?? 0, 0.2)
+        let capture = try XCTUnwrap(dispatcher.vault.allEntries().first)
+        XCTAssertEqual(capture.durationSec, data["durationSec"] as? Double)
+        XCTAssertTrue(capture.ocrText.isEmpty)
         XCTAssertNotNil(data["crop"] as? [String: Any])
         XCTAssertNotNil(data["vaultEntryId"] as? String)
     }

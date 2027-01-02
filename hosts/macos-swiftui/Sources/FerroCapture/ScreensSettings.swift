@@ -1094,10 +1094,10 @@ struct SettingsShellScreen: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Universal Plugin & AI-Native CLI / MCP")
+                    Text("Agent connections")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
-                    Text("1:1 parity across GUI, CLI (ferro-capture), and stdio MCP (ferro-capture@helms-ai). External ferro compiler is untouched.")
+                    Text("Review text in Vault → Agent brief before granting access. Test MCP checks this server and library.")
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textMuted)
                 }
@@ -1113,7 +1113,8 @@ struct SettingsShellScreen: View {
             if !model.mcpTestStatus.isEmpty {
                 Text(model.mcpTestStatus)
                     .font(theme.monoFont(11))
-                    .foregroundStyle(model.mcpTestStatus.hasPrefix("MCP healthy") ? theme.success : theme.warning)
+                    .foregroundStyle(model.mcpTestStatus.hasPrefix("Server verified") ? theme.success :
+                                         model.mcpTestStatus.hasPrefix("Copied") || model.isTestingMcp ? theme.textSecondary : theme.warning)
             }
 
             // 2-Column Install & AI-Native Help Card
@@ -1122,7 +1123,7 @@ struct SettingsShellScreen: View {
                     HStack {
                         Text("Install Universal Plugin").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         Spacer()
-                        FerroStatusLabel(text: "stdio MCP Ready · \(model.mcpToolCount) tools", color: theme.success)
+                        Text("Local server").foregroundStyle(theme.textMuted)
                     }
                     HStack(spacing: 2) {
                         ForEach(harnesses, id: \.self) { h in
