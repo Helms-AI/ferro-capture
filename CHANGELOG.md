@@ -7,6 +7,8 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Added
 
+- The develop build of this product can start with a copy of your data.
+- Fixed: video export no longer crashes on macOS 15 when the app is built with Xcode 26.3.
 - Select captures in order, inspect their text, edit titles, notes and sessions, protect keepers and prepare a redacted Markdown brief on macOS, Linux and Windows.
 - On macOS, browse in list or grid view, save drafts with their sources, save filters, compare chosen screenshots, search timestamped recording captions and review cleanup candidates. Open a saved capture from the Quick Shelf or ask AI about it directly.
 - Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.

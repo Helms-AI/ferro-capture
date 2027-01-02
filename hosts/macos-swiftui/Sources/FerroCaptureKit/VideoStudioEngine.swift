@@ -1629,23 +1629,27 @@ public enum VideoExporter {
         }
     }
 
+    /// `AVAssetExportSession.export(to:as:)` crashes on macOS 15 when the app is built with Xcode 26.3, so this uses the older call.
     private static func runExportSession(
         _ session: AVAssetExportSession,
         to outputURL: URL,
         as fileType: AVFileType
     ) async throws {
-        if #available(macOS 15.0, *) {
-            try await session.export(to: outputURL, as: fileType)
-        } else {
-            nonisolated(unsafe) let unsafeSession = session
+        session.outputURL = outputURL
+        session.outputFileType = fileType
+        nonisolated(unsafe) let unsafeSession = session
+        await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 unsafeSession.exportAsynchronously {
                     continuation.resume()
                 }
             }
-            if session.status != .completed {
-                throw VideoExportError.exportFailed(session.error?.localizedDescription ?? "Unknown export error")
-            }
+        } onCancel: {
+            unsafeSession.cancelExport()
+        }
+        if unsafeSession.status == .cancelled { throw CancellationError() }
+        if unsafeSession.status != .completed {
+            throw VideoExportError.exportFailed(unsafeSession.error?.localizedDescription ?? "Unknown export error")
         }
     }
 }

@@ -5,6 +5,9 @@
   "slug": "ferro-capture",
   "bundle_id": "ai.helms.ferrocapture",
   "data_folder": "FerroCapture",
+  "data_paths": [
+    { "normal": "~/Pictures/FerroCapture", "preview": "~/Pictures/{data_folder}" }
+  ],
   "plugin": "plugin",
   "platforms": { "macos-arm64": "ready", "linux-x86_64": "ready", "linux-aarch64": "ready", "windows-x86_64": "ready" },
   "app": {
