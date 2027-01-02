@@ -14,14 +14,14 @@ struct VaultInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spaceMd) {
             HStack {
-                Text("\(entries.count) selected").font(theme.displayFont(14))
+                Text("\(entries.count) selected").ferroHeading(14)
                 Spacer()
                 if entries.count == 2 && entries.allSatisfy({ $0.mediaType == .image && $0.availableURL != nil }) {
                     FerroActionButton(title: "Compare") { model.compareVaultEntries(entries) }
                 }
                 FerroActionButton(title: "Organize") { state.showMetadata = true }
                 Button { state.selected = []; state.panel = .inspect } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).accessibilityLabel("Clear selection").help("Clear selection")
+                    .ferroButton().accessibilityLabel("Clear selection").help("Clear selection")
             }
             Picker("Selection", selection: $state.panel) {
                 ForEach(VaultPanel.allCases, id: \.self) { panel in Text(panel.rawValue).tag(panel) }
@@ -74,7 +74,7 @@ struct VaultInspector: View {
 
     @ViewBuilder private func single(_ entry: VaultEntry) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(entry.friendlyTitle).font(theme.displayFont(17)).textSelection(.enabled)
+            Text(entry.friendlyTitle).ferroHeading(17).textSelection(.enabled)
             Text(entry.fileName).font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).textSelection(.enabled)
         }
         if entry.mediaType == .video {
@@ -197,15 +197,25 @@ struct VaultInspector: View {
                 if difference.addedLines.isEmpty && difference.removedLines.isEmpty {
                     Text("The reviewed excerpts have the same text.").foregroundStyle(theme.textSecondary)
                 }
-                ForEach(difference.removedLines, id: \.self) { Text("Removed · \($0)") }
-                ForEach(difference.addedLines, id: \.self) { Text("Added · \($0)") }
+                ForEach(difference.removedLines, id: \.self) { changedLine("Removed · \($0)", theme.choices.removed) }
+                ForEach(difference.addedLines, id: \.self) { changedLine("Added · \($0)", theme.choices.added) }
             }
+        }
+    }
+
+    @ViewBuilder private func changedLine(_ text: String, _ colors: ThemeStyleChoices.Change?) -> some View {
+        if let colors {
+            Text(text).foregroundStyle(colors.text)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: theme.radiusXs).fill(colors.fill))
+        } else {
+            Text(text)
         }
     }
 
     @ViewBuilder private var briefPanel: some View {
         if let review, review.sources == entries.map(VaultSourceRef.init) {
-            Text("Review agent brief").font(theme.displayFont(16))
+            Text("Review agent brief").ferroHeading(16)
             Text("Text and metadata only. Check redactions before granting access or exporting.")
                 .foregroundStyle(theme.textSecondary)
             if review.isTruncated { Text("Long excerpts have been shortened.").foregroundStyle(theme.warning) }
@@ -271,7 +281,8 @@ private struct VaultAsk: View {
                             Spacer()
                             Image(systemName: "arrow.up.right")
                         }
-                    }.buttonStyle(.plain).help("Inspect this source")
+                        .foregroundStyle(theme.link(or: theme.textPrimary))
+                    }.ferroButton().help("Inspect this source")
                     if model.aiSources.count > 1 {
                         Button("Remove") {
                             model.workspace.toggle(entry.id)

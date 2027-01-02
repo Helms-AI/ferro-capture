@@ -212,9 +212,9 @@ struct FerroCaptureRootShell: View {
                                 .padding(.horizontal, 10)
                                 .frame(height: 28)
                                 .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(model.isRecordingPaused ? theme.warningSoft : theme.accentSoft))
-                                .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(model.isRecordingPaused ? theme.warning : theme.accent, lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(model.isRecordingPaused ? theme.warning : theme.accent, lineWidth: theme.borderWidth))
                             }
-                            .buttonStyle(.plain)
+                            .ferroButton()
                             .fixedSize()
                             .accessibilityLabel("Stop Recording")
                             .accessibilityIdentifier("topbar.stop_recording")
@@ -229,7 +229,7 @@ struct FerroCaptureRootShell: View {
                         Button { model.navigate("ai_studio") } label: {
                             HStack(spacing: 5) {
                                 Text("◆")
-                                    .font(.system(size: 10))
+                                    .font(theme.iconFont(10))
                                     .foregroundStyle(model.activePillar == "ai" ? theme.accentFg : theme.accent)
                                 Text("AI")
                                     .font(theme.displayFont(11.5))
@@ -237,41 +237,43 @@ struct FerroCaptureRootShell: View {
                             }
                             .padding(.horizontal, 10)
                             .frame(height: 28)
-                            .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(model.activePillar == "ai" ? theme.accent : theme.surface))
-                            .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(model.activePillar == "ai" ? theme.accent : theme.borderSubtle, lineWidth: 1))
+                            .background(FerroControlFill(model.activePillar == "ai" ? theme.accent : theme.surface, radius: theme.buttonRadius, keepsColor: model.activePillar == "ai"))
+                            .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(model.activePillar == "ai" ? theme.accent : theme.borderSubtle, lineWidth: theme.borderWidth))
                         }
-                        .buttonStyle(.plain)
+                        .ferroButton()
                         .accessibilityLabel("AI Studio")
                         .accessibilityIdentifier("topbar.ai")
 
                         Button { model.triggerCapture(mode: "region") } label: {
                             Text("New Capture")
-                                .font(theme.sansFont(12, weight: .semibold))
+                                .font(theme.labelFont(12, weight: .semibold))
                                 .foregroundStyle(hasPagePrimaryCta ? theme.textPrimary : theme.accentFg)
                                 .padding(.horizontal, 12)
                                 .frame(height: 28)
-                                .background(
-                                    RoundedRectangle(cornerRadius: theme.buttonRadius)
-                                        .fill(hasPagePrimaryCta ? theme.elevated : theme.accent)
-                                )
+                                .background(FerroControlFill(
+                                    hasPagePrimaryCta ? theme.elevated : theme.accent, radius: theme.buttonRadius, keepsColor: !hasPagePrimaryCta
+                                ))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: theme.buttonRadius)
-                                        .strokeBorder(hasPagePrimaryCta ? theme.borderStrong : theme.accent, lineWidth: 1)
+                                        .strokeBorder(hasPagePrimaryCta ? theme.borderStrong : theme.accent, lineWidth: theme.borderWidth)
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .ferroButton()
                         .accessibilityLabel("New Capture")
                         .accessibilityIdentifier("topbar.new_capture")
 
                         Button { model.navigate("settings_hotkeys") } label: {
                             Image(systemName: "gearshape")
-                                .font(.system(size: 13))
-                                .foregroundStyle(model.activePillar == "settings" ? theme.textPrimary : theme.textSecondary)
+                                .font(theme.iconFont(13))
+                                .foregroundStyle(model.activePillar == "settings" ? theme.selectedText(theme.textPrimary) : theme.textSecondary)
                                 .frame(width: 28, height: 28)
-                                .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(model.activePillar == "settings" ? theme.elevated : theme.surface))
-                                .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(model.activePillar == "settings" ? theme.borderStrong : theme.borderSubtle, lineWidth: 1))
+                                .background(FerroControlFill(
+                                    model.activePillar == "settings" ? theme.selectedFill(theme.elevated) : theme.surface,
+                                    radius: theme.buttonRadius, keepsColor: model.activePillar == "settings"
+                                ))
+                                .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(model.activePillar == "settings" ? theme.borderStrong : theme.borderSubtle, lineWidth: theme.borderWidth))
                         }
-                        .buttonStyle(.plain)
+                        .ferroButton()
                         .accessibilityLabel("Settings")
                         .accessibilityIdentifier("topbar.settings")
                     }
@@ -287,7 +289,7 @@ struct FerroCaptureRootShell: View {
                 }
                 .padding(3)
                 .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
             }
             .frame(height: FerroTitlebarMetrics.barHeight)
             .background(theme.surface)
@@ -338,11 +340,11 @@ struct FerroCaptureRootShell: View {
         let corner = theme.radiusInner
         return Button { model.navigate(target) } label: {
             Text(label)
-                .font(theme.sansFont(12.5, weight: .medium))
-                .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
+                .font(theme.labelFont(12.5, weight: .medium))
+                .foregroundStyle(active ? theme.selectedText(theme.textPrimary) : theme.textSecondary)
                 .padding(.horizontal, 14)
                 .frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: corner).fill(active ? theme.elevated : .clear))
+                .background(FerroControlFill(active ? theme.selectedFill(theme.elevated) : .clear, radius: corner, keepsColor: active))
                 .overlay(alignment: .bottom) {
                     if active {
                         Rectangle()
@@ -353,7 +355,7 @@ struct FerroCaptureRootShell: View {
                 .clipShape(RoundedRectangle(cornerRadius: corner))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .ferroButton()
         .accessibilityLabel(label)
         .accessibilityIdentifier("pillar.\(id)")
     }

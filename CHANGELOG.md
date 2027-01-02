@@ -5,6 +5,15 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ## [Unreleased]
 
+### Added
+
+- **Theme style files on macOS** — A theme can come with a style file, and FerroCapture follows it: floating panels, shadows, corners, borders, hover, pressed and selected colors, links, text sizes and weights, headings, line spacing, icon weight, faded controls, movement and text comparisons. Without a style file, nothing changes. Large values stop where the smallest window could no longer hold them, and floating panels keep their text sizes.
+- On macOS, **Settings > Appearance** says why a theme's style file is not in use. The theme itself keeps working.
+
+### Changed
+
+- On macOS, the AI prompt and the search boxes for shortcuts and captures keep a thin gray outline while you type. They no longer get the colored focus ring.
+
 ## [0.7.0] - 2027-01-02
 
 ### Added

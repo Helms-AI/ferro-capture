@@ -23,8 +23,8 @@ struct SettingsShellScreen: View {
                     Button { model.navigate(id) } label: {
                         HStack(spacing: theme.spaceSm) {
                             Text(label)
-                                .font(theme.sansFont(12.5, weight: .medium))
-                                .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
+                                .font(theme.labelFont(12.5, weight: .medium))
+                                .foregroundStyle(active ? theme.selectedText(theme.textPrimary) : theme.textSecondary)
                             Spacer(minLength: 0)
                             if id == "settings_security" && !model.isScreenRecordingGranted {
                                 Circle()
@@ -36,7 +36,7 @@ struct SettingsShellScreen: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(active ? theme.elevated : .clear))
+                        .background(FerroControlFill(active ? theme.selectedFill(theme.elevated) : .clear, radius: theme.radiusSm, keepsColor: active))
                         .overlay(alignment: .leading) {
                             if active {
                                 Rectangle().fill(theme.accent).frame(width: 2)
@@ -45,7 +45,7 @@ struct SettingsShellScreen: View {
                         .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .ferroButton()
                 }
                 Spacer()
             }
@@ -125,7 +125,7 @@ struct SettingsShellScreen: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("General and shortcuts")
-                        .font(theme.displayFont(15))
+                        .ferroHeading(15)
                         .foregroundStyle(theme.textPrimary)
                     Text("Click a shortcut, then press the new keys. Changes are saved at once.")
                         .font(theme.sansFont(12))
@@ -141,7 +141,7 @@ struct SettingsShellScreen: View {
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
 
             HStack(spacing: 10) {
                 TextField("Find a shortcut…", text: $model.hotkeySearchQuery)
@@ -150,7 +150,7 @@ struct SettingsShellScreen: View {
                     .foregroundStyle(theme.textPrimary)
                     .padding(.horizontal, 10)
                     .frame(width: 185, height: 28)
-                    .ferroField()
+                    .ferroField(.prompt)
 
                 FerroDropdown(
                     selection: presetBinding,
@@ -191,7 +191,7 @@ struct SettingsShellScreen: View {
                     }
                     VStack(spacing: 0) {
                         HStack {
-                            Text(cat.title).font(theme.sansFont(12, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                            Text(cat.title).font(theme.labelFont(12, weight: .semibold)).foregroundStyle(theme.textPrimary)
                             Spacer()
                         }
                         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -222,12 +222,12 @@ struct SettingsShellScreen: View {
                                 Text(b.action.title)
                                     .font(theme.sansFont(12))
                                     .foregroundStyle(theme.textPrimary)
-                                    .lineLimit(1)
+                                    .ferroOneLine()
                                 if let noteText {
                                     Text(noteText)
                                         .font(theme.sansFont(10.5))
                                         .foregroundStyle(noteColor)
-                                        .lineLimit(1)
+                                        .ferroOneLine()
                                 }
                                 Spacer(minLength: 6)
                                 Button {
@@ -240,26 +240,29 @@ struct SettingsShellScreen: View {
                                     let isEmpty = b.displayString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     let captureLabel = model.liveCapturedModifiers.isEmpty ? "Press keys…" : model.liveCapturedModifiers
                                     Text(recording ? captureLabel : (isEmpty ? "Not set" : b.displayString))
-                                        .font(theme.sansFont(11.5, weight: .medium))
+                                        .font(theme.labelFont(11.5, weight: .medium))
                                         .foregroundStyle(isEmpty && !recording ? theme.textMuted : theme.textPrimary)
                                         .padding(.horizontal, 8)
                                         .frame(minWidth: 74, minHeight: 22)
-                                        .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(recording ? theme.accentSoft : (regState?.isConflict == true ? theme.dangerSoft : theme.canvas)))
-                                        .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(recording ? theme.accent : (regState?.isConflict == true ? theme.danger : theme.borderStrong), lineWidth: 1))
+                                        .background(FerroControlFill(
+                                            recording ? theme.accentSoft : regState?.isConflict == true ? theme.dangerSoft : theme.canvas,
+                                            radius: theme.inputRadius, keepsColor: recording || regState?.isConflict == true
+                                        ))
+                                        .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(recording ? theme.accent : (regState?.isConflict == true ? theme.danger : theme.borderStrong), lineWidth: theme.borderWidth))
                                 }
-                                .buttonStyle(.plain)
+                                .ferroButton()
 
                                 if !b.displayString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !recording {
                                     Button {
                                         model.clearHotkey(b.action)
                                     } label: {
                                         Text("×")
-                                            .font(.system(size: 12, weight: .medium))
+                                            .font(theme.iconFont(12, weight: .medium))
                                             .foregroundStyle(theme.textMuted)
                                             .frame(width: 20, height: 22)
                                             .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .ferroButton()
                                     .accessibilityLabel("Clear \(b.action.title) shortcut")
                                     .help("Clear shortcut")
                                 }
@@ -270,14 +273,14 @@ struct SettingsShellScreen: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
                     .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
                 }
             }
 
             if !filteredPipelines.isEmpty {
                 VStack(spacing: 0) {
                     HStack {
-                        Text("Custom Pipelines").font(theme.sansFont(12, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                        Text("Custom Pipelines").font(theme.labelFont(12, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         Spacer()
                         Text("\(filteredPipelines.count) bindings").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                     }
@@ -292,7 +295,7 @@ struct SettingsShellScreen: View {
                             Text(pipe.name)
                                 .font(theme.sansFont(12))
                                 .foregroundStyle(theme.textPrimary)
-                                .lineLimit(1)
+                                .ferroOneLine()
                             if !pipe.enabled {
                                 Text("Paused")
                                     .font(theme.sansFont(10.5))
@@ -316,26 +319,29 @@ struct SettingsShellScreen: View {
                             } label: {
                                 let captureLabel = model.liveCapturedModifiers.isEmpty ? "Press keys…" : model.liveCapturedModifiers
                                 Text(recording ? captureLabel : (isEmpty ? "Not set" : pipe.shortcut))
-                                    .font(theme.sansFont(11.5, weight: .medium))
+                                    .font(theme.labelFont(11.5, weight: .medium))
                                     .foregroundStyle(isEmpty && !recording ? theme.textMuted : theme.textPrimary)
                                     .padding(.horizontal, 8)
                                     .frame(minWidth: 74, minHeight: 22)
-                                    .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(recording ? theme.accentSoft : (regState?.isConflict == true ? theme.dangerSoft : theme.canvas)))
-                                    .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(recording ? theme.accent : (regState?.isConflict == true ? theme.danger : theme.borderStrong), lineWidth: 1))
+                                    .background(FerroControlFill(
+                                            recording ? theme.accentSoft : regState?.isConflict == true ? theme.dangerSoft : theme.canvas,
+                                            radius: theme.inputRadius, keepsColor: recording || regState?.isConflict == true
+                                        ))
+                                    .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(recording ? theme.accent : (regState?.isConflict == true ? theme.danger : theme.borderStrong), lineWidth: theme.borderWidth))
                             }
-                            .buttonStyle(.plain)
+                            .ferroButton()
 
                             if !isEmpty && !recording {
                                 Button {
                                     model.clearPipelineShortcut(id: pipe.id)
                                 } label: {
                                     Text("×")
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(theme.iconFont(12, weight: .medium))
                                         .foregroundStyle(theme.textMuted)
                                         .frame(width: 20, height: 22)
                                         .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .ferroButton()
                                 .accessibilityLabel("Clear \(pipe.name) shortcut")
                                 .help("Clear shortcut")
                             }
@@ -346,19 +352,19 @@ struct SettingsShellScreen: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
             }
 
             HStack {
                 Text("Presets: Ferro · macOS Native · CleanShot · ShareX")
                     .font(theme.monoFont(11))
                     .foregroundStyle(theme.textMuted)
-                    .lineLimit(1)
+                    .ferroOneLine()
                 Spacer()
                 Text("Click any keycap to rebind · Delete clears · Esc cancels")
                     .font(theme.monoFont(11))
                     .foregroundStyle(theme.textMuted)
-                    .lineLimit(1)
+                    .ferroOneLine()
             }
             .padding(.top, 4)
         }
@@ -372,7 +378,7 @@ struct SettingsShellScreen: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Capture and audio")
-                        .font(theme.displayFont(15))
+                        .ferroHeading(15)
                         .foregroundStyle(theme.textPrimary)
                     Text("What happens when you take a picture or record.")
                         .font(theme.sansFont(12))
@@ -419,7 +425,7 @@ struct SettingsShellScreen: View {
                         FerroDropdown(selection: $model.defaultRetinaScale, options: ["2×", "1×"], label: { $0 }, minWidth: 120, height: 28)
                     }
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("File name").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        Text("File name").font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                         TextField("{date}_{time}_{app}.{ext}", text: $model.filenameTemplate)
                             .textFieldStyle(.plain)
                             .font(theme.monoFont(11.5))
@@ -461,7 +467,7 @@ struct SettingsShellScreen: View {
                     VStack(alignment: .leading, spacing: theme.spaceSm) {
                         HStack {
                             Text("Open pictures with")
-                                .font(theme.sansFont(12, weight: .semibold))
+                                .font(theme.labelFont(12, weight: .semibold))
                                 .foregroundStyle(theme.textPrimary)
                             Spacer()
                             FerroStatusLabel(
@@ -477,8 +483,7 @@ struct SettingsShellScreen: View {
                             ) {
                                 model.setAsDefaultImageEditor()
                             }
-                            .disabled(model.isSettingDefaultEditor)
-                            .opacity(model.isSettingDefaultEditor ? 0.6 : 1.0)
+                            .ferroDisabled(model.isSettingDefaultEditor, opacity: 0.6)
                         }
                     }
                     .onAppear {
@@ -488,7 +493,7 @@ struct SettingsShellScreen: View {
                 .padding(theme.spaceLg)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
 
                 VStack(alignment: .leading, spacing: theme.spaceMd) {
                     Text("Recordings")
@@ -537,14 +542,14 @@ struct SettingsShellScreen: View {
 
                     VStack(alignment: .leading, spacing: theme.spaceSm) {
                         Text("Leave out of captures")
-                            .font(theme.sansFont(12, weight: .semibold))
+                            .font(theme.labelFont(12, weight: .semibold))
                             .foregroundStyle(theme.textPrimary)
                         ForEach(model.livePrivacyRules) { rule in
                             HStack {
                                 Text(rule.title)
                                     .font(theme.sansFont(12))
                                     .foregroundStyle(theme.textPrimary)
-                                    .lineLimit(1)
+                                    .ferroOneLine()
                                 Spacer()
                                 FerroToggleSwitch(isOn: rule.enabled) {
                                     model.toggleLivePrivacyRule(id: rule.id)
@@ -556,7 +561,7 @@ struct SettingsShellScreen: View {
                 .padding(theme.spaceLg)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
             }
 
             HStack(alignment: .top, spacing: 14) {
@@ -604,7 +609,7 @@ struct SettingsShellScreen: View {
                     HStack { Text("Show clicks and keys").font(theme.sansFont(12)).foregroundStyle(theme.textPrimary); Spacer(); FerroToggleSwitch(isOn: model.videoClickRipples) { model.videoClickRipples.toggle() } }
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Text("Smooth zooming").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            Text("Smooth zooming").font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                             Spacer()
                             Text("\(Int((model.videoCursorSmoothing * 100).rounded()))%").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
                         }
@@ -614,7 +619,7 @@ struct SettingsShellScreen: View {
                 .padding(theme.spaceLg)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
 
                 VStack(alignment: .leading, spacing: theme.spaceMd) {
                     Text("AI and privacy")
@@ -631,7 +636,7 @@ struct SettingsShellScreen: View {
                         Text("Save to").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
                         Spacer()
                         Text(defaultProviderName)
-                            .font(theme.sansFont(12, weight: .medium))
+                            .font(theme.labelFont(12, weight: .medium))
                             .foregroundStyle(theme.textPrimary)
                     }
                     HStack(alignment: .top, spacing: theme.spaceMd) {
@@ -640,7 +645,7 @@ struct SettingsShellScreen: View {
                         Text(model.localVaultPathDisplay)
                             .font(theme.monoFont(11))
                             .foregroundStyle(theme.textMuted)
-                            .lineLimit(1)
+                            .ferroOneLine()
                             .truncationMode(.middle)
                     }
                     HStack {
@@ -661,7 +666,7 @@ struct SettingsShellScreen: View {
                 .padding(theme.spaceLg)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
             }
         }
     }
@@ -673,7 +678,7 @@ struct SettingsShellScreen: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Storage")
-                        .font(theme.displayFont(15))
+                        .ferroHeading(15)
                         .foregroundStyle(theme.textPrimary)
                     Text("Choose where your captures go when you upload them.")
                         .font(theme.sansFont(12))
@@ -789,7 +794,7 @@ struct SettingsShellScreen: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
 
             let overrideProviderBinding = Binding<StorageProviderId>(
                 get: { model.storageOverrideProvider },
@@ -803,7 +808,7 @@ struct SettingsShellScreen: View {
             VStack(alignment: .leading, spacing: theme.spaceMd) {
                 HStack {
                     Text("Use your own sign-in app (optional)")
-                        .font(theme.sansFont(12.5, weight: .semibold))
+                        .font(theme.labelFont(12.5, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Spacer()
                     FerroStatusLabel(
@@ -814,7 +819,7 @@ struct SettingsShellScreen: View {
 
                 HStack(alignment: .bottom, spacing: theme.spaceMd) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Provider").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        Text("Provider").font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                         FerroDropdown(
                             selection: overrideProviderBinding,
                             options: model.providers.filter { $0.authKind == .oauthPkce }.map(\.id),
@@ -826,7 +831,7 @@ struct SettingsShellScreen: View {
                     .fixedSize(horizontal: true, vertical: false)
 
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Client ID").font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        Text("Client ID").font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                         TextField("Use bundled client ID…", text: $model.customClientIdOverride)
                             .textFieldStyle(.plain)
                             .font(theme.monoFont(12))
@@ -838,7 +843,7 @@ struct SettingsShellScreen: View {
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text(model.hasStoredCustomClientSecret ? "Client Secret (Saved in Keychain)" : "Client Secret (Optional)")
-                            .font(theme.sansFont(11, weight: .semibold))
+                            .font(theme.labelFont(11, weight: .semibold))
                             .foregroundStyle(theme.textSecondary)
                         SecureField(
                             model.hasStoredCustomClientSecret ? "Leave blank to keep saved" : "Stored in macOS Keychain",
@@ -870,7 +875,7 @@ struct SettingsShellScreen: View {
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
 
             if !model.oauthStatusMessage.isEmpty {
                 Text(model.oauthStatusMessage)
@@ -886,7 +891,7 @@ struct SettingsShellScreen: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: theme.spaceMd, alignment: .top), GridItem(.flexible(), spacing: theme.spaceMd, alignment: .top)], spacing: 10) {
                 VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(isS3 ? "S3 Endpoint URL" : "Nextcloud Server URL")
-                        .font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        .font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                     TextField(isS3 ? "https://s3.us-east-1.amazonaws.com" : "https://cloud.example.org", text: $model.providerEndpointInput)
                         .textFieldStyle(.plain).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
                         .padding(.horizontal, 10).frame(height: 28)
@@ -894,7 +899,7 @@ struct SettingsShellScreen: View {
                 }
                 VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(isS3 ? "Bucket Name" : "Remote Folder")
-                        .font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        .font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                     TextField(isS3 ? "my-ferro-captures" : "/FerroCapture", text: $model.providerBucketOrFolderInput)
                         .textFieldStyle(.plain).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
                         .padding(.horizontal, 10).frame(height: 28)
@@ -902,7 +907,7 @@ struct SettingsShellScreen: View {
                 }
                 VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(isS3 ? "Access Key ID" : "Username")
-                        .font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        .font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                     TextField(isS3 ? "AKIA…" : "username", text: $model.providerIdentityInput)
                         .textFieldStyle(.plain).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
                         .padding(.horizontal, 10).frame(height: 28)
@@ -910,7 +915,7 @@ struct SettingsShellScreen: View {
                 }
                 VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(isS3 ? "Secret Access Key" : "App Password")
-                        .font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                        .font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                     SecureField("Stored in macOS Keychain", text: $model.providerSecretInput)
                         .textFieldStyle(.plain).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
                         .padding(.horizontal, 10).frame(height: 28)
@@ -919,7 +924,7 @@ struct SettingsShellScreen: View {
                 if isS3 {
                     VStack(alignment: .leading, spacing: theme.spaceXs) {
                         Text("Region")
-                            .font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            .font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                         TextField("us-east-1", text: $model.providerRegionInput)
                             .textFieldStyle(.plain).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
                             .padding(.horizontal, 10).frame(height: 28)
@@ -927,7 +932,7 @@ struct SettingsShellScreen: View {
                     }
                     VStack(alignment: .leading, spacing: theme.spaceXs) {
                         Text("CDN Base URL (Optional)")
-                            .font(theme.sansFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            .font(theme.labelFont(11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                         TextField("https://cdn.example.org", text: $model.providerCdnInput)
                             .textFieldStyle(.plain).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
                             .padding(.horizontal, 10).frame(height: 28)
@@ -960,7 +965,7 @@ struct SettingsShellScreen: View {
         return HStack(spacing: theme.spaceMd) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(conn?.accountLabel ?? "Connected")
-                    .font(theme.sansFont(12, weight: .medium)).foregroundStyle(theme.textPrimary)
+                    .font(theme.labelFont(12, weight: .medium)).foregroundStyle(theme.textPrimary)
                 Text("Scopes: \(p.scopes.joined(separator: ", "))")
                     .font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                     .lineLimit(1).truncationMode(.middle)
@@ -986,7 +991,7 @@ struct SettingsShellScreen: View {
     private var appearanceTab: some View {
         let appearance = model.appearance
         return VStack(alignment: .leading, spacing: theme.spaceMd) {
-            Text("Appearance").font(theme.displayFont(15)).foregroundStyle(theme.textPrimary)
+            Text("Appearance").ferroHeading(15).foregroundStyle(theme.textPrimary)
             HStack(spacing: theme.spaceSm) {
                 VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(appearance.selectedID == nil ? "Following shared appearance" : "Local appearance")
@@ -1037,11 +1042,11 @@ struct SettingsShellScreen: View {
                 }
             }
             .padding(theme.spaceMd)
-            .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.surface))
+            .background(FerroControlFill(theme.surface, radius: theme.buttonRadius))
             .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius)
-                .strokeBorder(selected ? theme.accent : theme.borderSubtle, lineWidth: selected ? 2 : 1))
+                .strokeBorder(selected ? theme.accent : theme.borderSubtle, lineWidth: selected ? max(2, theme.borderWidth) : theme.borderWidth))
         }
-        .buttonStyle(.plain)
+        .ferroButton()
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -1052,7 +1057,7 @@ struct SettingsShellScreen: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Agent connections")
-                        .font(theme.displayFont(15))
+                        .ferroHeading(15)
                         .foregroundStyle(theme.textPrimary)
                     Text("Let a coding agent take and read captures, within the limits below.")
                         .font(theme.sansFont(12))
@@ -1078,7 +1083,7 @@ struct SettingsShellScreen: View {
             HStack(alignment: .top, spacing: theme.spaceLg) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("Connect an agent").font(theme.sansFont(12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                        Text("Connect an agent").font(theme.labelFont(12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         Spacer()
                     }
                     HStack(spacing: 2) {
@@ -1086,18 +1091,18 @@ struct SettingsShellScreen: View {
                             let active = model.selectedAgent == h
                             Button { model.selectedAgent = h } label: {
                                 Text(h.rawValue)
-                                    .font(theme.sansFont(11.5, weight: .medium))
-                                    .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
+                                    .font(theme.labelFont(11.5, weight: .medium))
+                                    .foregroundStyle(active ? theme.selectedText(theme.textPrimary) : theme.textSecondary)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(RoundedRectangle(cornerRadius: theme.radiusInner).fill(active ? theme.elevated : .clear))
+                                    .background(FerroControlFill(active ? theme.selectedFill(theme.elevated) : .clear, radius: theme.radiusInner, keepsColor: active))
                             }
-                            .buttonStyle(.plain)
+                            .ferroButton()
                         }
                     }
                     .padding(2)
                     .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
 
                     if let command = model.selectedAgent.installCommand {
                         Text("Run this in Terminal:")
@@ -1123,12 +1128,12 @@ struct SettingsShellScreen: View {
             }
             .padding(theme.spaceLg)
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
 
             // 2×2 Process-Level Safety Gates
             VStack(alignment: .leading, spacing: 10) {
                 Text("What agents may do")
-                    .font(theme.sansFont(12, weight: .semibold))
+                    .font(theme.labelFont(12, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 28), GridItem(.flexible(), spacing: 28)], spacing: theme.spaceMd) {
@@ -1139,14 +1144,14 @@ struct SettingsShellScreen: View {
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
             }
 
             // Recent Audit Log Table
             VStack(alignment: .leading, spacing: theme.spaceSm) {
                 HStack {
                     Text("Recent agent and command-line calls")
-                        .font(theme.sansFont(12, weight: .semibold))
+                        .font(theme.labelFont(12, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
                     Spacer()
                     FerroActionButton(title: "Refresh", height: 24) {
@@ -1204,7 +1209,7 @@ struct SettingsShellScreen: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
             }
             .onAppear {
                 model.reloadAuditLog()

@@ -11,7 +11,7 @@ struct PipelinesScreen: View {
             VStack(alignment: .leading, spacing: theme.spaceXl) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Pipelines").font(theme.displayFont(18)).foregroundStyle(theme.textPrimary)
+                        Text("Pipelines").ferroHeading(18).foregroundStyle(theme.textPrimary)
                         Text("A pipeline runs its steps one after another.")
                             .font(theme.sansFont(12.5)).foregroundStyle(theme.textSecondary)
                     }
@@ -42,7 +42,7 @@ private extension View {
         padding(theme.spaceLg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
     }
 
     func pipelineInput(_ theme: UiThemeStyle) -> some View {
@@ -63,7 +63,7 @@ private struct UploadNote: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: note.works ? "icloud.and.arrow.up" : "exclamationmark.triangle")
-                .font(.system(size: 11, weight: .medium))
+                .font(theme.iconFont(11, weight: .medium))
                 .foregroundStyle(note.works ? theme.textSecondary : theme.warning)
             Text(note.text).font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
         }
@@ -126,11 +126,11 @@ private struct PipelineShortcut: View {
             Text(records ? (model.liveCapturedModifiers.isEmpty ? "Press keys…" : model.liveCapturedModifiers) : isEmpty ? "Add shortcut" : pipe.shortcut)
                 .font(theme.sansFont(12.5)).foregroundStyle(theme.textPrimary)
                 .padding(.horizontal, 10).frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(records ? theme.accentSoft : theme.canvas))
-                .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(records ? theme.accent : theme.borderSubtle, lineWidth: 1))
+                .background(FerroControlFill(records ? theme.accentSoft : theme.canvas, radius: theme.inputRadius, keepsColor: records))
+                .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(records ? theme.accent : theme.borderSubtle, lineWidth: theme.borderWidth))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .ferroButton()
         .help("Change the shortcut")
     }
 }
@@ -207,11 +207,11 @@ private struct PipelineEditor: View {
 
     private func icon(_ symbol: String, _ label: String, off: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .medium))
-                .foregroundStyle(theme.textSecondary).opacity(off ? 0.35 : 1)
-                .frame(width: 28, height: 28).contentShape(Rectangle())
+            Image(systemName: symbol).font(theme.iconFont(11, weight: .medium))
+                .foregroundStyle(theme.textSecondary)
+                .frame(width: 28, height: 28).background(FerroControlFill(.clear, radius: theme.buttonRadius)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(off).accessibilityLabel(label).help(label)
+        .ferroButton().ferroDisabled(off, opacity: 0.35).accessibilityLabel(label).help(label)
     }
 }
 
@@ -251,7 +251,7 @@ private struct PipelineRules: View {
                         app = ""
                         title = ""
                     }
-                    .disabled(!hasCondition).opacity(hasCondition ? 1 : 0.5)
+                    .ferroDisabled(!hasCondition)
                 }
                 if !hasCondition {
                     Text("Fill in the app name, the window title or both.").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
@@ -276,7 +276,7 @@ private struct PipelineRules: View {
         let pipeline = model.pipelines.first { $0.id == rule.pipelineId }
         return HStack(spacing: theme.spaceMd) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(condition(rule)).font(theme.sansFont(12.5, weight: .medium)).foregroundStyle(theme.textPrimary)
+                Text(condition(rule)).font(theme.labelFont(12.5, weight: .medium)).foregroundStyle(theme.textPrimary)
                 if let pipeline {
                     Text(pipeline.enabled ? "Runs \(pipeline.name)." : "\(pipeline.name) is turned off, so this rule does nothing.")
                         .font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
@@ -317,7 +317,7 @@ private struct WatchFolderSection: View {
                 Spacer(minLength: 12)
                 FerroToggleSwitch(isOn: model.isWatchingFolder) { model.setWatchFolder(path: path, on: !model.isWatchingFolder) }
                     .accessibilityLabel("Collect pictures from a folder")
-                    .disabled(path.isEmpty).opacity(path.isEmpty ? 0.5 : 1)
+                    .ferroDisabled(path.isEmpty)
             }
             HStack(spacing: theme.spaceSm) {
                 Text(path.isEmpty ? "No folder chosen" : (path as NSString).abbreviatingWithTildeInPath)

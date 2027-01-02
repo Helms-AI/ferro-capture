@@ -59,23 +59,26 @@ struct VaultResultCell: View {
             .accessibilityHidden(true)
     }
 
+    /// The color of words in this cell. The theme's selected color replaces them all.
+    private func text(_ usual: Color) -> Color { selected ? theme.selectedText(usual) : usual }
+
     private var labels: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                if entry.isKept { Image(systemName: "bookmark.fill").accessibilityLabel("Kept") }
+                if entry.isKept { Image(systemName: "bookmark.fill").foregroundStyle(text(theme.textPrimary)).accessibilityLabel("Kept") }
                 Text(entry.friendlyTitle).font(theme.sansFont(13, weight: .semibold))
-                    .lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(text(theme.textPrimary)).lineLimit(1).truncationMode(.middle)
             }
-            Text(detail).font(theme.sansFont(11.5)).foregroundStyle(theme.textSecondary)
+            Text(detail).font(theme.sansFont(11.5)).foregroundStyle(text(theme.textSecondary))
                 .lineLimit(1).truncationMode(.middle)
             if available == false {
-                Text("File unavailable").font(theme.sansFont(10)).foregroundStyle(theme.warning)
+                Text("File unavailable").font(theme.sansFont(10)).foregroundStyle(text(theme.warning))
             } else if state.processing.contains(entry.id) {
-                Text("Reading text…").font(theme.sansFont(10)).foregroundStyle(theme.textSecondary)
+                Text("Reading text…").font(theme.sansFont(10)).foregroundStyle(text(theme.textSecondary))
             } else if !hit.reason.isEmpty {
-                Text(hit.reason).font(theme.sansFont(12)).foregroundStyle(theme.textSecondary).lineLimit(1).help(hit.reason)
+                Text(hit.reason).font(theme.sansFont(12)).foregroundStyle(text(theme.textSecondary)).lineLimit(1).help(hit.reason)
             } else if let name = entry.sessionName {
-                Text(name).font(theme.sansFont(10)).foregroundStyle(theme.textSecondary).lineLimit(1).truncationMode(.middle)
+                Text(name).font(theme.sansFont(10)).foregroundStyle(text(theme.textSecondary)).lineLimit(1).truncationMode(.middle)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -84,6 +87,7 @@ struct VaultResultCell: View {
     private var selection: some View {
         Toggle("Select \(entry.title)", isOn: Binding(get: { selected }, set: { _ in state.toggle(hit.id) }))
             .toggleStyle(.checkbox).labelsHidden().accessibilityLabel("Select \(entry.title)")
+            .background(RoundedRectangle(cornerRadius: theme.radiusXs).fill(selected ? theme.checkboxPlate : .clear).padding(-2))
     }
 
     var body: some View {
@@ -100,8 +104,8 @@ struct VaultResultCell: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .foregroundStyle(theme.textPrimary)
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(selected ? theme.elevated : theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(selected ? theme.borderStrong : theme.borderSubtle))
+        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(selected ? theme.selectedFill(theme.elevated) : theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(selected ? theme.borderStrong : theme.borderSubtle, lineWidth: theme.borderWidth))
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { state.select(hit.id); state.showFullPreview = available == true }
         .onTapGesture {
