@@ -36,7 +36,7 @@ struct CaptureHubScreen: View {
     private var header: some View {
         HStack(spacing: theme.spaceMd) {
             Text("What do you want to capture?")
-                .font(theme.displayFont(18))
+                .ferroHeading(18)
                 .foregroundStyle(theme.textPrimary)
             Spacer(minLength: 12)
             if !model.isScreenRecordingGranted {
@@ -102,7 +102,7 @@ private struct CaptureCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top) {
                     Image(systemName: symbol)
-                        .font(.system(size: 17, weight: .medium))
+                        .font(theme.iconFont(17, weight: .medium))
                         .foregroundStyle(isLive ? theme.accent : theme.textPrimary)
                         .frame(height: 22)
                     Spacer(minLength: 6)
@@ -114,19 +114,24 @@ private struct CaptureCard: View {
                     .font(theme.sansFont(14, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
                     .padding(.top, 4)
-                Text(detail)
-                    .font(theme.sansFont(12))
-                    .foregroundStyle(theme.textSecondary)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2, reservesSpace: true)
+                ZStack(alignment: .topLeading) {
+                    // Room for two lines, so the cards of a row are equally high with any line spacing.
+                    Text("\n").hidden().accessibilityHidden(true)
+                    Text(detail)
+                        .foregroundStyle(theme.textSecondary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .minimumScaleFactor(theme.textFit)
+                }
+                .font(theme.sansFont(12))
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(hovers ? theme.elevated : theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(isLive ? theme.accent : theme.borderSubtle, lineWidth: 1))
+            .background(FerroControlFill(hovers ? theme.elevated : theme.surface, radius: theme.radiusMd))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(isLive ? theme.accent : theme.borderSubtle, lineWidth: theme.borderWidth))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .ferroButton()
         .onHover { hovers = $0 }
         .accessibilityLabel("\(title). \(detail)")
     }
@@ -239,7 +244,7 @@ private struct LatestCaptures: View {
                     VStack(spacing: 4) {
                         ForEach(latest.prefix(max(1, Int((space.size.height + 4) / 64)))) { entry in
                             Button { model.openEntryInStudio(entry) } label: { row(entry) }
-                                .buttonStyle(.plain)
+                                .ferroButton()
                                 .help("Open in Studio")
                         }
                     }
@@ -257,10 +262,10 @@ private struct LatestCaptures: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.windowTitle.isEmpty ? entry.friendlyTitle : entry.windowTitle)
-                    .font(theme.sansFont(12.5, weight: .medium)).foregroundStyle(theme.textPrimary)
+                    .font(theme.labelFont(12.5, weight: .medium)).foregroundStyle(theme.textPrimary)
                     .lineLimit(1).truncationMode(.middle)
                 Text("\(entry.appName), \(entry.vaultDate.formatted(.relative(presentation: .named)))")
-                    .font(theme.sansFont(12)).foregroundStyle(theme.textSecondary).lineLimit(1)
+                    .font(theme.sansFont(12)).foregroundStyle(theme.textSecondary).ferroOneLine()
             }
             Spacer(minLength: 0)
         }

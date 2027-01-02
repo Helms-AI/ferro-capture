@@ -7,8 +7,8 @@ priv fn stage_swift_bundle(release: str, resources: str, name: str) -> bool {
 }
 
 priv fn verified_theme_engine(engine: str) -> bool {
-    // ferro-theme v0.5.0 SHA256SUMS.txt
-    let digest: str = "6b20b335369b7f7365f55ced8547ac6a2da7933b0e8b02bdc334ad6b16fe5fac"
+    // ferro-theme v0.7.1 SHA256SUMS.txt
+    let digest: str = "b54393c1a3b97a952d127f036c6391ca131ec222fc05237ac7932c67970a8060"
     sh_quiet("test -f ${q(engine)} && test ! -L ${q(engine)}")
         && output("shasum -a 256 < ${q(engine)}") == "${digest}  -"
 }
@@ -34,7 +34,7 @@ pub fn check_swift_resources(products: str) -> bool {
     let ok: bool = sh("mkdir -p ${q(resources)}") && stage_swift_resources(products, resources)
     drop_temp_dir(work)
     if !ok { return fail_with("Missing SwiftPM resources or incorrect theme.wasm digest in ${products}") }
-    say("Verified SwiftPM bundles and ferro-theme v0.5.0")
+    say("Verified SwiftPM bundles and ferro-theme v0.7.1")
     true
 }
 

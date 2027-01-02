@@ -131,7 +131,7 @@ private struct RecordingInspector: View {
         let chapters = timeline.chapters
         return VStack(alignment: .leading, spacing: theme.spaceSm) {
             HStack {
-                Text("Transcript").font(theme.displayFont(14))
+                Text("Transcript").ferroHeading(14)
                 Spacer()
                 if chapters.count > 1 {
                     Text("\(chapters.count) chapters").font(theme.sansFont(12)).foregroundStyle(theme.textSecondary)
@@ -152,7 +152,7 @@ private struct RecordingInspector: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(VaultSearch.time(chapter.startSec)).font(theme.monoFont(11))
-                            Text(chapter.title).font(theme.sansFont(12, weight: .medium))
+                            Text(chapter.title).font(theme.labelFont(12, weight: .medium))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -168,15 +168,16 @@ private struct RecordingInspector: View {
                 HStack(alignment: .firstTextBaseline, spacing: theme.spaceSm) {
                     if ready, !unavailable {
                         Button(time) { seek(cue.startSec) }
-                            .buttonStyle(.plain)
+                            .ferroButton()
                             .accessibilityLabel("Seek to \(time)")
                             .font(theme.monoFont(11))
-                            .foregroundStyle(theme.textPrimary)
+                            .foregroundStyle(cue.startSec == selectedMoment ? theme.selectedText(theme.textPrimary) : theme.link(or: theme.textPrimary))
                             .underline()
                     } else {
-                        Text(time).font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
+                        Text(time).font(theme.monoFont(11)).foregroundStyle(cue.startSec == selectedMoment ? theme.selectedText(theme.textMuted) : theme.textMuted)
                     }
                     Text(cue.text)
+                        .foregroundStyle(cue.startSec == selectedMoment ? theme.selectedText(theme.textPrimary) : theme.textPrimary)
                         .textSelection(.enabled)
                         .font(theme.sansFont(12.5))
                         .fixedSize(horizontal: false, vertical: true)
@@ -184,7 +185,7 @@ private struct RecordingInspector: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
                 .background(RoundedRectangle(cornerRadius: theme.radiusSm)
-                    .fill(cue.startSec == selectedMoment ? theme.elevated : .clear))
+                    .fill(cue.startSec == selectedMoment ? theme.selectedFill(theme.elevated) : .clear))
             }
         }
     }

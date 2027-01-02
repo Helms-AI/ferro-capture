@@ -6,7 +6,7 @@ Native Windows 11 WinUI 3 host pairing with the pure-Ferro **`ferro-capture-core
 
 | File | Responsibility |
 | :--- | :--- |
-| `FerroCapture.csproj` | WinUI 3 / Windows App SDK MSIX project (`net8.0-windows10.0.22621.0`, `Nullable`, `TreatWarningsAsErrors`, `WINDOWS_APP_SDK`, version `0.7.0`) |
+| `FerroCapture.csproj` | WinUI 3 / Windows App SDK MSIX project (`net8.0-windows10.0.22621.0`, `Nullable`, `TreatWarningsAsErrors`, `WINDOWS_APP_SDK`, version `0.8.0`) |
 | `Package.appxmanifest` | Declares `uap:FileTypeAssociation` for `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp` (Image Studio) and `.mp4`, `.mov` (Video Studio) |
 | `App.xaml` / `App.xaml.cs` | Routes headless CLI/MCP invocations (`--cli`, `help`, `mcp`) and handles MSIX/command-line file activation into Image Studio or Video Studio |
 | `MainWindow.xaml` / `MainWindow.xaml.cs` | Frameless 50pt top bar + 44pt sub-bar shell with live 6-theme `@ferro/theme@1` brush switching, settings persistence, and auto-open/auto-copy defaults |

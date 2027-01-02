@@ -13,7 +13,7 @@ let package = Package(
         .library(name: "FerroCaptureAcp", targets: ["FerroCaptureAcp"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/Helms-AI/ferro-ui.git", exact: "0.8.1"),
+        .package(url: "https://github.com/Helms-AI/ferro-ui.git", exact: "0.10.0"),
     ],
     targets: [
         .target(

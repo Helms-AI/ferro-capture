@@ -12,7 +12,7 @@ struct VaultProposalReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Review agent requests").font(theme.displayFont(19))
+                Text("Review agent requests").ferroHeading(19)
                 Spacer()
                 FerroActionButton(title: "Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
