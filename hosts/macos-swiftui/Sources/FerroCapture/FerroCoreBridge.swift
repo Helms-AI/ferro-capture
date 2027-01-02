@@ -309,9 +309,10 @@ final class FerroCaptureAppModel {
 
     // Automation v0.4.0 (Auto-Triggers, Watch Folder, Event Bus)
     var autoPipelineRules: [PipelineTriggerRule] = []
-    var watchFolderConfig: WatchFolderConfig = WatchFolderConfig(enabled: false, folderPath: "")
-    var watchFolderReport: WatchIngestReport?
-    private var watchFolderIngestor: WatchFolderIngestor?
+    private(set) var watchFolderConfig = WatchFolderConfig(folderPath: "")
+    private(set) var isWatchingFolder = false
+    private(set) var watchFolderNote = ""
+    @ObservationIgnored private var watchFolder: WatchFolder?
     var eventBus: CaptureEventBus
     var recentLifecycleEvents: [CaptureLifecycleEvent] = []
     var eventHooks: [EventHookConfig] = []
@@ -484,10 +485,7 @@ final class FerroCaptureAppModel {
         self.eventBus = bus
         self.autoPipelineRules = AutoPipelineRouter.loadRules(from: stateDir)
         self.recentLifecycleEvents = bus.readEvents(limit: 25)
-        self.watchFolderConfig = WatchFolderConfig(
-            enabled: false,
-            folderPath: stateDir.appendingPathComponent("Inbox", isDirectory: true).path
-        )
+        self.watchFolderConfig = WatchFolder.load(from: stateDir) ?? WatchFolderConfig(folderPath: "")
 
         let connStore = ProviderConnectionStore(stateDirectory: stateDir)
         self.connectionStore = connStore
@@ -495,6 +493,7 @@ final class FerroCaptureAppModel {
         self.oauthOrchestrator = orch
         self.uploadService = StorageUploadService(orchestrator: orch, stateDirectory: stateDir)
         refreshMacState()
+        startWatchFolder()
         guard isolatedVault == nil else { return }
         self.connectedProviders = orch.connectedProviderIds()
         self.pendingUploadsCount = uploadService.queuedCount()
@@ -1299,6 +1298,7 @@ final class FerroCaptureAppModel {
         _ = includeShadow // Window shadow preference applies to Smart Window captures.
         let captureSession = workspace.activeSession
         let sourceApp = "Display"
+        let sourceTitle = ""
         Task { @MainActor [weak self] in
             do {
                 // Stage A: Memory-first ScreenCaptureKit capture + single in-memory encode (zero temp files).
@@ -1343,7 +1343,7 @@ final class FerroCaptureAppModel {
                 let indexed = try await self.indexStill(finalized, in: vault, app: sourceApp,
                     session: captureSession, kind: .image)
                 self.presentQuickShelf(for: indexed.entry)
-                self.autoUploadIfEnabled(entry: indexed.entry)
+                self.captureFinished(indexed.entry, windowTitle: sourceTitle)
                 self.onTrayStateChanged?()
             } catch {
                 self?.statusNotice = error.localizedDescription
@@ -1447,7 +1447,9 @@ final class FerroCaptureAppModel {
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
         let excludedIDs = combinedExcludedWindowIDs()
         let captureSession = workspace.activeSession
-        let sourceApp = CaptureEngine.listWindows(limit: 100).first { $0.id == windowID }?.ownerName ?? "Window"
+        let sourceWindow = CaptureEngine.listWindows(limit: 100).first { $0.id == windowID }
+        let sourceApp = sourceWindow?.ownerName ?? "Window"
+        let sourceTitle = sourceWindow?.title ?? ""
         Task { @MainActor [weak self] in
             do {
                 try? await Task.sleep(for: .milliseconds(25))
@@ -1502,7 +1504,7 @@ final class FerroCaptureAppModel {
                 let indexed = try await self.indexStill(finalized, in: vault, app: sourceApp,
                     session: captureSession, kind: .image)
                 self.presentQuickShelf(for: indexed.entry)
-                self.autoUploadIfEnabled(entry: indexed.entry)
+                self.captureFinished(indexed.entry, windowTitle: sourceTitle)
                 self.onTrayStateChanged?()
             } catch {
                 self?.statusNotice = error.localizedDescription
@@ -1523,7 +1525,7 @@ final class FerroCaptureAppModel {
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
         let excludedIDs = combinedExcludedWindowIDs()
         let captureSession = workspace.activeSession
-        let sourceApp = Self.captureSource(for: rect)
+        let (sourceApp, sourceTitle) = Self.captureSource(for: rect)
         Task { @MainActor [weak self] in
             do {
                 // Allow overlay dismissal frame to clear before in-process ScreenCaptureKit capture.
@@ -1600,7 +1602,7 @@ final class FerroCaptureAppModel {
                     self.presentQuickShelf(for: indexed.entry)
                 }
                 if !runOcr {
-                    self.autoUploadIfEnabled(entry: indexed.entry)
+                    self.captureFinished(indexed.entry, windowTitle: sourceTitle)
                 }
                 self.onTrayStateChanged?()
             } catch {
@@ -1779,7 +1781,7 @@ final class FerroCaptureAppModel {
             isBusy: true
         )
         let captureSession = workspace.activeSession
-        let app = scrollTargetRect.map { Self.captureSource(for: $0) } ?? "Scrolling capture"
+        let (app, sourceTitle) = scrollTargetRect.map { Self.captureSource(for: $0) } ?? ("Scrolling capture", "")
         scrollSession = nil
         scrollTargetRect = nil
         Task { @MainActor [weak self] in
@@ -1829,7 +1831,7 @@ final class FerroCaptureAppModel {
                     height: stitched.height, fileExtension: "png", isFallback: false)
                 let indexed = try await self.indexStill(file, in: vault, app: app, session: captureSession, kind: .image)
                 self.presentQuickShelf(for: indexed.entry)
-                self.autoUploadIfEnabled(entry: indexed.entry)
+                self.captureFinished(indexed.entry, windowTitle: sourceTitle)
                 self.onTrayStateChanged?()
             } catch {
                 self?.overlays.dismissScrollingCaptureHud()
@@ -1894,7 +1896,7 @@ final class FerroCaptureAppModel {
         guard let vault else { return }
         lastCapturedRegionRect = rect
         let captureSession = workspace.activeSession
-        let sourceApp = Self.captureSource(for: rect)
+        let sourceApp = Self.captureSource(for: rect).app
         let preset: GifPreset = {
             if videoSizeTarget.contains("Slack") { return .slack }
             if videoSizeTarget.contains("Discord") { return .discord }
@@ -3073,11 +3075,13 @@ final class FerroCaptureAppModel {
             workspace.message = "The source changed. Review it before running a pipeline."
             return
         }
-        guard !pipe.steps.isEmpty else {
+        // A picture that exists already is the capture, so no step takes another one.
+        let steps = source == nil ? pipe.steps : pipe.stepsAfterCapture
+        guard !steps.isEmpty else {
             statusNotice = "Pipeline '\(pipe.name)' has no steps to run"
             return
         }
-        let hasCaptureStep = pipe.steps.contains { $0.lowercased().contains("capture") }
+        let hasCaptureStep = steps.contains { PipelineStepCatalog.kind(of: $0) == .capture }
         if hasCaptureStep {
             guard ensurePermissions(for: .pipelineCapture, actionTitle: "Pipeline: \(pipe.name)") else { return }
         }
@@ -3095,7 +3099,7 @@ final class FerroCaptureAppModel {
         Task { @MainActor [weak self] in
             guard let self, self.vault === vaultRef else { return }
             defer { if source != nil && self.vault === vaultRef { self.workspace.message = self.statusNotice } }
-            let total = pipe.steps.count
+            let total = steps.count
             let input = source ?? (hasCaptureStep ? nil : self.vaultEntries.first)
             var artifactURL: URL? = input?.filePath.map { URL(fileURLWithPath: $0) }
             var artifactWidth = input?.width ?? 0
@@ -3104,7 +3108,6 @@ final class FerroCaptureAppModel {
             var extractedText = input?.ocrText ?? ""
             var savedEntry = input
             var shareLink: String?
-            var completedSteps: [String] = []
 
             @MainActor func persistArtifact() throws -> VaultEntry {
                 guard let vault = vaultRef, self.vault === vault,
@@ -3130,10 +3133,10 @@ final class FerroCaptureAppModel {
                 return result
             }
 
-            for (idx, step) in pipe.steps.enumerated() {
+            for (idx, step) in steps.enumerated() {
                 guard self.vault === vaultRef else { return }
                 let lower = step.lowercased()
-                self.statusNotice = "[\(idx + 1)/\(total)] \(pipe.name): \(step)…"
+                self.statusNotice = "\(pipe.name), step \(idx + 1) of \(total): \(PipelineStepCatalog.plainName(step))…"
 
                 if lower.contains("capture") {
                     guard let vault = vaultRef else {
@@ -3185,7 +3188,6 @@ final class FerroCaptureAppModel {
                             extractedText = ""
                             savedEntry = nil
                             shareLink = nil
-                            completedSteps.append("capture(\(mode))")
                         } catch {
                             self.statusNotice = "Pipeline '\(pipe.name)' stopped at '\(step)': \(error.localizedDescription)"
                             return
@@ -3220,7 +3222,6 @@ final class FerroCaptureAppModel {
                             extractedText = ""
                             savedEntry = nil
                             shareLink = nil
-                            completedSteps.append("capture(region)")
                         } catch {
                             self.statusNotice = "Pipeline '\(pipe.name)' stopped at '\(step)': \(error.localizedDescription)"
                             return
@@ -3232,7 +3233,6 @@ final class FerroCaptureAppModel {
                         extractedText = try await Task.detached(priority: .userInitiated) {
                             try PiiScanner.scan(text: CaptureEngine.extractText(fromImageURL: url)).redactedText
                         }.value
-                        completedSteps.append("OCR")
                     } catch {
                         self.statusNotice = "Pipeline stopped. Could not read the selected image."
                         return
@@ -3254,7 +3254,6 @@ final class FerroCaptureAppModel {
                         if redact { extractedText = PiiScanner.scan(text: extractedText).redactedText }
                         savedEntry = nil
                         shareLink = nil
-                        completedSteps.append(redact ? "redact" : "frame")
                     } catch {
                         self.statusNotice = "Pipeline stopped at \(step). \(error.localizedDescription)"
                         return
@@ -3262,7 +3261,6 @@ final class FerroCaptureAppModel {
                 } else if lower.contains("save") || lower.contains("vault") {
                     do {
                         _ = try persistArtifact()
-                        completedSteps.append("Vault")
                     } catch {
                         self.statusNotice = "Pipeline stopped. Could not save the capture. \(error.localizedDescription)"
                         return
@@ -3273,9 +3271,9 @@ final class FerroCaptureAppModel {
                         let pb = NSPasteboard.general
                         pb.clearContents()
                         pb.setString(textToCopy, forType: .string)
-                        completedSteps.append("copyText")
                     } else {
-                        completedSteps.append("copyText(empty)")
+                        self.statusNotice = "\(pipe.name) stopped. The picture has no text to copy."
+                        return
                     }
                 } else if lower.contains("upload") {
                     guard let url = artifactURL, let vault = vaultRef else {
@@ -3302,7 +3300,6 @@ final class FerroCaptureAppModel {
                         savedEntry = try vault.updateDetails(id: entry.id, expectedRevision: entry.revision,
                             providerId: targetProvider, uploadStatus: result.receipt.status.rawValue, shareLink: shareLink ?? "")
                         self.refreshLibrary()
-                        completedSteps.append("upload")
                     } catch {
                         self.statusNotice = "Pipeline stopped during upload. \(error.localizedDescription)"
                         return
@@ -3312,13 +3309,13 @@ final class FerroCaptureAppModel {
                         let pb = NSPasteboard.general
                         pb.clearContents()
                         pb.setString(link, forType: .string)
-                        completedSteps.append("copyLink")
                     } else {
                         self.statusNotice = "Pipeline stopped. This destination did not return a share link."
                         return
                     }
                 } else {
-                    completedSteps.append(step)
+                    self.statusNotice = "\(pipe.name) stopped. FerroCapture does not know the step \(step)."
+                    return
                 }
             }
 
@@ -3326,7 +3323,7 @@ final class FerroCaptureAppModel {
                 do { _ = try persistArtifact() }
                 catch { self.statusNotice = "Pipeline stopped. \(error.localizedDescription)"; return }
             }
-            self.statusNotice = "Completed '\(pipe.name)' [\(completedSteps.joined(separator: " → "))]"
+            self.statusNotice = "Done: \(pipe.name)."
         }
     }
 
@@ -3337,7 +3334,7 @@ final class FerroCaptureAppModel {
         }
         let pipe = PipelineDefinition(
             id: "custom-\(nextNum)",
-            name: "Custom Chain \(nextNum)",
+            name: "Pipeline \(nextNum)",
             enabled: true,
             steps: ["Capture Window", "Auto-Redact Secrets", "Dark Frame 40px", "Save Local Vault"],
             shortcut: PipelineStore.nextAvailableShortcut(pipelines: pipelines, registry: hotkeys),
@@ -3739,62 +3736,124 @@ final class FerroCaptureAppModel {
         }
     }
 
-    func addAutoPipelineRule(name: String, appNameContains: String, windowTitlePattern: String, pipelineId: String) {
-        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanName.isEmpty else { return }
-        let rule = PipelineTriggerRule(
+    /// Adds a rule that runs a pipeline on matching pictures. It needs at least one condition.
+    func addAutoPipelineRule(appNameContains: String, windowTitleContains: String, pipelineId: String) {
+        let app = appNameContains.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = windowTitleContains.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !(app.isEmpty && title.isEmpty), pipelines.contains(where: { $0.id == pipelineId }) else { return }
+        autoPipelineRules.append(PipelineTriggerRule(
             id: "rule-\(UUID().uuidString.prefix(8))",
-            name: cleanName,
-            enabled: true,
+            name: app.isEmpty ? title : app,
             priority: 100 - autoPipelineRules.count,
-            appNameContains: appNameContains.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : appNameContains,
-            windowTitlePattern: windowTitlePattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : windowTitlePattern,
+            appNameContains: app.isEmpty ? nil : app,
+            windowTitleContains: title.isEmpty ? nil : title,
             pipelineId: pipelineId
-        )
-        autoPipelineRules.append(rule)
-        try? AutoPipelineRouter.saveRules(autoPipelineRules, to: URL(fileURLWithPath: localVaultPath))
-        statusNotice = "Added auto-trigger rule: \(cleanName)"
+        ))
+        saveRules()
+    }
+
+    private func saveRules() {
+        do { try AutoPipelineRouter.saveRules(autoPipelineRules, to: URL(fileURLWithPath: localVaultPath)) }
+        catch { statusNotice = "The rules could not be saved. \(error.localizedDescription)" }
+    }
+
+    /// Runs the first matching rule on a picture that was just taken. A rule replaces the general upload,
+    /// so that a pipeline that covers secrets is not followed by an upload of the original.
+    func captureFinished(_ entry: VaultEntry, windowTitle: String = "") {
+        let context = CaptureContext(appName: entry.appName, windowTitle: windowTitle)
+        if entry.mediaType == .image,
+           let pipeline = AutoPipelineRouter.pipeline(for: context, rules: autoPipelineRules, in: pipelines) {
+            runPipeline(pipeline, source: entry)
+        } else {
+            autoUploadIfEnabled(entry: entry)
+        }
+    }
+
+    /// Says where a pipeline uploads to, or why its upload cannot work.
+    func uploadNote(for pipeline: PipelineDefinition) -> (text: String, works: Bool)? {
+        guard pipeline.uploads else { return nil }
+        let id = PipelineStepCatalog.resolveDestinationProvider(for: pipeline, defaultProvider: defaultProvider)
+        let name = providers.first { $0.id == id }?.displayName ?? id.rawValue
+        if isProviderComingSoon(id) { return ("Stops at the upload, because \(name) is not available yet.", false) }
+        if !connectedProviders.contains(id) { return ("Stops at the upload until you connect \(name).", false) }
+        return ("Uploads to \(name).", true)
     }
 
     func toggleAutoPipelineRule(id: String) {
         guard let idx = autoPipelineRules.firstIndex(where: { $0.id == id }) else { return }
         autoPipelineRules[idx].enabled.toggle()
-        try? AutoPipelineRouter.saveRules(autoPipelineRules, to: URL(fileURLWithPath: localVaultPath))
+        saveRules()
     }
 
     func removeAutoPipelineRule(id: String) {
         autoPipelineRules.removeAll { $0.id == id }
-        try? AutoPipelineRouter.saveRules(autoPipelineRules, to: URL(fileURLWithPath: localVaultPath))
+        saveRules()
     }
 
-    func scanWatchFolderNow() {
-        guard let vault else { return }
-        let folder = watchFolderConfig.folderPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !folder.isEmpty else {
-            statusNotice = "Configure a watch folder path first"
-            return
+    /// Turns the watch folder on or off, and remembers the choice.
+    func setWatchFolder(path: String, on: Bool) {
+        let path = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        watchFolderConfig = WatchFolderConfig(enabled: on, folderPath: path)
+        do { try WatchFolder.save(watchFolderConfig, to: URL(fileURLWithPath: localVaultPath)) }
+        catch { watchFolderNote = "The choice could not be saved. \(error.localizedDescription)" }
+        startWatchFolder()
+    }
+
+    /// Adds the pictures that are in the folder now, without watching it.
+    func addWatchFolderPicturesOnce() {
+        guard let folder = watchFolder ?? makeWatchFolder() else { return }
+        watchFolder = folder
+        watchFolderNote = "Adding pictures…"
+        Task {
+            do { report(try await folder.addOnce(watchFolderConfig)) }
+            catch { watchFolderNote = (error as? WatchFolderProblem)?.message ?? error.localizedDescription }
         }
-        let stateDir = URL(fileURLWithPath: localVaultPath)
-        let cfg = WatchFolderConfig(
-            enabled: true,
-            folderPath: folder,
-            autoOcr: watchFolderConfig.autoOcr,
-            autoRedactPii: watchFolderConfig.autoRedactPii
-        )
-        let ingestor = WatchFolderIngestor(
-            config: cfg,
-            vault: vault,
-            eventBus: eventBus,
-            hooks: eventHooks,
-            stateDirectory: stateDir
-        )
-        watchFolderIngestor = ingestor
-        let report = ingestor.scanOnce()
-        watchFolderReport = report
-        vaultEntries = vault.allEntries()
+    }
+
+    func chooseWatchFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Choose folder"
+        if panel.runModal() == .OK, let url = panel.url { setWatchFolder(path: url.path, on: watchFolderConfig.enabled) }
+    }
+
+    private func makeWatchFolder() -> WatchFolder? {
+        vault.map { WatchFolder(vault: $0, eventBus: eventBus, stateDirectory: URL(fileURLWithPath: localVaultPath)) }
+    }
+
+    private func report(_ result: WatchIngestReport) {
+        let count = result.ingestedEntryIds.count
+        watchFolderNote = count == 0 ? "No new pictures." : count == 1 ? "Added 1 picture." : "Added \(count) pictures."
+        if !result.failedFiles.isEmpty { watchFolderNote += " \(result.failedFiles.count) could not be read." }
+        refreshLibrary()
         recentLifecycleEvents = eventBus.readEvents(limit: 25)
-        statusNotice = "Watch folder scanned: \(report.ingestedEntryIds.count) ingested, \(report.skippedDuplicateCount) skipped"
-        onTrayStateChanged?()
+    }
+
+    /// Follows the saved choice. `isWatchingFolder` says what really happens.
+    private func startWatchFolder() {
+        watchFolder?.turnOff()
+        isWatchingFolder = false
+        watchFolderNote = ""
+        guard watchFolderConfig.enabled, let folder = makeWatchFolder() else { return }
+        do {
+            try folder.turnOn(watchFolderConfig, onStopped: { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.watchFolder === folder else { return }
+                    self.isWatchingFolder = false
+                    self.watchFolderNote = "The folder was moved or deleted. Choose it again."
+                }
+            }, onReport: { [weak self] result in
+                Task { @MainActor in
+                    guard let self, self.watchFolder === folder else { return }
+                    self.report(result)
+                }
+            })
+            watchFolder = folder
+            isWatchingFolder = true
+        } catch {
+            watchFolderNote = (error as? WatchFolderProblem)?.message ?? error.localizedDescription
+        }
     }
 
     func reloadLifecycleEvents() {
@@ -4431,12 +4490,11 @@ final class FerroCaptureAppModel {
         workspace = VaultWorkspace()
         vault = newVault
         localVaultPath = url.path
-        watchFolderIngestor = nil
-        watchFolderReport = nil
-        watchFolderConfig = WatchFolderConfig(enabled: false, folderPath: url.appendingPathComponent("Inbox").path)
+        watchFolderConfig = WatchFolder.load(from: url) ?? WatchFolderConfig(folderPath: "")
         eventBus = CaptureEventBus(stateDirectory: url)
         recentLifecycleEvents = eventBus.readEvents(limit: 25)
         autoPipelineRules = AutoPipelineRouter.loadRules(from: url)
+        startWatchFolder()
         connectionStore = ProviderConnectionStore(stateDirectory: url)
         oauthOrchestrator = OAuthPkceOrchestrator(secretStore: secretStore, connectionStore: connectionStore)
         uploadService = StorageUploadService(orchestrator: oauthOrchestrator, stateDirectory: url)

@@ -7,6 +7,8 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Added
 
+- On macOS, a rule can run a pipeline on each picture from a certain app or window. You choose the pipeline, and the screen says where it uploads to. Rules from earlier versions never ran, so they start turned off.
+- On macOS, FerroCapture can collect the pictures in a folder, and each new one that arrives. It remembers your choice.
 - The develop build of this product can start with a copy of your data.
 - Fixed: video export no longer crashes on macOS 15 when the app is built with Xcode 26.3.
 - Select captures in order, inspect their text, edit titles, notes and sessions, protect keepers and prepare a redacted Markdown brief on macOS, Linux and Windows.
@@ -17,6 +19,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Changed
 
+- On macOS, the Pipelines screen describes each pipeline in one sentence. The controls for its steps appear when you choose **Edit**.
 - On macOS, the Capture screen groups its buttons into pictures, video and tools, and says in plain words what each one does. The options for recordings sit below the video buttons, and your latest captures sit beside them.
 - On macOS, `settings-set` refuses `launchAtLogin` and `hideDesktopIcons`. macOS keeps both, so the command used to report success without changing anything.
 - Cards on macOS have slightly rounder corners in the default theme, to match the shared corner scale.
@@ -30,6 +33,8 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Fixed
 
+- On macOS, the watch folder switch shows whether the folder is really watched. It used to have no effect.
+- On macOS, a pipeline stops at a step it does not know, or when there is no text to copy. It used to report success. A pipeline that runs on an existing picture no longer takes a second one.
 - On macOS, **Launch at login** and **Hide desktop icons** show what macOS really does. Both used to show On in a new installation, although neither was.
 - On macOS, replay shows Off until you turn it on. The app used to say that it kept the last 60 seconds while it kept nothing. Replay also continues after a recording, shows Off when macOS stops it, and forgets what it kept when you turn it off.
 - On macOS, screen recordings are no longer called 4K. They are 1920 × 1080.

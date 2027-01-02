@@ -722,6 +722,10 @@ public struct PipelineDefinition: Codable, Sendable, Identifiable, Equatable {
         self.destinationProviderId = destinationProviderId
     }
 
+    public var uploads: Bool { steps.contains { PipelineStepCatalog.kind(of: $0) == .upload } }
+    /// The steps for a picture that exists already, so without taking another one.
+    public var stepsAfterCapture: [String] { steps.filter { PipelineStepCatalog.kind(of: $0) != .capture } }
+
     public static let defaultPipelines: [PipelineDefinition] = [
         PipelineDefinition(
             id: "share-safe-capture",
