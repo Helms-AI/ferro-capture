@@ -29,7 +29,7 @@ struct VaultNameSheet: View {
                     dismiss()
                 }.disabled(value.isEmpty || occupied)
             }
-        }.padding(24).frame(width: 410).foregroundStyle(theme.textPrimary).background(theme.surface)
+        }.padding(theme.spaceXl).frame(width: 410).foregroundStyle(theme.textPrimary).background(theme.surface)
     }
 }
 
@@ -80,12 +80,12 @@ struct VaultMetadataSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
             Text("Organize \(sources.count == 1 ? "capture" : "\(sources.count) captures")").font(theme.displayFont(16))
             if sources.count == 1 {
                 TextField("Title", text: $title, prompt: Text("Display title"))
                 Text("Notes")
-                TextEditor(text: $notes).frame(height: 76).border(theme.borderSubtle)
+                TextEditor(text: $notes).scrollContentBackground(.hidden).frame(height: 76).ferroField()
             } else { Text("Add tags or assign a shared session. Blank fields keep existing values.").foregroundStyle(theme.textSecondary) }
             TextField("Session", text: $session, prompt: Text("Session name"))
             HStack {
@@ -111,7 +111,7 @@ struct VaultMetadataSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 FerroActionButton(title: "Save changes", height: 30, isPrimary: true, action: save)
             }
-        }.padding(24).frame(width: 440).foregroundStyle(theme.textPrimary).background(theme.surface)
+        }.padding(theme.spaceXl).frame(width: 440).foregroundStyle(theme.textPrimary).background(theme.surface)
     }
 }
 
@@ -122,7 +122,7 @@ struct VaultCleanup: View {
     @State private var confirm: VaultEntry?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
             HStack {
                 Text("Review cleanup").font(theme.displayFont(17))
                 Spacer()
@@ -131,8 +131,8 @@ struct VaultCleanup: View {
             Text("Compare before removing a copy. Kept, tagged and linked items are protected.")
                 .foregroundStyle(theme.textSecondary)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    Text("Similar captures").font(.headline)
+                LazyVStack(alignment: .leading, spacing: theme.spaceMd) {
+                    Text("Similar captures").font(theme.sansFont(13, weight: .bold))
                     if model.duplicateClusters.isEmpty { Text("No similar captures found.").foregroundStyle(theme.textSecondary) }
                     ForEach(model.duplicateClusters) { cluster in
                         let items = model.vaultEntries.filter { cluster.memberIds.contains($0.id) }
@@ -142,9 +142,9 @@ struct VaultCleanup: View {
                             Button("Review together") { model.showInVault(items); dismiss() }
                         }
                         ForEach(items) { entry in candidate(entry) }
-                        Divider()
+                        FerroDivider(betweenRows: true)
                     }
-                    Text("Retention").font(.headline)
+                    Text("Retention").font(theme.sansFont(13, weight: .bold))
                     if let plan = model.retentionPlan {
                         Text("Uploaded captures over 30 days old · \(CaptureEngine.formatByteCount(Int(plan.reclaimableBytes))) eligible")
                             .foregroundStyle(theme.textSecondary)
@@ -173,9 +173,9 @@ struct VaultCleanup: View {
     }
 
     private func candidate(_ entry: VaultEntry) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: theme.spaceMd) {
             VaultCleanupPreview(entry: entry)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: theme.spaceXs) {
                 Text(entry.title).lineLimit(1).truncationMode(.middle)
                 Text("\(entry.vaultDate.formatted()) · \(CaptureEngine.formatByteCount(entry.byteCount))")
                     .foregroundStyle(theme.textSecondary).font(.caption)
@@ -229,11 +229,11 @@ struct VaultDraftsSheet: View {
                     description: Text("Save a draft in Ask AI to return to its sources."))
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: theme.spaceMd) {
                         ForEach(drafts) { draft in
                             let current = (try? VaultBrief.resolve(sources: draft.sources, in: model.vaultEntries)) != nil
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(draft.savedAt.formatted()).font(.headline)
+                            VStack(alignment: .leading, spacing: theme.spaceSm) {
+                                Text(draft.savedAt.formatted()).font(theme.sansFont(13, weight: .bold))
                                 Text(draft.markdown).lineLimit(4).textSelection(.enabled)
                                 if !current { Text("A source changed or was removed.").foregroundStyle(theme.warning) }
                                 HStack {
@@ -245,7 +245,7 @@ struct VaultDraftsSheet: View {
                                     Button("Move to Trash…", role: .destructive) { pending = draft }
                                 }
                             }
-                            Divider()
+                            FerroDivider(betweenRows: true)
                         }
                     }
                 }

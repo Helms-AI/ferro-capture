@@ -50,7 +50,7 @@ struct MacPermissionsPanelContent: View {
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
                     Text("Capture & recording stay locked until required permissions are granted.")
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textMuted)
                         .lineLimit(1)
                 }
@@ -73,7 +73,7 @@ struct MacPermissionsPanelContent: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(theme.warning)
                     Text(ctx.decision.message)
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
@@ -83,10 +83,10 @@ struct MacPermissionsPanelContent: View {
                         }
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, theme.spaceMd)
                 .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.warning.opacity(0.10)))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.warning.opacity(0.35), lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.warningSoft))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.warning, lineWidth: 1))
             }
 
             // Full-chip Drag-and-Drop Setup Card
@@ -103,7 +103,7 @@ struct MacPermissionsPanelContent: View {
                 )
                 .frame(height: 64)
 
-                HStack(spacing: 8) {
+                HStack(spacing: theme.spaceSm) {
                     if !model.isScreenRecordingGranted && !model.showRelaunchPrompt {
                         FerroActionButton(title: "Open Screen Recording", height: 28, isPrimary: true) {
                             model.openMacPermissionSettings(.screenRecording)
@@ -178,7 +178,7 @@ struct MacPermissionsPanelContent: View {
                         ? "Ad-hoc dev build · if toggled On in System Settings, click Reset Entry, re-enable, then Relaunch."
                         : model.codeSigningInfo.summary
                 )
-                    .font(.system(size: 11.5))
+                    .font(theme.sansFont(11.5))
                     .foregroundStyle(theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
@@ -220,13 +220,13 @@ struct MacPermissionsPanelContent: View {
             }
         }()
 
-        return HStack(spacing: 12) {
+        return HStack(spacing: theme.spaceMd) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(perm.title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(theme.sansFont(12.5, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
                 Text(perm.purpose)
-                    .font(.system(size: 11))
+                    .font(theme.sansFont(11))
                     .foregroundStyle(theme.textMuted)
                     .lineLimit(1)
             }
@@ -257,7 +257,7 @@ struct MacPermissionsPanelContent: View {
         .padding(.vertical, 9)
         .overlay(alignment: .top) {
             if perm.kind != MacPermissionKind.allCases.first {
-                Rectangle().fill(theme.borderSubtle).frame(height: 1)
+                Rectangle().fill(theme.borderRow).frame(height: 1)
             }
         }
     }

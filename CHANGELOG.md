@@ -11,9 +11,12 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - On macOS, browse in list or grid view, save drafts with their sources, save filters, compare chosen screenshots, search timestamped recording captions and review cleanup candidates. Open a saved capture from the Quick Shelf or ask AI about it directly.
 - Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.
 - **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
+- **Installed themes change more than colors on macOS** — A theme now sets corners, spacing, motion, body and code fonts, status fills, focus rings and terminal colors. A theme with square corners makes buttons, fields and cards square. Spacing stops at twice the default so that content fits the window. Annotations and captured media keep their own look.
 
 ### Changed
 
+- Cards on macOS have slightly rounder corners in the default theme, to match the shared corner scale.
+- On macOS, the capture cards and the Studio options scroll when the window is short. The capture controls and export buttons stay in view.
 - FerroCapture builds and releases with `ferro-kit`, like every other Ferro product. Built programs are no longer committed.
 - A preview runs beside the normal app, with its own captures, settings and saved sign-ins.
 - The plugin includes a program for Linux on ARM.
@@ -28,6 +31,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - The command line and agents follow the Vault folder chosen in Settings on macOS, including its permissions.
 - On Linux, cleanup skips captures linked from other folders. One linked capture used to stop the whole cleanup.
 - The macOS app shows each theme's own fonts. It read the theme's list of fonts as the name of one font, so the wordmark and headings used a fallback font.
+- On macOS, the region capture help text is readable in light themes. Click ripples stay visible when animation is off.
 
 ## [0.6.0] - 2027-01-01
 

@@ -51,6 +51,8 @@ struct UiThemeStyle: Sendable, Equatable {
     let rail: Color
     let surface: Color
     let elevated: Color
+    /// Between rows of one list. Use `borderSubtle` between sections.
+    let borderRow: Color
     let borderSubtle: Color
     let borderStrong: Color
     let textPrimary: Color
@@ -58,23 +60,48 @@ struct UiThemeStyle: Sendable, Equatable {
     let textMuted: Color
     let accent: Color
     let accentFg: Color
+    let accentSoft: Color
+    let focusRing: Color
     let success: Color
+    let successSoft: Color
     let warning: Color
+    let warningSoft: Color
     let danger: Color
+    let dangerSoft: Color
+    let info: Color
+    let infoSoft: Color
+    let systemAudioTrack: Color
+    let microphoneTrack: Color
+    let terminalBg: Color
+    let terminalFg: Color
+    let terminalMuted: Color
+    let terminalBlue: Color
     let radiusSm: CGFloat
     let buttonRadius: CGFloat
     let inputRadius: CGFloat
     let badgeRadius: CGFloat
+    let spaceXs: CGFloat
     let spaceSm: CGFloat
     let spaceMd: CGFloat
+    let spaceLg: CGFloat
+    let spaceXl: CGFloat
+    private let sansFamily: String?
     private let displayFamily: String?
     private let monoFamily: String?
     let fastAnimation: Animation?
     let mediumAnimation: Animation?
     let slowAnimation: Animation?
+    /// For AppKit animations. Zero means no animation.
+    let mediumSeconds: Double
+    let slowSeconds: Double
 
-    // The shared contract supplies one general corner radius plus control-specific radii.
-    var radiusMd: CGFloat { radiusSm }
+    // The theme engine's own scale: larger corners are multiples of the small one.
+    var radiusMd: CGFloat { radiusSm * 2 }
+    var radiusLg: CGFloat { radiusSm * 3 }
+    /// Marks smaller than a control, such as slider tracks and color samples.
+    var radiusXs: CGFloat { min(2, radiusSm) }
+    /// A segment inside a control with the small corner.
+    var radiusInner: CGFloat { max(0, radiusSm - 1) }
 
     init(from snapshot: FerroThemeSnapshot?) {
         // Native semantic colors keep unconfigured SwiftUI environments usable.
@@ -89,6 +116,7 @@ struct UiThemeStyle: Sendable, Equatable {
         rail = color(\.bgRail, Color(nsColor: .underPageBackgroundColor))
         surface = color(\.bgSurface, Color(nsColor: .controlBackgroundColor))
         elevated = color(\.bgElevated, Color(nsColor: .textBackgroundColor))
+        borderRow = color(\.borderRow, Color(nsColor: .separatorColor))
         borderSubtle = color(\.borderSubtle, Color(nsColor: .separatorColor))
         borderStrong = color(\.borderStrong, Color(nsColor: .gridColor))
         textPrimary = color(\.textPrimary, .primary)
@@ -96,15 +124,37 @@ struct UiThemeStyle: Sendable, Equatable {
         textMuted = color(\.textMuted, .secondary)
         accent = color(\.accent, .accentColor)
         accentFg = color(\.accentFg, Color(nsColor: .selectedMenuItemTextColor))
+        accentSoft = color(\.accentSoft, .accentColor.opacity(0.14))
+        focusRing = color(\.focusRing, Color(nsColor: .keyboardFocusIndicatorColor))
         success = color(\.success, .green)
+        successSoft = color(\.successSoft, .green.opacity(0.14))
         warning = color(\.warning, .orange)
+        warningSoft = color(\.warningSoft, .orange.opacity(0.14))
         danger = color(\.danger, .red)
+        dangerSoft = color(\.dangerSoft, .red.opacity(0.14))
+        info = color(\.info, .blue)
+        infoSoft = color(\.infoSoft, .blue.opacity(0.14))
+        // The first series is often the accent, which marks the playhead.
+        systemAudioTrack = color(\.chartSeries2, .blue)
+        microphoneTrack = color(\.chartSeries3, .green)
+        terminalBg = color(\.terminalBg, Color(nsColor: .textBackgroundColor))
+        terminalFg = color(\.terminalFg, .primary)
+        terminalMuted = color(\.terminalAnsiMuted, .secondary)
+        terminalBlue = color(\.terminalAnsiBlue, .blue)
         radiusSm = CGFloat(tokens?.radiusSm ?? 4)
         buttonRadius = CGFloat(tokens?.atomButtonRadiusPx ?? 4)
         inputRadius = CGFloat(tokens?.atomInputRadiusPx ?? 4)
         badgeRadius = CGFloat(tokens?.atomBadgeRadiusPx ?? 4)
-        spaceSm = CGFloat(tokens?.spaceSm ?? 8)
-        spaceMd = CGFloat(tokens?.spaceMd ?? 12)
+        // Themes may ask for up to 128 points. Twice the default is the most these windows can hold.
+        func space(_ value: Int?, default step: CGFloat) -> CGFloat {
+            value.map { min(CGFloat($0), step * 2) } ?? step
+        }
+        spaceXs = space(tokens?.spaceXs, default: 4)
+        spaceSm = space(tokens?.spaceSm, default: 8)
+        spaceMd = space(tokens?.spaceMd, default: 12)
+        spaceLg = space(tokens?.spaceLg, default: 16)
+        spaceXl = space(tokens?.spaceXl, default: 24)
+        sansFamily = tokens.flatMap { FontList.family(in: $0.fontSans) }
         displayFamily = tokens.flatMap { FontList.family(in: $0.fontDisplay) }
         monoFamily = tokens.flatMap { FontList.family(in: $0.fontMono) }
         func duration(_ milliseconds: Int?) -> Double? {
@@ -114,7 +164,16 @@ struct UiThemeStyle: Sendable, Equatable {
         fastAnimation = duration(tokens?.durFastMs).map { .easeOut(duration: $0) }
         mediumAnimation = duration(tokens?.durMedMs).map { .easeInOut(duration: $0) }
         slowAnimation = duration(tokens?.durSlowMs).map { .easeOut(duration: $0) }
+        mediumSeconds = duration(tokens?.durMedMs) ?? 0
+        slowSeconds = duration(tokens?.durSlowMs) ?? 0
     }
+
+    func sansFont(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        sansFamily.map { .custom($0, size: size).weight(weight) } ?? .system(size: size, weight: weight)
+    }
+
+    /// Text that sets no font of its own. Nil leaves native controls at their own size.
+    var inheritedFont: Font? { sansFamily.map { .custom($0, size: 13) } }
 
     func displayFont(_ size: CGFloat) -> Font {
         displayFamily.map { .custom($0, size: size) } ?? .system(size: size, weight: .bold)
@@ -122,6 +181,21 @@ struct UiThemeStyle: Sendable, Equatable {
 
     func monoFont(_ size: CGFloat) -> Font {
         monoFamily.map { .custom($0, size: size) } ?? .system(size: size, design: .monospaced)
+    }
+
+    func appKitSansFont(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        sansFamily.flatMap { Self.appKitFont($0, size: size, weight: weight) } ?? .systemFont(ofSize: size, weight: weight)
+    }
+
+    func appKitMonoFont(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        monoFamily.flatMap { Self.appKitFont($0, size: size, weight: weight) }
+            ?? .monospacedSystemFont(ofSize: size, weight: weight)
+    }
+
+    private static func appKitFont(_ name: String, size: CGFloat, weight: NSFont.Weight) -> NSFont? {
+        let family = NSFont(name: name, size: size)?.familyName ?? name
+        let traits: [NSFontDescriptor.TraitKey: CGFloat] = [.weight: weight.rawValue]
+        return NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: family, .traits: traits]), size: size)
     }
 }
 
@@ -146,6 +220,39 @@ extension EnvironmentValues {
         get { self[UiThemeKey.self] }
         set { self[UiThemeKey.self] = newValue }
     }
+}
+
+extension View {
+    /// Sets the theme and its body font. Use once at the root of each window, panel and sheet.
+    func captureTheme(_ theme: UiThemeStyle) -> some View {
+        environment(\.uiTheme, theme).font(theme.inheritedFont)
+    }
+
+    /// The fill, border and focus ring of a text field.
+    func ferroField() -> some View { modifier(FerroFieldChrome()) }
+}
+
+private struct FerroFieldChrome: ViewModifier {
+    @Environment(\.uiTheme) private var theme
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focused($isFocused)
+            .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(theme.canvas))
+            .overlay(
+                RoundedRectangle(cornerRadius: theme.inputRadius)
+                    .strokeBorder(isFocused ? theme.focusRing : theme.borderSubtle, lineWidth: isFocused ? 1.5 : 1)
+            )
+    }
+}
+
+/// A themed divider. It follows the direction of its stack, like `Divider`.
+struct FerroDivider: View {
+    @Environment(\.uiTheme) private var theme
+    var betweenRows = false
+
+    var body: some View { Divider().overlay(betweenRows ? theme.borderRow : theme.borderSubtle) }
 }
 
 // MARK: - Lightweight Custom Themed Primitives (Zero Native OS Clash)
@@ -181,7 +288,7 @@ struct FerroStatusLabel: View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 7, height: 7)
             Text(text)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(theme.sansFont(11.5, weight: .medium))
                 .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
         }
@@ -222,12 +329,12 @@ struct FerroSlider: View {
             let thumbX = width * frac
 
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: theme.radiusXs)
                     .fill(theme.elevated)
-                    .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusXs).strokeBorder(theme.borderSubtle, lineWidth: 1))
                     .frame(height: 4)
 
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: theme.radiusXs)
                     .fill(theme.accent)
                     .frame(width: max(0, thumbX), height: 4)
 
@@ -268,7 +375,7 @@ struct FerroDropdown<Option: Hashable>: View {
         } label: {
             HStack(spacing: 8) {
                 Text(displayText)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(theme.sansFont(12, weight: .regular))
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
                 if fullWidth {
@@ -305,7 +412,7 @@ struct FerroDropdown<Option: Hashable>: View {
                     } label: {
                         HStack(spacing: 8) {
                             Text(label(option))
-                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                .font(theme.sansFont(12, weight: selected ? .semibold : .regular))
                                 .foregroundStyle(selected ? theme.textPrimary : theme.textSecondary)
                                 .lineLimit(1)
                             Spacer(minLength: 10)
@@ -348,9 +455,10 @@ struct FerroActionButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: isPrimary ? .semibold : .medium))
+                .font(theme.sansFont(12, weight: isPrimary ? .semibold : .medium))
                 .foregroundStyle(isPrimary ? theme.accentFg : theme.textPrimary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .padding(.horizontal, horizontalPadding)
                 .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height, maxHeight: height)
                 .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(isPrimary ? theme.accent : theme.surface))

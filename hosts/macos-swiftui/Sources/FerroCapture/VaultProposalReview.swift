@@ -17,10 +17,10 @@ struct VaultProposalReview: View {
                 FerroActionButton(title: "Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Text("Approving a change ends agent access to this selection and clears the other suggestions.")
-                .font(.callout).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-            Divider()
+                .font(theme.sansFont(12)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            FerroDivider()
             if proposals.isEmpty {
-                VStack(spacing: 8) {
+                VStack(spacing: theme.spaceSm) {
                     Image(systemName: "tray").font(.title2)
                     Text(message.isEmpty ? "No suggestions to review" : message)
                         .multilineTextAlignment(.center)
@@ -29,16 +29,16 @@ struct VaultProposalReview: View {
                 .foregroundStyle(theme.textSecondary)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: theme.spaceMd) {
                         ForEach(proposals) { change in
                             if let entry = model.vaultEntries.first(where: { $0.id == change.source.id }) {
                                 suggestion(change, entry: entry)
-                                Divider()
+                                FerroDivider(betweenRows: true)
                             }
                         }
                     }
                 }
-                if !message.isEmpty { Text(message).font(.callout).foregroundStyle(theme.textSecondary) }
+                if !message.isEmpty { Text(message).font(theme.sansFont(12)).foregroundStyle(theme.textSecondary) }
             }
         }
         .foregroundStyle(theme.textPrimary)
@@ -61,9 +61,9 @@ struct VaultProposalReview: View {
 
     private func suggestion(_ change: VaultProposal, entry: VaultEntry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: entry.friendlyTitle).font(.headline).textSelection(.enabled)
+            Text(verbatim: entry.friendlyTitle).font(theme.sansFont(13, weight: .bold)).textSelection(.enabled)
             Text(entry.vaultDate.formatted(date: .abbreviated, time: .standard))
-                .font(.caption).foregroundStyle(theme.textSecondary)
+                .font(theme.sansFont(10)).foregroundStyle(theme.textSecondary)
             if change.action == .addTags {
                 Text(verbatim: change.tags.joined(separator: " · ")).textSelection(.enabled)
             } else {

@@ -8,26 +8,24 @@ struct CaptureHubScreen: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroCaptureAppModel
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-    ]
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: theme.spaceMd), count: 3)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: theme.spaceMd) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Capture Modes")
                         .font(theme.displayFont(15))
                         .foregroundStyle(theme.textPrimary)
                     Text("Launch any still, scrolling, video, or developer precision tool locally.")
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textMuted)
                 }
                 Spacer(minLength: 12)
                 if !model.isScreenRecordingGranted {
-                    HStack(spacing: 8) {
+                    HStack(spacing: theme.spaceSm) {
                         FerroStatusLabel(
                             text: "Screen Recording needed",
                             color: theme.warning
@@ -44,75 +42,76 @@ struct CaptureHubScreen: View {
                 }
             }
 
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(CaptureMode.allCases) { mode in
-                    let isLocked = !model.isScreenRecordingGranted && mode != .video4k
-                    let isRecordingCard = mode == .video4k && model.isRecording
-                    Button { handleModeTap(mode) } label: {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Image(systemName: isRecordingCard ? "stop.circle.fill" : symbolForMode(mode))
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle((mode == .region || isRecordingCard) ? theme.accent : theme.textPrimary)
-                                    .frame(width: 34, height: 34)
-                                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill((mode == .region || isRecordingCard) ? theme.accent.opacity(0.14) : theme.elevated))
-                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder((mode == .region || isRecordingCard) ? theme.accent : theme.borderSubtle, lineWidth: 1))
-                                Spacer()
-                                FerroCategoryTag(label: isRecordingCard ? "Live" : mode.categoryTag)
-                            }
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(mode.title)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(theme.textPrimary)
-                                Text(mode.detail)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(theme.textSecondary)
-                                    .multilineTextAlignment(.leading)
-                                    .lineLimit(2)
-                            }
-                            Spacer(minLength: 4)
-                            HStack(spacing: 5) {
-                                if isLocked {
-                                    Image(systemName: "lock.fill")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(theme.warning)
+            // The cards scroll when a theme's spacing makes them taller than the window.
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: theme.spaceMd) {
+                    ForEach(CaptureMode.allCases) { mode in
+                        let isLocked = !model.isScreenRecordingGranted && mode != .video4k
+                        let isRecordingCard = mode == .video4k && model.isRecording
+                        Button { handleModeTap(mode) } label: {
+                            VStack(alignment: .leading, spacing: theme.spaceMd) {
+                                HStack {
+                                    Image(systemName: isRecordingCard ? "stop.circle.fill" : symbolForMode(mode))
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle((mode == .region || isRecordingCard) ? theme.accent : theme.textPrimary)
+                                        .frame(width: 34, height: 34)
+                                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill((mode == .region || isRecordingCard) ? theme.accentSoft : theme.elevated))
+                                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder((mode == .region || isRecordingCard) ? theme.accent : theme.borderSubtle, lineWidth: 1))
+                                    Spacer()
+                                    FerroCategoryTag(label: isRecordingCard ? "Live" : mode.categoryTag)
                                 }
-                                if isRecordingCard {
-                                    Text("Recording · Click to Stop")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(theme.accent)
-                                } else {
-                                    let sc = model.hotkeys.shortcut(for: mode.hotkeyAction)
-                                    Text(sc.isEmpty ? "Not set" : sc)
-                                        .font(.system(size: 11.5, weight: .medium))
+                                VStack(alignment: .leading, spacing: theme.spaceXs) {
+                                    Text(mode.title)
+                                        .font(theme.sansFont(14, weight: .semibold))
+                                        .foregroundStyle(theme.textPrimary)
+                                    Text(mode.detail)
+                                        .font(theme.sansFont(12))
+                                        .foregroundStyle(theme.textSecondary)
+                                        .multilineTextAlignment(.leading)
+                                        .lineLimit(2)
+                                }
+                                Spacer(minLength: 4)
+                                HStack(spacing: 5) {
+                                    if isLocked {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(theme.warning)
+                                    }
+                                    if isRecordingCard {
+                                        Text("Recording · Click to Stop")
+                                            .font(theme.sansFont(11.5, weight: .semibold))
+                                            .foregroundStyle(theme.accent)
+                                    } else {
+                                        let sc = model.hotkeys.shortcut(for: mode.hotkeyAction)
+                                        Text(sc.isEmpty ? "Not set" : sc)
+                                            .font(theme.sansFont(11.5, weight: .medium))
+                                            .foregroundStyle(theme.textMuted)
+                                    }
+                                    Spacer()
+                                    Text(mode.formatHint)
+                                        .font(theme.monoFont(11))
                                         .foregroundStyle(theme.textMuted)
                                 }
-                                Spacer()
-                                Text(mode.formatHint)
-                                    .font(theme.monoFont(11))
-                                    .foregroundStyle(theme.textMuted)
+                                .padding(.top, 8)
+                                .overlay(alignment: .top) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
                             }
-                            .padding(.top, 8)
-                            .overlay(alignment: .top) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+                            .padding(theme.spaceLg)
+                            .frame(maxWidth: .infinity, minHeight: 152, alignment: .topLeading)
+                            .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(isRecordingCard ? theme.accent : theme.borderSubtle, lineWidth: 1))
+                            .opacity(isLocked ? 0.76 : 1.0)
+                            .contentShape(Rectangle())
                         }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, minHeight: 152, alignment: .topLeading)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(isRecordingCard ? theme.accent : theme.borderSubtle, lineWidth: 1))
-                        .opacity(isLocked ? 0.76 : 1.0)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
-
-            Spacer(minLength: 0)
 
             // Docked Hardware Readiness Bar
             HStack(spacing: 12) {
                 HStack(spacing: 6) {
                     Text("System Audio")
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textPrimary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -120,7 +119,7 @@ struct CaptureHubScreen: View {
                 }
                 HStack(spacing: 6) {
                     Text("Microphone")
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textPrimary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -128,7 +127,7 @@ struct CaptureHubScreen: View {
                 }
                 HStack(spacing: 6) {
                     Text("Webcam")
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -145,7 +144,7 @@ struct CaptureHubScreen: View {
                 }
                 HStack(spacing: 6) {
                     Text("Replay")
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -162,7 +161,7 @@ struct CaptureHubScreen: View {
                 }
                 HStack(spacing: 6) {
                     Text("Countdown")
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -176,7 +175,7 @@ struct CaptureHubScreen: View {
                 }
                 HStack(spacing: 6) {
                     Text("Window Lock")
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -198,7 +197,7 @@ struct CaptureHubScreen: View {
                 Spacer(minLength: 8)
                 HStack(spacing: 6) {
                     Text("Hide desktop icons")
-                        .font(.system(size: 12))
+                        .font(theme.sansFont(12))
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -207,10 +206,12 @@ struct CaptureHubScreen: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
-            .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
         }
-        .padding(24)
+        // The hardware bar needs this width in the smallest window.
+        .padding(.horizontal, 24)
+        .padding(.vertical, theme.spaceXl)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -307,19 +308,19 @@ struct VaultResultCell: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 if entry.isKept { Image(systemName: "bookmark.fill").accessibilityLabel("Kept") }
-                Text(entry.friendlyTitle).font(.system(size: 13, weight: .semibold))
+                Text(entry.friendlyTitle).font(theme.sansFont(13, weight: .semibold))
                     .lineLimit(1).truncationMode(.middle)
             }
-            Text(detail).font(.system(size: 11.5)).foregroundStyle(theme.textSecondary)
+            Text(detail).font(theme.sansFont(11.5)).foregroundStyle(theme.textSecondary)
                 .lineLimit(1).truncationMode(.middle)
             if available == false {
-                Text("File unavailable").font(.caption).foregroundStyle(theme.warning)
+                Text("File unavailable").font(theme.sansFont(10)).foregroundStyle(theme.warning)
             } else if state.processing.contains(entry.id) {
-                Text("Reading text…").font(.caption).foregroundStyle(theme.textSecondary)
+                Text("Reading text…").font(theme.sansFont(10)).foregroundStyle(theme.textSecondary)
             } else if !hit.reason.isEmpty {
-                Text(hit.reason).font(.system(size: 12)).foregroundStyle(theme.textSecondary).lineLimit(1).help(hit.reason)
+                Text(hit.reason).font(theme.sansFont(12)).foregroundStyle(theme.textSecondary).lineLimit(1).help(hit.reason)
             } else if let name = entry.sessionName {
-                Text(name).font(.caption).foregroundStyle(theme.textSecondary).lineLimit(1).truncationMode(.middle)
+                Text(name).font(theme.sansFont(10)).foregroundStyle(theme.textSecondary).lineLimit(1).truncationMode(.middle)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -338,7 +339,7 @@ struct VaultResultCell: View {
                     HStack { selection; labels }
                 }
             } else {
-                HStack(spacing: 12) { selection; thumbnail; labels }
+                HStack(spacing: theme.spaceMd) { selection; thumbnail; labels }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -383,14 +384,14 @@ struct PipelinesScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: theme.spaceLg) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Post-Capture Pipelines")
                             .font(theme.displayFont(15))
                             .foregroundStyle(theme.textPrimary)
                         Text("Composable rule chains runnable from hotkeys, tray menu, CLI, or MCP.")
-                            .font(.system(size: 12))
+                            .font(theme.sansFont(12))
                             .foregroundStyle(theme.textMuted)
                     }
                     Spacer()
@@ -406,7 +407,7 @@ struct PipelinesScreen: View {
                             .font(theme.displayFont(15))
                             .foregroundStyle(theme.textPrimary)
                         Text("Create a pipeline to chain capture, OCR, secret redaction, local save, and upload actions.")
-                            .font(.system(size: 12))
+                            .font(theme.sansFont(12))
                             .foregroundStyle(theme.textSecondary)
                     }
                     .frame(maxWidth: .infinity)
@@ -423,36 +424,33 @@ struct PipelinesScreen: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Auto-Triggers (App / Window)")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(theme.sansFont(13.5, weight: .semibold))
                             .foregroundStyle(theme.textPrimary)
                         Spacer()
                         FerroCategoryTag(label: "\(model.autoPipelineRules.count) rules")
                     }
-                    HStack(spacing: 8) {
+                    HStack(spacing: theme.spaceSm) {
                         TextField("Rule name…", text: $newRuleName)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
+                            .font(theme.sansFont(12))
                             .foregroundStyle(theme.textPrimary)
                             .padding(.horizontal, 8)
                             .frame(height: 28)
-                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                            .ferroField()
                         TextField("App name…", text: $newRuleApp)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
+                            .font(theme.sansFont(12))
                             .foregroundStyle(theme.textPrimary)
                             .padding(.horizontal, 8)
                             .frame(width: 140, height: 28)
-                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                            .ferroField()
                         TextField("Window regex…", text: $newRuleWindow)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
+                            .font(theme.sansFont(12))
                             .foregroundStyle(theme.textPrimary)
                             .padding(.horizontal, 8)
                             .frame(width: 150, height: 28)
-                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                            .ferroField()
                         FerroActionButton(title: "Add Trigger", height: 28, horizontalPadding: 10) {
                             let targetId = model.pipelines.first?.id ?? "share-safe-capture"
                             model.addAutoPipelineRule(
@@ -468,13 +466,13 @@ struct PipelinesScreen: View {
                     }
                     if model.autoPipelineRules.isEmpty {
                         Text("No context triggers configured yet. Match apps or window titles to run pipelines automatically.")
-                            .font(.system(size: 12))
+                            .font(theme.sansFont(12))
                             .foregroundStyle(theme.textMuted)
                     } else {
                         ForEach(model.autoPipelineRules) { rule in
                             HStack(spacing: 10) {
                                 Text(rule.name)
-                                    .font(.system(size: 12.5, weight: .medium))
+                                    .font(theme.sansFont(12.5, weight: .medium))
                                     .foregroundStyle(theme.textPrimary)
                                 if let app = rule.appNameContains {
                                     Text(app).font(theme.monoFont(11)).foregroundStyle(theme.textSecondary)
@@ -494,7 +492,7 @@ struct PipelinesScreen: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(theme.spaceLg)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
@@ -502,7 +500,7 @@ struct PipelinesScreen: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Watch Folder Auto-Ingest")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(theme.sansFont(13.5, weight: .semibold))
                             .foregroundStyle(theme.textPrimary)
                         Spacer()
                         FerroToggleSwitch(isOn: model.watchFolderConfig.enabled) {
@@ -518,19 +516,18 @@ struct PipelinesScreen: View {
                         .foregroundStyle(theme.textPrimary)
                         .padding(.horizontal, 10)
                         .frame(height: 30)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                        .ferroField()
                     if let report = model.watchFolderReport {
                         Text("Last scan: \(report.ingestedEntryIds.count) ingested · \(report.skippedDuplicateCount) deduplicated · \(report.piiFindingCount) PII findings")
                             .font(theme.monoFont(11))
                             .foregroundStyle(theme.textSecondary)
                     } else {
                         Text("Drops matching PNG/JPEG/WebP/HEIC/TIFF/GIF files into the Vault with SHA-256 deduplication and PII scrubbing.")
-                            .font(.system(size: 11.5))
+                            .font(theme.sansFont(11.5))
                             .foregroundStyle(theme.textMuted)
                     }
                 }
-                .padding(16)
+                .padding(theme.spaceLg)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
 
@@ -538,7 +535,7 @@ struct PipelinesScreen: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Lifecycle Event Bus (events.jsonl)")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(theme.sansFont(13.5, weight: .semibold))
                             .foregroundStyle(theme.textPrimary)
                         Spacer()
                         FerroActionButton(title: "Refresh", height: 26, horizontalPadding: 10) {
@@ -547,29 +544,33 @@ struct PipelinesScreen: View {
                     }
                     if model.recentLifecycleEvents.isEmpty {
                         Text("No lifecycle events recorded yet. Shell/interpreter hooks are blocked by default; only allowlisted executables run.")
-                            .font(.system(size: 11.5))
+                            .font(theme.sansFont(11.5))
                             .foregroundStyle(theme.textMuted)
                     } else {
-                        ForEach(model.recentLifecycleEvents.suffix(5).reversed(), id: \.eventId) { ev in
-                            HStack(spacing: 10) {
-                                Text(ev.kind.rawValue)
-                                    .font(theme.monoFont(11))
-                                    .foregroundStyle(theme.accent)
-                                Text(ev.summary)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(theme.textSecondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer()
+                        VStack(alignment: .leading, spacing: theme.spaceSm) {
+                            ForEach(model.recentLifecycleEvents.suffix(5).reversed(), id: \.eventId) { ev in
+                                HStack(spacing: 10) {
+                                    Text(ev.kind.rawValue)
+                                        .foregroundStyle(theme.terminalBlue)
+                                    Text(ev.summary)
+                                        .foregroundStyle(theme.terminalFg)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer()
+                                }
                             }
                         }
+                        .font(theme.monoFont(11))
+                        .padding(theme.spaceMd)
+                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.terminalBg))
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
                     }
                 }
-                .padding(16)
+                .padding(theme.spaceLg)
                 .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
             }
-            .padding(24)
+            .padding(theme.spaceXl)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -650,16 +651,15 @@ private struct PipelineBuilderCard: View {
             set: { model.setPipelineDestination(id: pipe.id, providerId: $0) }
         )
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: theme.spaceMd) {
             HStack(spacing: 10) {
                 TextField("Pipeline name…", text: $nameDraft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(theme.sansFont(13.5, weight: .semibold))
                     .foregroundStyle(theme.textPrimary)
                     .padding(.horizontal, 8)
                     .frame(maxWidth: 260, minHeight: 28, maxHeight: 28)
-                    .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .ferroField()
                     .onSubmit {
                         model.renamePipeline(id: pipe.id, name: nameDraft)
                     }
@@ -686,7 +686,7 @@ private struct PipelineBuilderCard: View {
                 HStack(spacing: 5) {
                     if pipe.enabled, let regState, regState.isConflict, !isRecording {
                         Text(regState.shortLabel)
-                            .font(.system(size: 10.5))
+                            .font(theme.sansFont(10.5))
                             .foregroundStyle(theme.danger)
                             .lineLimit(1)
                     }
@@ -703,8 +703,8 @@ private struct PipelineBuilderCard: View {
                             .foregroundStyle(isEmptyShortcut && !isRecording ? theme.textMuted : theme.textSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(isRecording ? theme.accent.opacity(0.16) : theme.canvas))
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(isRecording ? theme.accent : (pipe.enabled && regState?.isConflict == true ? theme.danger : theme.borderSubtle), lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(isRecording ? theme.accentSoft : (pipe.enabled && regState?.isConflict == true ? theme.dangerSoft : theme.canvas)))
+                            .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(isRecording ? theme.accent : (pipe.enabled && regState?.isConflict == true ? theme.danger : theme.borderSubtle), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .help("Click to rebind shortcut · Delete clears · Esc cancels")
@@ -740,13 +740,13 @@ private struct PipelineBuilderCard: View {
 
             PipelineStepFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                 ForEach(Array(pipe.steps.enumerated()), id: \.offset) { idx, step in
-                    HStack(spacing: 8) {
+                    HStack(spacing: theme.spaceSm) {
                         if idx > 0 {
                             Text("→").foregroundStyle(theme.textMuted)
                         }
                         HStack(spacing: 6) {
                             Text("\(idx + 1). \(step)")
-                                .font(.system(size: 12))
+                                .font(theme.sansFont(12))
                                 .foregroundStyle(theme.textPrimary)
                                 .lineLimit(1)
 
@@ -798,7 +798,7 @@ private struct PipelineBuilderCard: View {
 
             HStack(spacing: 10) {
                 Text("Add Step")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(theme.sansFont(11, weight: .semibold))
                     .foregroundStyle(theme.textSecondary)
 
                 FerroDropdown(
@@ -824,7 +824,7 @@ private struct PipelineBuilderCard: View {
 
                 if !uploadProviders.isEmpty {
                     Text("Upload Target")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(theme.sansFont(11, weight: .semibold))
                         .foregroundStyle(theme.textSecondary)
 
                     FerroDropdown(
@@ -838,7 +838,7 @@ private struct PipelineBuilderCard: View {
             }
             .padding(.top, 2)
         }
-        .padding(16)
+        .padding(theme.spaceLg)
         .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
         .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
     }
