@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import FerroUIThemeKit
 import SwiftUI
 
 // MARK: - Bundled OFL Font Registration
@@ -18,59 +19,14 @@ enum ThemeFonts {
     }
 }
 
-// MARK: - @ferro/theme@1 Token DTO & SwiftUI Environment
-
-struct FerroThemeTokensDTO: Decodable, Sendable, Equatable {
-    let id: String
-    let name: String
-    let isDark: Bool
-    let bgCanvas: String
-    let bgSurface: String
-    let bgElevated: String
-    let borderSubtle: String
-    let borderStrong: String
-    let textPrimary: String
-    let textSecondary: String
-    let textMuted: String
-    let accent: String
-    let accentFg: String
-    let success: String
-    let warning: String
-    let danger: String
-
-    enum CodingKeys: String, CodingKey {
-        case id, name, accent, success, warning, danger
-        case isDark = "is_dark"
-        case bgCanvas = "bg_canvas"
-        case bgSurface = "bg_surface"
-        case bgElevated = "bg_elevated"
-        case borderSubtle = "border_subtle"
-        case borderStrong = "border_strong"
-        case textPrimary = "text_primary"
-        case textSecondary = "text_secondary"
-        case textMuted = "text_muted"
-        case accentFg = "accent_fg"
-    }
-
-    static let catalog: [FerroThemeTokensDTO] = [
-        FerroThemeTokensDTO(id: "ferro", name: "Ferro", isDark: true, bgCanvas: "#0b0d12", bgSurface: "#131720", bgElevated: "#1c212e", borderSubtle: "#272e3f", borderStrong: "#3e4860", textPrimary: "#f1f5f9", textSecondary: "#a1adbf", textMuted: "#7c879b", accent: "#dc2626", accentFg: "#ffffff", success: "#34d399", warning: "#fbbf24", danger: "#f87171"),
-        FerroThemeTokensDTO(id: "ferro-light", name: "Ferro Light", isDark: false, bgCanvas: "#f8fafc", bgSurface: "#ffffff", bgElevated: "#f1f5f9", borderSubtle: "#e2e8f0", borderStrong: "#94a3b8", textPrimary: "#0f172a", textSecondary: "#475569", textMuted: "#64748b", accent: "#b91c1c", accentFg: "#ffffff", success: "#15803d", warning: "#b45309", danger: "#b91c1c"),
-        FerroThemeTokensDTO(id: "obsidian", name: "Obsidian", isDark: true, bgCanvas: "#0b0f17", bgSurface: "#121826", bgElevated: "#1b2436", borderSubtle: "#243047", borderStrong: "#3b4c6e", textPrimary: "#e6edf3", textSecondary: "#9fb0c8", textMuted: "#7c8ea8", accent: "#38bdf8", accentFg: "#08121f", success: "#34d399", warning: "#fbbf24", danger: "#f87171"),
-        FerroThemeTokensDTO(id: "paper", name: "Paper", isDark: false, bgCanvas: "#f8fafc", bgSurface: "#ffffff", bgElevated: "#f1f5f9", borderSubtle: "#e2e8f0", borderStrong: "#94a3b8", textPrimary: "#0f172a", textSecondary: "#475569", textMuted: "#64748b", accent: "#1d4ed8", accentFg: "#ffffff", success: "#15803d", warning: "#b45309", danger: "#b91c1c"),
-        FerroThemeTokensDTO(id: "helms", name: "Helms", isDark: true, bgCanvas: "#090d16", bgSurface: "#111827", bgElevated: "#1c2538", borderSubtle: "#263248", borderStrong: "#3f5273", textPrimary: "#f1f5f9", textSecondary: "#a5b4cf", textMuted: "#7b8ba6", accent: "#60a5fa", accentFg: "#07101f", success: "#22c55e", warning: "#f59e0b", danger: "#ef4444"),
-        FerroThemeTokensDTO(id: "high-contrast", name: "High Contrast", isDark: true, bgCanvas: "#000000", bgSurface: "#0a0a0a", bgElevated: "#161616", borderSubtle: "#767676", borderStrong: "#ffffff", textPrimary: "#ffffff", textSecondary: "#e5e5e5", textMuted: "#cccccc", accent: "#ffd400", accentFg: "#000000", success: "#4ade80", warning: "#fde047", danger: "#ff6b6b"),
-    ]
-
-    static func resolve(_ id: String) -> FerroThemeTokensDTO {
-        catalog.first { $0.id == id } ?? catalog[0]
-    }
-}
+// MARK: - Resolved theme and SwiftUI environment
 
 struct UiThemeStyle: Sendable, Equatable {
     let id: String
     let name: String
     let isDark: Bool
     let canvas: Color
+    let rail: Color
     let surface: Color
     let elevated: Color
     let borderSubtle: Color
@@ -84,35 +40,66 @@ struct UiThemeStyle: Sendable, Equatable {
     let warning: Color
     let danger: Color
     let radiusSm: CGFloat
-    let radiusMd: CGFloat
+    let buttonRadius: CGFloat
+    let inputRadius: CGFloat
+    let badgeRadius: CGFloat
+    let spaceSm: CGFloat
+    let spaceMd: CGFloat
+    private let displayFamily: String?
+    private let monoFamily: String?
+    let fastAnimation: Animation?
+    let mediumAnimation: Animation?
+    let slowAnimation: Animation?
 
-    init(from dto: FerroThemeTokensDTO) {
-        id = dto.id
-        name = dto.name
-        isDark = dto.isDark
-        canvas = Color(ferroHex: dto.bgCanvas)
-        surface = Color(ferroHex: dto.bgSurface)
-        elevated = Color(ferroHex: dto.bgElevated)
-        borderSubtle = Color(ferroHex: dto.borderSubtle)
-        borderStrong = Color(ferroHex: dto.borderStrong)
-        textPrimary = Color(ferroHex: dto.textPrimary)
-        textSecondary = Color(ferroHex: dto.textSecondary)
-        textMuted = Color(ferroHex: dto.textMuted)
-        accent = Color(ferroHex: dto.accent)
-        accentFg = Color(ferroHex: dto.accentFg)
-        success = Color(ferroHex: dto.success)
-        warning = Color(ferroHex: dto.warning)
-        danger = Color(ferroHex: dto.danger)
-        radiusSm = dto.id == "high-contrast" ? 2 : 4
-        radiusMd = dto.id == "high-contrast" ? 4 : 8
+    // The shared contract supplies one general corner radius plus control-specific radii.
+    var radiusMd: CGFloat { radiusSm }
+
+    init(from snapshot: FerroThemeSnapshot?) {
+        // Native semantic colors keep unconfigured SwiftUI environments usable.
+        let tokens = snapshot?.tokens
+        func color(_ key: KeyPath<FerroResolvedTokens, String>, _ fallback: Color) -> Color {
+            tokens.map { Color(ferroHex: $0[keyPath: key]) } ?? fallback
+        }
+        id = snapshot?.id ?? "ferro"
+        name = snapshot?.name ?? "System"
+        isDark = snapshot.map { $0.mode != .light } ?? false
+        canvas = color(\.bgCanvas, Color(nsColor: .windowBackgroundColor))
+        rail = color(\.bgRail, Color(nsColor: .underPageBackgroundColor))
+        surface = color(\.bgSurface, Color(nsColor: .controlBackgroundColor))
+        elevated = color(\.bgElevated, Color(nsColor: .textBackgroundColor))
+        borderSubtle = color(\.borderSubtle, Color(nsColor: .separatorColor))
+        borderStrong = color(\.borderStrong, Color(nsColor: .gridColor))
+        textPrimary = color(\.textPrimary, .primary)
+        textSecondary = color(\.textSecondary, .secondary)
+        textMuted = color(\.textMuted, .secondary)
+        accent = color(\.accent, .accentColor)
+        accentFg = color(\.accentFg, Color(nsColor: .selectedMenuItemTextColor))
+        success = color(\.success, .green)
+        warning = color(\.warning, .orange)
+        danger = color(\.danger, .red)
+        radiusSm = CGFloat(tokens?.radiusSm ?? 4)
+        buttonRadius = CGFloat(tokens?.atomButtonRadiusPx ?? 4)
+        inputRadius = CGFloat(tokens?.atomInputRadiusPx ?? 4)
+        badgeRadius = CGFloat(tokens?.atomBadgeRadiusPx ?? 4)
+        spaceSm = CGFloat(tokens?.spaceSm ?? 8)
+        spaceMd = CGFloat(tokens?.spaceMd ?? 12)
+        displayFamily = tokens?.fontDisplay
+        monoFamily = tokens?.fontMono
+        func duration(_ milliseconds: Int?) -> Double? {
+            guard let milliseconds, milliseconds > 0, snapshot?.reducedMotion == false else { return nil }
+            return Double(milliseconds) / 1_000
+        }
+        fastAnimation = duration(tokens?.durFastMs).map { .easeOut(duration: $0) }
+        mediumAnimation = duration(tokens?.durMedMs).map { .easeInOut(duration: $0) }
+        slowAnimation = duration(tokens?.durSlowMs).map { .easeOut(duration: $0) }
     }
 
     func displayFont(_ size: CGFloat) -> Font {
-        .custom("Syne", size: size)
+        displayFamily.map { .custom($0, size: size) } ?? .system(size: size, weight: .bold)
     }
 
     func monoFont(_ size: CGFloat) -> Font {
-        .custom("IBM Plex Mono", size: size)
+        monoFamily.map { .custom($0, size: size) } ?? .system(size: size, design: .monospaced)
     }
 }
 
@@ -129,7 +116,7 @@ extension Color {
 }
 
 private struct UiThemeKey: EnvironmentKey {
-    static let defaultValue = UiThemeStyle(from: .resolve("ferro"))
+    static let defaultValue = UiThemeStyle(from: nil)
 }
 
 extension EnvironmentValues {
@@ -191,7 +178,7 @@ struct FerroCategoryTag: View {
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.elevated))
+            .background(RoundedRectangle(cornerRadius: theme.badgeRadius).fill(theme.elevated))
     }
 }
 
@@ -278,9 +265,9 @@ struct FerroDropdown<Option: Hashable>: View {
                 alignment: .leading
             )
             .fixedSize(horizontal: !fullWidth, vertical: false)
-            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+            .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(theme.canvas))
             .overlay(
-                RoundedRectangle(cornerRadius: theme.radiusSm)
+                RoundedRectangle(cornerRadius: theme.inputRadius)
                     .strokeBorder(isOpen ? theme.borderStrong : theme.borderSubtle, lineWidth: 1)
             )
             .contentShape(Rectangle())
@@ -308,7 +295,7 @@ struct FerroDropdown<Option: Hashable>: View {
                         }
                         .padding(.horizontal, 10)
                         .frame(minWidth: max(130, minWidth ?? 130), minHeight: 26, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(selected ? theme.elevated : .clear))
+                        .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(selected ? theme.elevated : .clear))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -344,9 +331,9 @@ struct FerroActionButton: View {
                 .lineLimit(1)
                 .padding(.horizontal, horizontalPadding)
                 .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height, maxHeight: height)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(isPrimary ? theme.accent : theme.surface))
+                .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(isPrimary ? theme.accent : theme.surface))
                 .overlay(
-                    RoundedRectangle(cornerRadius: theme.radiusSm)
+                    RoundedRectangle(cornerRadius: theme.buttonRadius)
                         .strokeBorder(isPrimary ? theme.accent : theme.borderSubtle, lineWidth: 1)
                 )
                 .contentShape(Rectangle())
