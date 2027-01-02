@@ -87,12 +87,12 @@ final class VaultRenderTests: XCTestCase {
         try await snapshot("library")
         try await snapshot("compact", width: 1080, height: 680)
         model.workspace.filter.query = "conflict"
-        model.theme = UiThemeStyle(from: .resolve("ferro-light"))
+        model.setTheme("ferro-light")
         await model.refreshVaultResults()
         XCTAssertEqual(model.workspace.results.map(\.id), [source.id])
         try await snapshot("search", width: 1080, height: 680)
         model.workspace.filter.query = ""
-        model.theme = UiThemeStyle(from: .resolve("ferro"))
+        model.setTheme("ferro")
         await model.refreshVaultResults()
         model.workspace.grid = true
         model.workspace.toggle(try XCTUnwrap(store.allEntries().first { $0.ocrText == "Capture Modes" }).id)

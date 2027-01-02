@@ -1,0 +1,143 @@
+// Compares the shared command definition in cli/ with the commands each platform reports.
+// cli/known-differences/<platform>.txt lists today's differences. The list may only get shorter.
+namespace dev;
+
+// One comparable line per property. wording adds summaries, argument help and examples.
+pub fn command_facts(help: str, wording: bool) -> Vec<str> {
+    let entries: Vec<json.Entry> = json.parse(help).entries
+    let names: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let p: Vec<str> = entries[i].path.split(".")
+        if p.len() == 3u64 && p[0] == "commands" && p[2] == "command" { names.push("${p[1]}:${entries[i].value}") }
+        i = i + 1u64
+    }
+    let facts: Vec<str> = Vec.new()
+    i = 0u64
+    while i < entries.len() {
+        let p: Vec<str> = entries[i].path.split(".")
+        if p.len() >= 3u64 && p[0] == "commands" {
+            let name: str = name_at(names, p[1])
+            let value: str = entries[i].value
+            if p[2] == "command" { facts.push(name) }
+            if p[2] == "mcp_tool" { facts.push("${name} tool ${value}") }
+            if p[2] == "side_effects" { facts.push("${name} effect ${value}") }
+            if p[2] == "requires_permission" { facts.push("${name} permission ${value}") }
+            if p[2] == "requires_policy" { facts.push("${name} policy ${value.split(" ")[0]}") }
+            if p[2] == "args_schema" && p.len() == 4u64 { facts.push("${name} arg ${p[3]}") }
+            if wording && p[2] == "args_schema" && p.len() == 4u64 { facts.push("${name} arg ${p[3]} help: ${value}") }
+            if wording && (p[2] == "summary" || p[2] == "examples") { facts.push("${name} ${p[2]}: ${value}") }
+            if wording && p[2] == "requires_policy" { facts.push("${name} policy text: ${value}") }
+        }
+        i = i + 1u64
+    }
+    facts
+}
+
+priv fn name_at(names: Vec<str>, index: str) -> str {
+    let i: u64 = 0u64
+    while i < names.len() {
+        if matches_at(names[i], 0u64, "${index}:") { return slice(names[i], index.len() + 1u64, names[i].len()) }
+        i = i + 1u64
+    }
+    "(unnamed ${index})"
+}
+
+priv fn contains(list: Vec<str>, item: str) -> bool {
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i] == item { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+// "- x" is in the shared definition but not on the platform. "+ x" is only on the platform.
+pub fn differences(shared: Vec<str>, platform: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < shared.len() {
+        if !contains(platform, shared[i]) { out.push("- ${shared[i]}") }
+        i = i + 1u64
+    }
+    i = 0u64
+    while i < platform.len() {
+        if !contains(shared, platform[i]) { out.push("+ ${platform[i]}") }
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn list_problems(listed: str, found: Vec<str>) -> Vec<str> {
+    let known: Vec<str> = Vec.new()
+    let lines: Vec<str> = lines_of(listed)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        if lines[i].len() > 0u64 { known.push(lines[i]) }
+        i = i + 1u64
+    }
+    let out: Vec<str> = Vec.new()
+    i = 0u64
+    while i < found.len() {
+        if !contains(known, found[i]) { out.push("new difference: ${found[i]}") }
+        i = i + 1u64
+    }
+    i = 0u64
+    while i < known.len() {
+        if !contains(found, known[i]) { out.push("resolved, remove it from the list: ${known[i]}") }
+        i = i + 1u64
+    }
+    out
+}
+
+// help_command prints the platform's help --json. macOS must match word for word.
+pub fn check_platform_commands(root: str, platform: str, help_command: str) -> bool {
+    let program: str = join(root, ".build/ferro-capture-shared")
+    if !sh("mkdir -p ${q(join(root, ".build"))} && ${q(ferro_bin())} build ${q(join(root, "cli"))} -o ${q(program)}") { return false }
+    let wording: bool = platform == "macos"
+    let shared: Vec<str> = command_facts(std.sys.Process.capture_sh(q(program)), wording)
+    let actual: Vec<str> = command_facts(std.sys.Process.capture_sh(help_command), wording)
+    if shared.len() == 0u64 || actual.len() == 0u64 { return fail_with("${platform}: no commands found in the help output") }
+    let found: Vec<str> = differences(shared, actual)
+    let list: str = join(root, "cli/known-differences/${platform}.txt")
+    let known: str = if exists(list) { read(list) } else { "" }
+    let problems: Vec<str> = list_problems(known, found)
+    let i: u64 = 0u64
+    while i < problems.len() { say("${platform}: ${problems[i]}"); i = i + 1u64 }
+    if problems.len() > 0u64 { return fail_with("${platform}: commands do not match cli/catalog.ferro and ${list}") }
+    say("Commands on ${platform}: ${found.len()} known differences from the shared definition")
+    true
+}
+
+// Windows is compared in test windows, which builds the Windows CLI.
+pub fn check_commands(root: str) -> bool {
+    let work: str = make_temp_dir()
+    let program: str = linux_cli(root, work)
+    let linux: bool = program.len() > 0u64 && check_platform_commands(root, "linux", "${program} help --json")
+    drop_temp_dir(work)
+    let runtime: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
+    if output("uname -s") != "Darwin" || !exists(runtime) {
+        say("SKIPPED: macOS command comparison (run ferro-capture-dev build macos on a Mac first)")
+        return linux
+    }
+    check_platform_commands(root, "macos", "${q(runtime)} help --json") && linux
+}
+
+test "facts_cover_names_arguments_and_policies" {
+    let f: Vec<str> = command_facts("{\"commands\":[{\"command\":\"a\",\"mcp_tool\":\"a_t\",\"side_effects\":\"read_only\",\"requires_permission\":[\"scr\"],\"requires_policy\":[\"allow_av (only mic)\"],\"args_schema\":{\"x\":\"help\"},\"summary\":\"S\",\"examples\":[\"e\"]}]}", false)
+    assert f.len() == 6u64 && contains(f, "a") && contains(f, "a tool a_t") && contains(f, "a effect read_only")
+    assert contains(f, "a permission scr") && contains(f, "a policy allow_av") && contains(f, "a arg x")
+    let w: Vec<str> = command_facts("{\"commands\":[{\"summary\":\"S\",\"args_schema\":{\"x\":\"help\"},\"command\":\"a\",\"examples\":[\"e\"]}]}", true)
+    assert contains(w, "a summary: S") && contains(w, "a arg x help: help") && contains(w, "a examples: e")
+}
+
+test "differences_go_both_ways" {
+    let d: Vec<str> = differences("a,b".split(","), "b,c".split(","))
+    assert d.len() == 2u64 && d[0] == "- a" && d[1] == "+ c"
+    assert differences("a,b".split(","), "b,a".split(",")).len() == 0u64
+}
+test "unlisted_and_resolved_differences_are_both_problems" {
+    assert list_problems("- a\n+ b\n", "- a,+ b".split(",")).len() == 0u64
+    let p: Vec<str> = list_problems("- a\n", "+ b".split(","))
+    assert p.len() == 2u64 && has(p[0], "new difference: + b") && has(p[1], "resolved, remove it from the list: - a")
+}

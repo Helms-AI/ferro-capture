@@ -12,6 +12,9 @@ let package = Package(
         .library(name: "FerroCaptureKit", targets: ["FerroCaptureKit"]),
         .library(name: "FerroCaptureAcp", targets: ["FerroCaptureAcp"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/Helms-AI/ferro-ui.git", exact: "0.8.1"),
+    ],
     targets: [
         .target(
             name: "FerroCaptureKit"
@@ -26,7 +29,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "FerroCapture",
-            dependencies: ["FerroCaptureKit", "FerroCaptureAcp"],
+            dependencies: [
+                "FerroCaptureKit", "FerroCaptureAcp",
+                .product(name: "FerroUIThemeKit", package: "ferro-ui"),
+                .product(name: "FerroUIWindow", package: "ferro-ui"),
+            ],
             resources: [
                 .process("Resources"),
             ]
@@ -34,6 +41,11 @@ let package = Package(
         .testTarget(
             name: "VaultWorkspaceTests",
             dependencies: ["FerroCapture", "FerroCaptureKit", "FerroCaptureAcp"]
+        ),
+        .testTarget(
+            name: "FerroCaptureTests",
+            dependencies: ["FerroCapture", "FerroCaptureKit"],
+            resources: [.copy("Fixtures/midnight.ferro-theme.json")]
         ),
         .testTarget(
             name: "FerroCaptureKitTests",

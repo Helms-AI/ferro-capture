@@ -3,20 +3,66 @@
 All notable changes to **FerroCapture** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`develop` integration branch, `release/vX.Y.Z` → `main` production tags).
 
-## [0.5.0] - 2027-01-01
+## [Unreleased]
 
 ### Added
+
 - Select captures in order, inspect their text, edit titles, notes and sessions, protect keepers and prepare a redacted Markdown brief on macOS, Linux and Windows.
 - On macOS, browse in list or grid view, save drafts with their sources, save filters, compare chosen screenshots, search timestamped recording captions and review cleanup candidates. Open a saved capture from the Quick Shelf or ask AI about it directly.
 - Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.
+- **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
 
 ### Changed
+
 - Vault reads through MCP require a time-limited selection. Every local client of the same server can read the approved excerpts for up to 30 minutes. Editing a source or revoking access invalidates the selection. Existing automations that relied on unrestricted Vault reads need a grant.
 - macOS migrates the legacy catalog to SQLite on first open and retains the JSON file as a backup. Use the updated app and CLI together. Older versions cannot see new writes.
 
 ### Fixed
+
 - AI uses the attached captures even when more recent items exist. A missing or changed source requires reselection.
 - Concurrent edits no longer overwrite the full catalog. A failed Trash move on macOS preserves the file and its entry. Linked imports and protected captures stay out of cleanup.
+- The command line and agents follow the Vault folder chosen in Settings on macOS, including its permissions.
+- On Linux, cleanup skips captures linked from other folders. One linked capture used to stop the whole cleanup.
+- The macOS app shows each theme's own fonts. It read the theme's list of fonts as the name of one font, so the wordmark and headings used a fallback font.
+
+## [0.6.0] - 2027-01-01
+
+### Changed
+
+- **Windows uses the shared command rules.** Every typed command and agent request on Windows now goes through the same argument and policy checks as on macOS. Unknown, repeated or unclear arguments return an error instead of being ignored. Older argument names still work.
+- **Windows says what it cannot do.** An argument that Windows used to ignore now returns `UNSUPPORTED_ARGUMENT`. `pipeline-run` no longer reports a run that did not happen. A typed `record-start` returns an error, because the recording ended with the command; agents can still record through the MCP server.
+- **Windows cleanup keeps captures that were not uploaded.** `vault-retention` follows the shared default of 30 days and `uploaded_only=true`. Windows does not record uploads yet, so cleanup needs `uploaded_only=false` to remove anything.
+- **Linux uses the shared command rules.** Every typed command and agent request on Linux now goes through the same argument and policy checks as on macOS and Windows. Arguments that Linux would ignore return `UNSUPPORTED_ARGUMENT`. Older argument names still work. The plugin ships one small checking program for each processor type (`x86_64` and `aarch64`).
+- **Linux cleanup keeps captures that were not uploaded.** `vault-retention` now defaults to `uploaded_only=true`, as on macOS. A capture counts as uploaded when it has a share link. Use `uploaded_only=false` to include every capture.
+
+### Fixed
+
+- `capture-region` on Windows captures the region you name. It used to capture the whole screen.
+- A typed `record-start` on Linux now records until `record-stop`. It used to report success and save nothing. `record-stop` waits until the video file is complete.
+- A Linux policy file with a value in quotes, such as `"allow_upload": "false"`, no longer counts as permission.
+
+## [0.5.0] - 2027-01-01
+
+### Changed
+- **macOS uses the shared CLI:** the plugin launcher now starts `ferro-capture-shared-macos-arm64`, which checks each typed command and agent request before the macOS program runs it. If either program is missing, nothing runs. Linux and Windows are unchanged.
+- **Mistakes on the macOS command line return an error.** Unknown arguments, missing values, stray text and repeated arguments were mostly ignored before. For example, `record-start --mic=on` used to record without the microphone. `--name=value` now works.
+
+### Fixed
+- **Microphone and camera in the signed macOS app:** the Developer ID build turned on the hardened runtime but did not declare microphone or camera entitlements, which macOS requires before it allows either. The app and CLI now declare them.
+- **Signed macOS CLI:** `ferro-capture-dev build macos` now signs `ferro-capture-macos-arm64` with the same identity as the app. `release draft` refuses a CLI without a Developer ID signature, hardened runtime and both entitlements. The marketplace copy is built in CI and is still signed ad hoc.
+- **Signing status in the CLI:** `permissions` reported a signed CLI as unsigned, because it checked the folder instead of the program.
+- **Oldest macOS for the Ferro programs:** local builds marked `ferro-capture-core` as needing the macOS version of the build machine. Builds now target macOS 14 and fail if a program needs a newer one.
+
+### Added
+- **Shared command definition:** `cli/` (Ferro) defines all 45 commands once, with their arguments, effects, permissions and policies. It is the base for one CLI on every platform.
+- `ferro-capture-dev check commands` compares each platform's commands with that definition. macOS must match word for word. Linux has 65 known differences and Windows has 74, and those lists may only get shorter.
+- **Shared argument and policy rules** (`cli/`): the CLI and MCP read arguments the same way on every platform. Older Linux and Windows names, such as `dry_run`, still work. Unknown, repeated and unclear arguments are refused. Uploads, the microphone and the camera stay off unless the policy file clearly allows them.
+- **Shared MCP relay** (`cli/`): checks every agent request before the platform program sees it. The macOS program checks policy again and records refusals in the audit log. `ferro-capture-dev check relay` runs both together.
+- **Shared command line** (`cli/`): typed commands go through the same checks. Mistyped arguments, missing values and stray text return an error instead of being ignored.
+
+### Verified
+- **Test suites:** `204/204` macOS Swift tests, `31/31` Linux host tests, `13/13` Windows `.NET 8` xUnit tests, `20/20` developer CLI tests, `39/39` shared CLI tests, and `46/46` completeness checks (`0` gaps).
+- **macOS, signed build:** a screenshot and a short recording work through the new launcher. With the microphone policy off, `record-start --mic=on` is refused.
 
 ## [0.4.2] - 2027-01-01
 

@@ -27,19 +27,34 @@ public final class McpServer: @unchecked Sendable {
         self.dispatcher = dispatcher
     }
 
-    public func runLoop() {
+    /// `checkedInput` is true when the shared relay (`cli/mcp.ferro`) stands between the agent and this server.
+    public func runLoop(checkedInput: Bool = false) {
         setvbuf(stdout, nil, _IOLBF, 0)
         while let line = readLine(strippingNewline: true) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
-            if let response = handleLine(trimmed) {
+            if let response = checkedInput ? handleCheckedLine(trimmed) : handleLine(trimmed) {
                 print(response)
                 fflush(stdout)
             }
         }
     }
 
-    public func handleLine(_ line: String) -> String? {
+    /// Handles one line from the relay: `=reply` to print, `!command<TAB>target<TAB>reply` for a policy
+    /// refusal to audit and print, or a checked request to run.
+    public func handleCheckedLine(_ line: String) -> String? {
+        if line.hasPrefix("=") { return String(line.dropFirst()) }
+        guard line.hasPrefix("!") else { return handleLine(line, checked: true) }
+        let fields = line.dropFirst().split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+        guard fields.count == 3 else {
+            return makeError(id: NSNull(), code: -32603, message: "Internal error: malformed relay line")
+        }
+        dispatcher.auditRefusal(command: String(fields[0]), target: String(fields[1]), harness: "MCP")
+        return String(fields[2])
+    }
+
+    /// `checked` means the shared relay has already checked every type and passes each value as text.
+    public func handleLine(_ line: String, checked: Bool = false) -> String? {
         guard let data = line.data(using: .utf8),
               let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let method = req["method"] as? String else {
@@ -56,7 +71,7 @@ public final class McpServer: @unchecked Sendable {
         case "initialize":
             let result: [String: Any] = [
                 "protocolVersion": "2024-11-05",
-                "serverInfo": ["name": "ferro-capture", "version": "0.5.0"],
+                "serverInfo": ["name": "ferro-capture", "version": "0.6.0"],
                 "capabilities": ["tools": [String: Any]()],
             ]
             return makeResult(id: reqId, result: result)
@@ -112,7 +127,12 @@ public final class McpServer: @unchecked Sendable {
             let rawArgs = (params["arguments"] as? [String: Any]) ?? [:]
             var strArgs: [String: String] = [:]
             for (k, v) in rawArgs {
-                if k == "sources" {
+                if checked {
+                    guard let text = v as? String else {
+                        return makeError(id: reqId, code: -32602, message: "Unsupported argument type.")
+                    }
+                    strArgs[k] = text
+                } else if k == "sources" {
                     // Check the wire keys here. Codable deliberately ignores unknown keys.
                     guard let rows = v as? [NSDictionary], (1...VaultBrief.maxSources).contains(rows.count),
                           rows.allSatisfy({ $0.count == 2 && $0["id"] != nil && $0["revision"] != nil }),

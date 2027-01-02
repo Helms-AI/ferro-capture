@@ -1,0 +1,78 @@
+namespace capture;
+
+priv fn planned(line: str) -> json.Document { json.parse(plan(line.split("|"), "/home/me", read_policy(""))) }
+priv fn error_code(line: str) -> str {
+    let d: json.Document = planned(line)
+    if json.first(d, "exit_code") != "1" { return "" }
+    json.first(json.parse(json.first(d, "reply")), "error.code")
+}
+
+test "a_typed_command_becomes_checked_values" {
+    let d: json.Document = planned("--json|capture-window|--window-id|42|--allow-upload|--vault-root|~/caps")
+    assert d.valid && json.first(d, "command") == "capture-window" && json.first(d, "arguments.window_id") == "42"
+    assert json.first(d, "state_dir") == "/home/me/caps" && json.first(d, "allow_upload") == "true" && json.first(d, "allow_av") == "false" && json.first(d, "redact_pii") == "true"
+    assert json.first(planned("status"), "state_dir") == "" && json.first(planned("status|--no-auto-redact-pii"), "redact_pii") == "false"
+}
+
+test "values_may_be_empty_negative_or_contain_dashes" {
+    assert json.first(planned("video-silence-trim|--threshold-db|-42"), "arguments.threshold_db") == "-42"
+    assert json.first(planned("redact-scan-pii|--text=--mic a=b"), "arguments.text") == "--mic a=b"
+    assert json.first(planned("vault-search|--query||--json"), "command") == "vault-search"
+}
+
+test "switches_work_without_a_value_but_other_arguments_need_one" {
+    assert json.first(planned("vault-retention|--apply"), "arguments.apply") == "true"
+    assert json.first(planned("vault-retention|--dry-run|--json"), "arguments.apply") == "false"
+    assert error_code("vault-search|--query") == "MISSING_VALUE" && error_code("vault-search|--query|--json") == "MISSING_VALUE"
+    assert error_code("status|--vault-root") == "MISSING_VALUE" && error_code("status|--vault-root=") == "MISSING_VALUE"
+}
+
+test "mistakes_are_refused_instead_of_ignored" {
+    assert error_code("qr-decode|file.png") == "UNEXPECTED_TEXT" && error_code("wat") == "UNKNOWN_COMMAND" && error_code("__record-worker|--mic") == "UNKNOWN_COMMAND"
+    assert error_code("status|--wat") == "UNKNOWN_ARGUMENT" && error_code("capture-window|--window-id|1|--window_id|2") == "DUPLICATE_ARGUMENT"
+    assert error_code("status|--vault-root|/a|--vault-root|/b") == "DUPLICATE_ARGUMENT"
+}
+
+test "policy_refusals_carry_what_the_audit_log_needs" {
+    let d: json.Document = planned("record-start|--mic|--vault-root|/v")
+    assert json.first(d, "exit_code") == "1" && json.first(d, "refused_command") == "record-start" && json.first(d, "state_dir") == "/v" && json.first(d, "command") == ""
+    assert json.first(planned("storage-upload|--id|x|--provider|box"), "refused_target") == "box"
+    assert json.first(planned("record-start|--mic|--allow-av"), "arguments.mic") == "true"
+}
+
+// "--allow-av=false" must never turn the permission on.
+test "permission_flags_do_not_take_values" {
+    assert error_code("record-start|--mic|--allow-av=false") == "UNKNOWN_ARGUMENT"
+    assert error_code("record-start|--mic|--cursor|--allow-av=true") == "UNKNOWN_ARGUMENT"
+}
+
+test "help_describes_commands" {
+    assert json.first(planned("help|--json"), "command") == "help" && json.first(planned("--json"), "command") == "help"
+    assert json.first(json.parse(json.first(planned("status|--help"), "reply")), "mcp_tool") == "capture_status"
+    assert json.first(json.parse(json.first(planned("capture_status|-h"), "reply")), "command") == "status"
+    assert error_code("wat|--help") == "UNKNOWN_COMMAND"
+    let card: str = json.first(planned("help|--llms"), "reply")
+    assert card.find("45 Commands") < card.len() && card.len() < 2048u64
+}
+
+test "the_launcher_learns_which_mode_to_start" {
+    assert route("--vault-root|/v|mcp|--allow-av".split("|"), "/home/me") == "mcp /v" && route("mcp".split("|"), "/home/me") == "mcp "
+    assert route("vault-search|--query|mcp".split("|"), "/home/me") == "command" && route("skills|list".split("|"), "/home/me") == "skills"
+    assert route("mcp|--vault-root=~/x".split("|"), "/home/me") == "mcp /home/me/x"
+    assert route("mcp|--vault-root".split("|"), "/home/me") == "" && route("mcp|--vault-root=".split("|"), "/home/me") == ""
+    assert route("mcp|--vault-root|/a|--vault-root|/b".split("|"), "/home/me") == ""
+}
+
+test "folders_may_be_windows_paths" {
+    assert is_absolute("/home/me") && is_absolute("C:\\Users\\me") && is_absolute("D:/caps") && is_absolute("\\\\server\\share")
+    assert !is_absolute("") && !is_absolute("caps") && !is_absolute("C:") && !is_absolute("C:caps") && !is_absolute("~/caps")
+    assert named_state_dir("status|--vault-root|~\\caps".split("|"), "C:\\Users\\me") == "C:\\Users\\me\\caps"
+    assert route("mcp|--vault-root|D:\\caps".split("|"), "C:\\Users\\me") == "mcp D:\\caps"
+}
+
+test "a_moved_vault_keeps_its_own_permissions" {
+    assert chosen_folder("", "/usual", "/home/me") == "/usual" && chosen_folder("{oops", "/usual", "/home/me") == "/usual"
+    assert chosen_folder("{\"localVaultPath\":null}", "/usual", "/home/me") == "/usual" && chosen_folder("{\"localVaultPath\":\"here\"}", "/usual", "/home/me") == "/usual"
+    assert chosen_folder("{\"localVaultPath\":\"/other/vault\"}", "/usual", "/home/me") == "/other/vault"
+    assert chosen_folder("{\"localVaultPath\":\"~/vault\"}", "/usual", "/home/me") == "/home/me/vault"
+}

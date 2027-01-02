@@ -636,15 +636,26 @@ class WaylandCaptureEngine:
             try:
                 data = json.loads(self._pid_file.read_text(encoding="utf-8"))
                 pid = int(data["pid"])
-                try:
-                    os.kill(pid, 0)
+                if self._is_recorder(pid, data.get("argv", [])):
                     return pid
-                except OSError:
-                    self._pid_file.unlink(missing_ok=True)
-                    return None
+                self._pid_file.unlink(missing_ok=True)
+                return None
             except (OSError, KeyError, ValueError, json.JSONDecodeError):
                 return None
         return None
+
+    @staticmethod
+    def _is_recorder(pid: int, argv: list[str]) -> bool:
+        """Linux can give an old process number to another program, so this also compares the command."""
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return False
+        try:
+            command = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace")
+        except OSError:
+            return not Path("/proc/self").exists()  # Not Linux: nothing to compare with.
+        return bool(command) and (not argv or str(argv[-1]) in command.split("\0"))
 
     def capabilities(self) -> LinuxCaptureCapabilities:
         return self._caps
@@ -904,7 +915,9 @@ class WaylandCaptureEngine:
                 list(argv),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
+                # A pipe would close when a typed command ends, and that stops the recorder.
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
             )
             self._active_proc = proc
             self._active_output = output_path
@@ -957,7 +970,7 @@ class WaylandCaptureEngine:
         backend = self._active_backend
 
         if proc is None:
-            if self._pid_file is None or not self._pid_file.exists():
+            if self._pid_file is None or self.active_recording_pid is None:
                 return None
             try:
                 data = json.loads(self._pid_file.read_text(encoding="utf-8"))
@@ -967,6 +980,12 @@ class WaylandCaptureEngine:
                 raw_b = str(data.get("backend", LinuxCaptureBackendKind.WF_RECORDER.value))
                 backend = next((b for b in LinuxCaptureBackendKind if b.value == raw_b), LinuxCaptureBackendKind.WF_RECORDER)
                 os.kill(pid, signal.SIGINT)
+                # The video can only be played after the recorder has written its last part.
+                deadline = time.monotonic() + timeout
+                while self._is_recorder(pid, list(argv)):
+                    if time.monotonic() > deadline:
+                        raise RuntimeError(f"The recorder (process {pid}) did not finish within {timeout:.0f} seconds.")
+                    time.sleep(0.05)
             finally:
                 self._pid_file.unlink(missing_ok=True)
             return LinuxCaptureArtifact(

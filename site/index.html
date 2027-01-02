@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="application-name" content="FerroCapture" />
+    <title>FerroCapture: take exactly that</title>
+    <meta name="description" content="FerroCapture takes, hides, compares and hands over pictures of your screen. It runs on macOS, Linux and Windows, with no account and no subscription." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" as="image" href="/images/bench.avif" type="image/avif" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body data-theme="light">
+    <a class="skip" href="#main">Skip to content</a>
+    <div id="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <main id="main">
+      <section class="hero" data-theme="dark">
+        <header class="bar">
+          <a class="name" href="#main"><svg viewBox="0 0 64 64" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M6 6H28L23 17H17V23L6 28ZM58 6V28L47 23V17H41L36 6ZM58 58H36L41 47H47V41L58 36ZM6 58V36L17 41V47H23L28 58Z"/><path fill="var(--color-accent)" d="M24 24H43L40 40H24Z"/></svg>FerroCapture</a>
+          <nav aria-label="Site"><a href="#app">The app</a><a href="#agents">Agents</a><a href="docs/">Docs</a><a href="https://github.com/Helms-AI/ferro-capture">Source</a></nav>
+        </header>
+        <div class="opening">
+          <h1>Take exactly that</h1>
+          <div>
+            <p class="lead">Screen capture for macOS, Linux and Windows. No account, no subscription.</p>
+            <p><a class="button" href="#install">Install</a></p>
+          </div>
+        </div>
+        <div class="bench" id="bench">
+          <img src="/images/bench.avif" alt="Four small workers with steel heads at a steel bench. The one with four corner pieces for a head holds a caliper." width="1536" height="1024" draggable="false" />
+          <div id="pick" tabindex="0" role="application" aria-label="Capture frame. Arrow keys move it, and Shift with arrow keys resizes it."></div>
+          <div id="tag"><output id="measure"></output><button id="save" type="button">Save PNG</button></div>
+          <p class="hint" id="hint">Drag across the workshop to frame something else</p>
+        </div>
+      </section>
+
+      <section class="close" data-theme="dark" data-scene>
+        <canvas id="loupe" width="25" height="17" role="img" aria-label="A piece of your capture, enlarged until each pixel is a square."></canvas>
+        <div class="words">
+          <h2>Down to the pixel you mean</h2>
+          <p>The magnifier follows the edge of your frame, so the crop starts where you want it.</p>
+          <p class="reading"><i id="swatch"></i><output id="reading"></output></p>
+        </div>
+      </section>
+
+      <section id="install" class="install" data-theme="dark">
+        <div class="words">
+          <h2>One line, then capture</h2>
+          <p>The command-line tool is ready to download. The macOS desktop app <a href="docs/build/">builds from source</a> for now.</p>
+        </div>
+        <div class="get" data-install data-frame>
+          <div class="views" role="radiogroup" aria-label="Your system">
+            <label><input type="radio" name="system" value="macos" checked /><span>macOS</span></label>
+            <label><input type="radio" name="system" value="linux" /><span>Linux</span></label>
+            <label><input type="radio" name="system" value="windows" /><span>Windows</span></label>
+          </div>
+          <div class="line" data-system="macos"><pre tabindex="0"><code>mkdir -p ~/.local/bin &amp;&amp; curl -fsSL https://github.com/Helms-AI/ferro-capture/releases/latest/download/ferro-capture-macos-arm64 -o ~/.local/bin/ferro-capture &amp;&amp; chmod +x ~/.local/bin/ferro-capture</code></pre><button type="button" data-copy>Copy</button></div>
+          <div class="line" data-system="linux" hidden><pre tabindex="0"><code>git clone --depth 1 https://github.com/Helms-AI/ferro-capture.git &amp;&amp; sh ferro-capture/scripts/package-linux.sh --install</code></pre><button type="button" data-copy>Copy</button></div>
+          <div class="line" data-system="windows" hidden><pre tabindex="0"><code>iwr https://github.com/Helms-AI/ferro-capture/releases/latest/download/ferro-capture-windows-x86_64.exe -OutFile ferro-capture.exe</code></pre><button type="button" data-copy>Copy</button></div>
+          <p class="needs"><span data-system="macos">For Macs with Apple silicon.</span><span data-system="linux" hidden>Installs the app and the tool. Needs Git, Python 3 and GTK 4.</span><span data-system="windows" hidden>For PowerShell. Needs 64-bit Windows and .NET 8.</span> <a href="docs/install/">All the ways to install</a></p>
+        </div>
+      </section>
+
+      <section id="hide" class="hide" data-theme="dark">
+        <div class="words">
+          <h2>Hide it before you send it</h2>
+          <p>These are FerroCapture's own patterns for private text, running on this page. Type something of yours. It stays here.</p>
+          <p class="found" id="found" aria-live="polite"></p>
+          <img class="scene" src="/images/mask.avif" alt="The FerroCapture character slides a steel plate over one line on a sheet of glass." width="1536" height="1024" loading="lazy" />
+        </div>
+        <div class="note" data-frame>
+          <label for="text">Sample message</label>
+          <div class="sheet"><div id="blocks" aria-hidden="true"></div><textarea id="text" rows="8" spellcheck="false">Hi Sam, staging is down again.
+The host is db-02.corp and it
+answers on 10.0.4.17:5432.
+Log in as ops@example.com with
+sk-test-4f9aQ2xLw81c and check the
+refund of $12,450.00 first.
+Thanks!</textarea></div>
+          <button id="cover" type="button" aria-pressed="false">Cover private text</button>
+        </div>
+      </section>
+
+      <section id="compare" class="compare" data-theme="dark">
+        <div class="words">
+          <h2>Something changed. What?</h2>
+          <p>Put two captures side by side, or let the heat map point at the change. This is the heat map that FerroCapture made from these two pictures. <a href="docs/visual-tests/">Test your own screen</a></p>
+        </div>
+        <figure class="pair" id="pair" data-frame>
+          <img src="/images/bench.avif" alt="The workshop before" width="1536" height="1024" loading="lazy" draggable="false" />
+          <img class="after" src="/images/bench-after.avif" alt="The workshop after. The mug with pencils is missing." width="1536" height="1024" loading="lazy" draggable="false" />
+          <img class="heat" src="/images/bench-heat.avif" alt="" width="1536" height="1024" loading="lazy" draggable="false" />
+          <i class="edge" aria-hidden="true"></i>
+        </figure>
+        <div class="controls">
+          <label for="split">Before and after</label>
+          <input id="split" type="range" min="0" max="100" value="50" />
+          <div class="views" role="radiogroup" aria-label="View">
+            <label><input type="radio" name="view" value="split" checked /><span>Split</span></label>
+            <label><input type="radio" name="view" value="heat" /><span>Heat map</span></label>
+          </div>
+          <p>FerroCapture measures <strong>0.9%</strong> changed</p>
+        </div>
+      </section>
+
+      <section id="app" class="app" data-theme="dark">
+        <div class="words">
+          <h2>Then make it clear</h2>
+          <p>Every capture opens in the studio. Add arrows, steps and a magnifier, cover what is private, and set the frame. You can move each mark later.</p>
+        </div>
+        <figure data-frame><img src="/images/app/studio.avif" alt="The FerroCapture studio with a picture of steel tools. Tools are on the left, and frame and export settings are on the right." width="1800" height="1156" loading="lazy" /></figure>
+        <div class="two">
+          <figure><img src="/images/app/vault.avif" alt="The vault with three captures, a search field and cleanup buttons." width="1800" height="485" loading="lazy" /><figcaption><h3>Find it by the words in it</h3><p>The vault keeps captures on your disk and searches their text, app and tags. <a href="docs/vault/">Use the vault</a></p></figcaption></figure>
+          <figure><img src="/images/app/pipelines.avif" alt="Two pipelines made of steps, each with a shortcut." width="1800" height="485" loading="lazy" /><figcaption><h3>Do the next steps for me</h3><p>Chain the steps after a capture, and start them with one shortcut. <a href="docs/pipelines/">Make a pipeline</a></p></figcaption></figure>
+        </div>
+      </section>
+
+      <section id="all" class="all" data-theme="light">
+        <h2>Everything it does</h2>
+        <dl>
+          <div><dt><a href="docs/capture/">Take</a></dt><dd>Regions, windows, displays and pages that scroll. A magnifier, a timer, a ruler and a color picker.</dd></div>
+          <div><dt><a href="docs/record/">Record</a></dt><dd>Video up to 60 frames a second, GIFs, and the last 60 seconds after they happened. Voice and system sound stay on separate tracks.</dd></div>
+          <div><dt><a href="docs/private-text/">Hide</a></dt><dd>Keys, tokens, addresses, card numbers and amounts. Windows you choose stay out of recordings.</dd></div>
+          <div><dt><a href="docs/studio/">Edit</a></dt><dd>Arrows, steps, text, spotlight and frames. Export PNG, lossless WebP, HEIC, JPEG or PDF.</dd></div>
+          <div><dt><a href="docs/visual-tests/">Compare</a></dt><dd>Two pictures side by side, as a heat map, or as a number that can fail a test.</dd></div>
+          <div><dt><a href="docs/vault/">Find</a></dt><dd>Words in the picture, the app it came from, a tag, or a similar picture. It finds duplicates too.</dd></div>
+          <div><dt><a href="docs/storage/">Send</a></dt><dd>Google Drive, Google Photos, iCloud, Nextcloud, WebDAV or any S3-compatible bucket.</dd></div>
+          <div><dt><a href="docs/shortcuts/">Reach</a></dt><dd>26 shortcuts that you can change, with sets for macOS, CleanShot and ShareX habits.</dd></div>
+        </dl>
+      </section>
+
+      <section id="agents" class="agents" data-theme="dark">
+        <div class="columns">
+          <div class="words">
+            <h2>Your coding agent can look too</h2>
+            <p>The same 45 commands work in the terminal and over MCP, on all three systems. Ask for a picture, read its text, or fail a test when the screen changes.</p>
+            <p>By default, keys, tokens and email addresses are masked before a result goes back. Uploads, the microphone and the camera stay off until you allow them.</p>
+            <p><a class="more" href="docs/agents/">Connect an agent</a></p>
+          </div>
+          <img class="scene" src="/images/look.avif" alt="The FerroCapture character holds up a glass viewfinder. Claude and Codex look through it from the other side." width="1536" height="1024" loading="lazy" />
+          <div class="call" data-frame>
+            <div class="line"><pre tabindex="0"><code>ferro-capture redact-scan-pii --text "Log in as ops@example.com with sk-test-4f9aQ2xLw81c"</code></pre><button type="button" data-copy>Copy</button></div>
+            <pre tabindex="0">"redactedText":
+  "Log in as <b>[REDACTED:EMAIL]</b>
+   with <b>[REDACTED:API_KEY]</b>"</pre>
+          </div>
+        </div>
+        <figure><img src="/images/app/agents.avif" alt="The agent settings: install commands, four safety switches, and a log of recent calls." width="1800" height="1156" loading="lazy" /><figcaption>You set the limits in the app. An agent cannot change them, and each call goes into the log.</figcaption></figure>
+      </section>
+
+      <section class="end" data-theme="dark" data-scene>
+        <div class="shot" aria-hidden="true">
+          <picture class="soft"><source media="(max-aspect-ratio: 5/4)" srcset="/images/final-tall-soft.avif" /><img src="/images/final-wide-soft.avif" alt="" loading="lazy" /></picture>
+          <picture class="sharp"><source media="(max-aspect-ratio: 5/4)" srcset="/images/final-tall.avif" /><img src="/images/final-wide.avif" alt="" loading="lazy" /></picture>
+        </div>
+        <h2>Your pictures, your disk</h2>
+        <p>Keep captures in a folder, or send them to storage you already have: Google Drive, Google Photos, iCloud, Nextcloud, WebDAV or any S3-compatible bucket. There is no FerroCapture server to send them to.</p>
+        <p><a class="button" data-frame href="#install">Install</a></p>
+      </section>
+    </main>
+    <footer data-theme="dark"><p>FerroCapture is made by Helms AI. Other names and logos belong to their owners.</p><nav aria-label="More"><a href="docs/">Docs</a><a href="docs/commands/">Commands</a><a href="https://github.com/Helms-AI/ferro-capture/releases">Releases</a><a href="https://github.com/Helms-AI/ferro-capture/issues">Problems</a><a href="https://github.com/Helms-AI/ferro-capture">Source</a></nav></footer>
+  </body>
+</html>

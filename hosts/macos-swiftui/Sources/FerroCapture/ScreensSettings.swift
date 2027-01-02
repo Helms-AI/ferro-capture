@@ -11,7 +11,7 @@ struct SettingsShellScreen: View {
         ("settings_security", "Privacy & Security"),
         ("settings_capture", "Capture & Audio"),
         ("settings_storage", "Storage Providers"),
-        ("settings_appearance", "Appearance (6 Themes)"),
+        ("settings_appearance", "Appearance"),
         ("settings_mcp", "Advanced & CLI/MCP"),
     ]
 
@@ -50,7 +50,7 @@ struct SettingsShellScreen: View {
             }
             .padding(12)
             .frame(width: 220)
-            .background(theme.surface)
+            .background(theme.rail)
             .overlay(alignment: .trailing) { Rectangle().fill(theme.borderSubtle).frame(width: 1) }
 
             ScrollView {
@@ -1010,42 +1010,68 @@ struct SettingsShellScreen: View {
         .background(theme.elevated.opacity(0.6))
     }
 
-    // MARK: - Tab 4: Appearance (6 Themes)
+    // MARK: - Appearance
 
     private var appearanceTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Appearance (@ferro/theme@1)").font(theme.displayFont(15)).foregroundStyle(theme.textPrimary)
-                Text("Choose from 6 unified themes synchronized between SwiftUI and ferro-capture-core.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.textMuted)
+        let appearance = model.appearance
+        return VStack(alignment: .leading, spacing: theme.spaceMd) {
+            Text("Appearance").font(theme.displayFont(15)).foregroundStyle(theme.textPrimary)
+            HStack(spacing: theme.spaceSm) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(appearance.selectedID == nil ? "Following shared appearance" : "Local appearance")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                    Text(theme.name).font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                if appearance.selectedID != nil && appearance.lastError != .engineUnavailable {
+                    FerroActionButton(title: "Follow shared appearance") { model.setTheme(nil) }
+                }
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(FerroThemeTokensDTO.catalog, id: \.id) { dto in
-                    let active = model.theme.id == dto.id
-                    Button { model.setTheme(dto.id) } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 6) {
-                                RoundedRectangle(cornerRadius: 3).fill(Color(ferroHex: dto.bgCanvas)).frame(height: 28)
-                                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                                RoundedRectangle(cornerRadius: 3).fill(Color(ferroHex: dto.bgSurface)).frame(height: 28)
-                                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                                RoundedRectangle(cornerRadius: 3).fill(Color(ferroHex: dto.accent)).frame(width: 28, height: 28)
-                            }
-                            HStack {
-                                Text(dto.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                Spacer()
-                                if active { FerroStatusLabel(text: "Active", color: theme.accent) }
-                            }
-                        }
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(active ? theme.accent : theme.borderSubtle, lineWidth: active ? 2 : 1))
+            if let message = appearance.notice {
+                Text(message).font(.system(size: 12)).foregroundStyle(theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if appearance.lastError != .engineUnavailable {
+                Text("Choose a theme for FerroCapture only. Other Ferro apps will keep their shared appearance.")
+                    .font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 184), spacing: theme.spaceMd)], spacing: theme.spaceMd) {
+                    ForEach(CaptureAppearance.presets, id: \.id) { preset in
+                        themeOption(preset, selected: appearance.selectedID == preset.id)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
+    }
+
+    private func themeOption(_ preset: UiThemeStyle, selected: Bool) -> some View {
+        Button { model.setTheme(preset.id) } label: {
+            VStack(alignment: .leading, spacing: theme.spaceSm) {
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: theme.radiusSm).fill(preset.canvas)
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle))
+                    RoundedRectangle(cornerRadius: theme.radiusSm).fill(preset.surface)
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle))
+                    RoundedRectangle(cornerRadius: theme.radiusSm).fill(preset.accent).frame(width: 28)
+                }
+                .frame(height: 28)
+                HStack {
+                    Text(preset.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark").foregroundStyle(theme.accent).accessibilityHidden(true)
+                    }
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius)
+                .strokeBorder(selected ? theme.accent : theme.borderSubtle, lineWidth: selected ? 2 : 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: - Tab 5: Advanced & CLI/MCP (11-mcp-cli-settings.png)

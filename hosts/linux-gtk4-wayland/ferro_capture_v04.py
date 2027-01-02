@@ -381,13 +381,16 @@ class RetentionPolicy:
     max_age_days: int = 90
     max_total_bytes: Optional[int] = None
     protect_pinned_and_tagged: bool = True
+    uploaded_only: bool = True
 
 
 def plan_vault_retention(
     entries: list[state.VaultEntry],
     policy: RetentionPolicy,
     now: Optional[datetime] = None,
+    vault_dir: Optional[Path] = None,
 ) -> dict[str, Any]:
+    """Files outside `vault_dir` are only linked, so cleanup leaves them alone."""
     ref_now = now if now is not None else datetime.now(timezone.utc)
     delete_ids: list[str] = []
     protected_ids: list[str] = []
@@ -395,7 +398,13 @@ def plan_vault_retention(
     kept: list[state.VaultEntry] = []
 
     for entry in entries:
-        is_protected = entry.is_kept or (policy.protect_pinned_and_tagged and bool(entry.tags))
+        # Only a share link proves an upload: the provider is also set when an upload fails.
+        is_protected = (
+            entry.is_kept
+            or (vault_dir is not None and not state.is_owned_file(entry.file_path, vault_dir))
+            or (policy.protect_pinned_and_tagged and bool(entry.tags))
+            or (policy.uploaded_only and not entry.remote_link)
+        )
         if is_protected:
             protected_ids.append(entry.id)
             kept.append(entry)
@@ -418,7 +427,7 @@ def plan_vault_retention(
         kept_sorted = sorted(kept, key=lambda e: e.created_at_iso, reverse=True)
         running_bytes = 0
         for entry in kept_sorted:
-            if entry.is_kept or (policy.protect_pinned_and_tagged and bool(entry.tags)):
+            if entry.id in protected_ids:
                 running_bytes += entry.byte_count
                 continue
             if running_bytes + entry.byte_count > policy.max_total_bytes:
@@ -438,6 +447,7 @@ def plan_vault_retention(
             "max_age_days": policy.max_age_days,
             "max_total_bytes": policy.max_total_bytes,
             "protect_pinned_and_tagged": policy.protect_pinned_and_tagged,
+            "uploaded_only": policy.uploaded_only,
         },
     }
 

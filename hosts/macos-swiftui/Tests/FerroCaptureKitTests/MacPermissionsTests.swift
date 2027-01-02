@@ -179,6 +179,16 @@ final class MacPermissionsTests: XCTestCase {
         XCTAssertEqual(axDecision.missingRecommended, [.accessibility])
     }
 
+    func testSigningTargetIsTheExecutableOutsideAnAppBundle() {
+        let folder = URL(fileURLWithPath: "/opt/plugin/runtime", isDirectory: true)
+        let cli = folder.appendingPathComponent("ferro-capture-macos-arm64")
+        XCTAssertEqual(MacPermissionsService.signingTarget(bundleURL: folder, executableURL: cli), cli)
+        XCTAssertEqual(MacPermissionsService.signingTarget(bundleURL: folder, executableURL: nil), folder)
+        let app = URL(fileURLWithPath: "/Applications/FerroCapture.app", isDirectory: true)
+        let inner = app.appendingPathComponent("Contents/MacOS/FerroCapture")
+        XCTAssertEqual(MacPermissionsService.signingTarget(bundleURL: app, executableURL: inner), app)
+    }
+
     func testInspectCodeSigningHandlesMissingAndSystemBinary() {
         let missing = URL(fileURLWithPath: "/nonexistent/ferro-capture-missing-\(UUID().uuidString).app")
         let missingInfo = MacPermissionsService.inspectCodeSigning(bundleURL: missing)

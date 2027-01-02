@@ -31,7 +31,8 @@ pub fn check_runtime(root: str) -> bool {
 
 pub fn test_macos(root: str) -> bool {
     if !have("swift") { say("SKIPPED: macOS tests (swift is not installed)"); return output("uname -s") != "Darwin" }
-    sh("swift test --package-path ${q(join(root, "hosts/macos-swiftui"))}")
+    let host: str = join(root, "hosts/macos-swiftui")
+    sh("swift test -j 2 --package-path ${q(host)}") && check_swift_resources(join(host, ".build/debug"))
 }
 
 pub fn test_linux(root: str) -> bool {
@@ -44,7 +45,7 @@ pub fn ferro_bin() -> str {
     if chosen.len() > 0u64 { chosen } else { "ferro" }
 }
 
-pub fn test_dev(root: str) -> bool { sh("cd ${q(root)} && ${q(ferro_bin())} test tools/dev") }
+pub fn test_dev(root: str) -> bool { sh("cd ${q(root)} && ${q(ferro_bin())} test tools/dev && ${q(ferro_bin())} test cli") }
 
 test "help_names_the_exact_version" {
     assert names_version("# x (v0.4.1)", "0.4.1") && names_version("# x (v0.4.1, Linux)", "0.4.1")

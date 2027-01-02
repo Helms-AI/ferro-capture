@@ -17,7 +17,7 @@ ferro build --plugger plugger.lock --target linux-aarch64 src/main.ferro -o .bui
 
 | File | Responsibility |
 | :--- | :--- |
-| `meson.build` | Meson install definition (`version: '0.5.0'`) installing `ferro_capture_gtk4.py`, `storage_providers.py`, and `hotkeys_and_tray.py` |
+| `meson.build` | Meson install definition (`version: '0.6.0'`) installing `ferro_capture_gtk4.py`, `storage_providers.py`, and `hotkeys_and_tray.py` |
 | `ferro_capture_gtk4.py` | Typed `stdio_ndjson` client matching `src/main.ferro`, all **11 screens**, all **6 `@ferro/theme@1` themes** (+ GTK4 CSS export), and `xdg-desktop-portal` / `grim`+`slurp` / `wf-recorder` / Tesseract capture abstraction |
 | `hotkeys_and_tray.py` | All **26 `@ferro/hotkeys@1` actions** across 4 categories, **4 presets** (`ferro`, `macos`, `cleanshot`, `sharex`), live conflict detector, XDG `GlobalShortcuts` trigger mappings, and full categorized **StatusNotifierItem** tray menu |
 | `storage_providers.py` | All **9 `@ferro/storage@1` provider contracts** (default-enabled; `icloud` marked `available_on_linux=False` for picker parity), RFC 7636 PKCE `S256`, custom Client ID override, `LibsecretSecretStore` (`secret-tool` / Secret Service), Google Photos `supports_share_link=False` (`appendonly` + `readonly.appcreateddata`), and EIP `IdempotentUploadRouter` + DLQ |

@@ -1,0 +1,45 @@
+namespace json;
+
+test "values_are_listed_with_paths" {
+    let d: Document = parse("{\"a\": [{\"b\":\"x,\\\"y\\\"\"}, {\"b\": true, \"c\":{}}], \"d\":{\"e\":-1.5e3}, \"f\":[], \"g\":\"\\u00e9\\/\"}")
+    assert d.valid && d.entries.len() == 4u64
+    assert d.entries[0].path == "a.0.b" && d.entries[0].value == "x,\"y\"" && d.entries[0].quoted
+    assert d.entries[1].path == "a.1.b" && d.entries[1].value == "true" && !d.entries[1].quoted
+    assert d.entries[2].path == "d.e" && d.entries[2].value == "-1.5e3"
+    assert d.entries[3].path == "g" && d.entries[3].value == "é/"
+}
+
+test "surrogate_pairs_become_one_character" {
+    let d: Document = parse("\"\\ud83d\\ude00\"")
+    assert d.valid && d.entries[0].value == "😀" && d.entries[0].path == ""
+    assert !parse("\"\\ud83d\"").valid && !parse("\"\\ude00\"").valid
+}
+
+test "invalid_json_has_no_entries" {
+    let bad: Vec<str> = "|{|}|{\"a\":1|{\"a\" 1}|{\"a\":1,}|[1,]|[1 2]|{a:1}|{} x|tru|01|1.|-|+1|\"a|\"\\x\"|\"\\u12g4\"|nan".split("|")
+    let i: u64 = 0u64
+    while i < bad.len() {
+        let d: Document = parse(bad[i])
+        assert !d.valid && d.entries.len() == 0u64
+        i = i + 1u64
+    }
+    assert !parse("\"a\nb\"").valid
+}
+
+priv fn nested(depth: u64) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < depth { out.push("["); i = i + 1u64 }
+    while i > 0u64 { out.push("]"); i = i - 1u64 }
+    out
+}
+
+test "nesting_has_a_limit" {
+    assert parse(nested(60u64)).valid && !parse(nested(70u64)).valid && !parse(nested(100000u64)).valid
+}
+
+test "a_dot_in_a_key_is_not_a_path" {
+    let d: Document = parse("{\"a.b\":1}")
+    assert d.valid && d.entries[0].path != "a.b" && first(d, "a.b") == ""
+    assert first(parse("{\"a\":{\"b\":\"x\"}}"), "a.b") == "x"
+}

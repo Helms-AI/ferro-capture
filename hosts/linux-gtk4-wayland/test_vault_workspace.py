@@ -131,6 +131,20 @@ class VaultWorkspaceTests(unittest.TestCase):
         self.assertFalse(json.loads(call("vault_get",refs))["ok"])
         self.assertEqual(self.store.granted(), [])
 
+    def test_checked_requests_carry_sources_as_text(self) -> None:
+        """The shared relay (`cli/mcp.ferro`) checks each type and then passes every value as text."""
+        self.store.grant([self.entry])
+        server = cli.LinuxMcpServer(self.runtime)
+
+        def call(name: str, arguments: dict[str, str]) -> str:
+            line = json.dumps({"id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+            return str(json.loads(server.handle_checked_line(line) or "")["result"]["content"][0]["text"])
+
+        refs = json.dumps([{"id": self.entry.id, "revision": self.entry.revision}])
+        self.assertEqual(json.loads(call("vault_get", {"sources": refs}))["data"]["markdown"], state.vault_brief([self.entry]).markdown)
+        tag = call("vault_tag", {"id": self.entry.id, "revision": "1", "tags": "a", "propose": "true"})
+        self.assertEqual(json.loads(tag)["error"]["code"], "REVIEW_REQUIRED")
+
     def test_expiry_revoke_and_invalid_source(self) -> None:
         self.store.grant([self.entry], now=datetime.now(timezone.utc)-timedelta(hours=1))
         self.assertEqual(self.store.granted(), [])
@@ -195,9 +209,21 @@ class VaultWorkspaceTests(unittest.TestCase):
             run.assert_not_called()
         self.assertEqual(self.shot.read_bytes(), b"new content")
 
+    def test_cleanup_leaves_linked_files_out_of_the_plan(self) -> None:
+        with TemporaryDirectory() as elsewhere:
+            linked = Path(elsewhere) / "linked.png"
+            linked.write_bytes(b"linked")
+            entry = self.store.add_file(linked, kind="image")
+            plan = cli.v04.plan_vault_retention(
+                self.store.list_entries(), cli.v04.RetentionPolicy(max_age_days=0, max_total_bytes=0, uploaded_only=False),
+                datetime.now(timezone.utc) + timedelta(days=1), vault_dir=self.store.vault_dir)
+            self.assertNotIn(entry.id, plan["delete_ids"])
+            self.assertIn(entry.id, plan["protected_ids"])
+            self.assertIn(self.entry.id, plan["delete_ids"])
+
     def test_cleanup_aborts_for_changed_capture(self) -> None:
         import ferro_capture_v04 as v04
-        plan = v04.plan_vault_retention([self.entry], v04.RetentionPolicy(max_age_days=0),
+        plan = v04.plan_vault_retention([self.entry], v04.RetentionPolicy(max_age_days=0, uploaded_only=False),
                                         datetime.now(timezone.utc) + timedelta(days=1))
         self.store.add_tags(self.entry.id, ["important"])
         with patch("shutil.which", return_value="gio"), patch("subprocess.run") as run:

@@ -314,10 +314,10 @@ class McpPolicyStore:
         if not isinstance(raw, dict):
             return McpPolicyConfig()
         return McpPolicyConfig(
-            auto_redact_pii=bool(raw.get("auto_redact_pii", raw.get("autoRedactPii", True))),
+            auto_redact_pii=raw.get("auto_redact_pii", raw.get("autoRedactPii")) is not False,
             pulse_tray_on_activity=bool(raw.get("pulse_tray_on_activity", raw.get("pulseTrayOnActivity", True))),
-            allow_upload=bool(raw.get("allow_upload", raw.get("allowUpload", False))),
-            allow_av=bool(raw.get("allow_av", raw.get("allowAv", False))),
+            allow_upload=raw.get("allow_upload", raw.get("allowUpload")) is True,
+            allow_av=raw.get("allow_av", raw.get("allowAv")) is True,
         )
 
     def save(self, policy: McpPolicyConfig) -> None:
@@ -537,6 +537,12 @@ def _sha256_file(path: Path) -> str:
                 break
             h.update(chunk)
     return h.hexdigest()
+
+
+def is_owned_file(file_path: str, vault_dir: Path) -> bool:
+    """True when the Vault holds the file itself, and not a link to a file somewhere else."""
+    path = Path(file_path)
+    return path.resolve().parent == vault_dir.resolve() and not path.is_symlink()
 
 
 class LocalVaultStore:
@@ -819,7 +825,7 @@ class LocalVaultStore:
                 raise ValueError("Capture changed. Review it again before removing it.")
             if delete_file:
                 p = Path(target.file_path)
-                if p.resolve().parent != self.vault_dir.resolve() or p.is_symlink() or target.is_kept or any(e.file_path == target.file_path for e in remaining):
+                if not is_owned_file(target.file_path, self.vault_dir) or target.is_kept or any(e.file_path == target.file_path for e in remaining):
                     raise PermissionError("This capture is linked, kept or shared. Remove the Vault entry only.")
                 if p.exists():
                     if not p.is_file() or shutil.which("gio") is None:

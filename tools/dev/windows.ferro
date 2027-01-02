@@ -31,10 +31,36 @@ pub fn check_windows_runtime(path: str, version: str) -> bool {
     true
 }
 
+pub fn windows_front() -> str { "plugin/runtime/ferro-capture-shared-windows-x86_64.exe" }
+
+// UTF-8 as the code page lets arguments hold any text.
+pub fn front_manifest(digest: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><!-- cli-sources:${digest} --><application xmlns=\"urn:schemas-microsoft-com:asm.v3\"><windowsSettings><activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage></windowsSettings></application></assembly>\n"
+}
+
+priv fn build_windows_front(root: str, work: str, out_dir: str) -> bool {
+    let linker: str = zig()
+    if linker.len() == 0u64 { return fail_with("zig is required to link the Windows front end (pip install ziglang, or set FERRO_ZIG)") }
+    let manifest: str = join(work, "shared.manifest")
+    let target: str = join(out_dir, "ferro-capture-shared-windows-x86_64.exe")
+    write(manifest, front_manifest(front_digest(root)))
+        && sh("${q(ferro_bin())} build --target windows-x86_64 ${q(join(root, "cli"))} -o ${q(join(work, "shared.obj"))}")
+        && sh("cd ${q(work)} && ${linker} cc -target x86_64-windows-gnu -s shared.obj shared.manifest -o shared.exe")
+        && sh("cp ${q(join(work, "shared.exe"))} ${q(target)} && chmod 755 ${q(target)}")
+}
+
 priv fn dotnet_env() -> str { "export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; " }
 
-// Publishes the CLI as one win-x64 file that uses the installed .NET runtime. Works on any OS.
+// Builds both Windows programs. Works on any OS.
 pub fn build_windows(root: str, out_dir: str) -> bool {
+    let work: str = make_temp_dir()
+    let ok: bool = build_windows_platform(root, out_dir) && build_windows_front(root, work, out_dir)
+    drop_temp_dir(work)
+    ok
+}
+
+// Publishes the CLI as one win-x64 file that uses the installed .NET runtime.
+priv fn build_windows_platform(root: str, out_dir: str) -> bool {
     if !have("dotnet") { return fail_with("dotnet is required to build the Windows runtime") }
     let work: str = make_temp_dir()
     let project: str = join(root, "hosts/windows-winui3/Cli/FerroCapture.Windows.Cli.csproj")
@@ -55,13 +81,15 @@ priv fn run_windows_cli(root: str, work: str, version: str) -> bool {
     if !sh("${dotnet_env()}dotnet build ${q(project)} --nologo -c Release --artifacts-path ${q(join(work, "cli"))}") { return false }
     let dll: str = output("find ${q(join(work, "cli/bin"))} -name ferro-capture-windows-x86_64.dll | head -n 1")
     if dll.len() == 0u64 { return fail_with("the Windows CLI build produced no ferro-capture-windows-x86_64.dll") }
-    check_llms_help("Windows CLI", "dotnet ${q(dll)}", version)
+    // The CLI starts the shared program that sits beside it.
+    if !add_local_front(root, slice(dll, 0u64, dll.len() - "ferro-capture-windows-x86_64.dll".len())) { return false }
+    check_relay_through("Windows", "dotnet ${q(dll)}", work) && check_llms_help("Windows CLI", "dotnet ${q(dll)}", version) && check_platform_commands(root, "windows", "dotnet ${q(dll)} help --json")
 }
 
 // CI must have dotnet. Elsewhere a missing dotnet skips the compile steps.
 pub fn test_windows(root: str) -> bool {
     let version: str = current_version(root)
-    if !check_windows_runtime(join(root, windows_runtime()), version) { return false }
+    if !check_windows_runtime(join(root, windows_runtime()), version) || !check_front_file(root, windows_front(), "MZ", "build windows") { return false }
     if !have("dotnet") {
         if env("CI") == "true" { return fail_with("dotnet is required in CI to compile and test the Windows host") }
         say("SKIPPED: Windows compile and tests (dotnet is not installed)")
@@ -70,7 +98,7 @@ pub fn test_windows(root: str) -> bool {
     let work: str = make_temp_dir()
     let tests: str = join(root, "hosts/windows-winui3/Tests/FerroCapture.Windows.Tests.csproj")
     let ok: bool = sh("${dotnet_env()}dotnet test ${q(tests)} --artifacts-path ${q(join(work, "tests"))}")
-        && build_windows(root, join(work, "runtime"))
+        && build_windows_platform(root, join(work, "runtime"))
         && check_windows_runtime(join(work, "runtime/ferro-capture-windows-x86_64.exe"), version)
         && run_windows_cli(root, work, version)
     drop_temp_dir(work)

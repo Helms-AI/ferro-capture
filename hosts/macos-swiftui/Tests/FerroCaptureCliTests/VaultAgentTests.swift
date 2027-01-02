@@ -481,3 +481,27 @@ extension VaultAgentTests {
         }
     }
 }
+
+extension VaultAgentTests {
+    /// The shared relay (`cli/mcp.ferro`) checks each type and then passes every value as text.
+    func testCheckedRequestsCarrySourcesAndSuggestionsAsText() throws {
+        let cli = try CommandDispatcher(vaultRoot: root)
+        let item = try insert(cli)
+        try VaultGrantStore(rootDirectory: root).grant(entries: [item])
+        let server = McpServer(dispatcher: cli)
+        func call(_ tool: String, _ arguments: [String: String]) throws -> String {
+            let text = String(decoding: try JSONEncoder().encode(arguments), as: UTF8.self)
+            return try XCTUnwrap(server.handleCheckedLine(
+                #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"\#(tool)","arguments":\#(text)}}"#))
+        }
+        let brief = try call("vault_get", ["sources": #"[{"id":"\#(item.id)","revision":1}]"#])
+        XCTAssertTrue(brief.contains("structuredContent"))
+        XCTAssertTrue(brief.contains("Payment timeout"))
+        let tag = try call("vault_tag", ["id": item.id, "revision": "1", "tags": "checkout,bug", "propose": "true"])
+        XCTAssertTrue(tag.contains("proposalId"), tag)
+        XCTAssertEqual(cli.vault.entry(withId: item.id), item)
+        XCTAssertTrue(try call("vault_get", ["sources": "[]"]).contains("INVALID_VAULT_REQUEST"))
+        let unchecked = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vault_get","arguments":{"id":7}}}"#
+        XCTAssertTrue(try XCTUnwrap(server.handleCheckedLine(unchecked)).contains("-32602"))
+    }
+}

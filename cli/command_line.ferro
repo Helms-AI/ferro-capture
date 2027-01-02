@@ -1,0 +1,124 @@
+// Typed commands. plan() turns the command line into one JSON document for the platform program:
+//
+//     ferro-capture-shared plan STATE_DIR "$HOME" ARGS | platform run-checked
+//
+//   {"state_dir","allow_upload","allow_av","redact_pii","command","arguments"}   run this checked command
+//   {"command":"help","arguments":{}}                                            list commands and what this platform can do
+//   {"reply","exit_code"}                                                        print this and stop
+//   {"reply","exit_code","state_dir","refused_command","refused_target"}         also record the refusal
+// An empty state_dir means the platform's usual folder.
+namespace capture;
+
+struct CommandLine { words: Vec<str>, values: Vec<Value>, bare: Vec<str>, state_dir: str, state_dirs: u64, allow_upload: bool, allow_av: bool, redact_pii: bool, help: bool, llms: bool }
+
+priv fn until(s: str, end: u64) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < end { out.push_byte(s.byte(i)); i = i + 1u64 }
+    out
+}
+
+priv fn is_option(s: str) -> bool { s.len() >= 2u64 && s.byte(0u64) == 45u8 && s.byte(1u64) == 45u8 }
+
+// A Unix path, or a Windows drive or network path.
+pub fn is_absolute(s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    if s.byte(0u64) == 47u8 { return true }
+    if s.len() < 3u64 { return false }
+    let slash: bool = s.byte(2u64) == 92u8 || s.byte(2u64) == 47u8
+    (s.byte(1u64) == 58u8 && slash) || (s.byte(0u64) == 92u8 && s.byte(1u64) == 92u8)
+}
+
+priv fn read_command_line(args: Vec<str>, home: str) -> CommandLine {
+    let c: CommandLine = CommandLine { words: Vec.new(), values: Vec.new(), bare: Vec.new(), state_dir: "", state_dirs: 0u64, allow_upload: false, allow_av: false, redact_pii: true, help: false, llms: false }
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i]
+        i = i + 1u64
+        if a == "--allow-upload" { c.allow_upload = true }
+        else if a == "--allow-av" { c.allow_av = true }
+        else if a == "--no-auto-redact-pii" { c.redact_pii = false }
+        else if a == "--help" || a == "-h" { c.help = true }
+        else if a == "--llms" { c.llms = true }
+        else if a == "--json" {}
+        else if !is_option(a) { c.words.push(a) }
+        else {
+            let text: str = slice_from(a, 2u64)
+            let equals: u64 = text.find("=")
+            let name: str = text
+            let value: str = "true"
+            if equals < text.len() { name = until(text, equals); value = slice_from(text, equals + 1u64) }
+            else if i < args.len() && !is_option(args[i]) { value = args[i]; i = i + 1u64 }
+            else { c.bare.push(name) }
+            if name == "vault-root" {
+                c.state_dirs = c.state_dirs + 1u64
+                c.state_dir = from_home(value, home)
+            } else { c.values.push(Value { name: name, value: value }) }
+        }
+    }
+    c
+}
+
+priv fn print_only(text: str, exit_code: str) -> str { "{\"reply\":${json_text(text)},\"exit_code\":${exit_code}}" }
+priv fn print_problem(r: Request) -> str { print_only(problem_json(r.command, r.problem), "1") }
+
+priv fn missing_value(c: CommandLine, command: str) -> str {
+    let i: u64 = 0u64
+    while i < c.bare.len() {
+        if !is_switch(command, c.bare[i]) { return c.bare[i] }
+        i = i + 1u64
+    }
+    if c.state_dirs > 0u64 && c.state_dir.len() == 0u64 { "vault-root" } else { "" }
+}
+
+priv fn true_or_false(b: bool) -> str { if b { "true" } else { "false" } }
+
+priv fn from_home(path: str, home: str) -> str {
+    if starts_with(path, "~/") || starts_with(path, "~\\") { "${home}${slice_from(path, 1u64)}" } else if path == "~" { home } else { path }
+}
+
+// Where the macOS app keeps its Vault and permissions: the folder chosen in Settings, or the usual one.
+pub fn chosen_folder(settings: str, usual: str, home: str) -> str {
+    let chosen: str = from_home(json.first(json.parse(settings), "localVaultPath"), home)
+    if is_absolute(chosen) { chosen } else { usual }
+}
+
+// The folder named on the command line, or "".
+pub fn named_state_dir(args: Vec<str>, home: str) -> str { read_command_line(args, home).state_dir }
+
+// How the launcher starts: "mcp FOLDER" (FOLDER may be empty), "skills", "command", or "" when the folder is unclear.
+pub fn route(args: Vec<str>, home: str) -> str {
+    let c: CommandLine = read_command_line(args, home)
+    let word: str = if c.words.len() > 0u64 { c.words[0] } else { "" }
+    if word == "skills" && !c.help { return "skills" }
+    if word != "mcp" || c.help { return "command" }
+    let i: u64 = 0u64
+    while i < c.bare.len() {
+        if c.bare[i] == "vault-root" { return "" }
+        i = i + 1u64
+    }
+    if c.state_dirs > 1u64 || (c.state_dirs == 1u64 && c.state_dir.len() == 0u64) { "" } else { "mcp ${c.state_dir}" }
+}
+
+// saved is the policy file in the state folder. Flags can add permissions for this one command.
+pub fn plan(args: Vec<str>, home: str, saved: Policy) -> str {
+    let c: CommandLine = read_command_line(args, home)
+    if c.words.len() == 0u64 || c.words[0] == "help" {
+        if c.llms { return print_only(llms_card(), "0") }
+        return "{\"command\":\"help\",\"arguments\":{}}"
+    }
+    let word: str = c.words[0]
+    if c.help && command_help(word).len() > 0u64 { return print_only(command_help(word), "0") }
+    let r: Request = build_request(word, c.values)
+    if r.problem.code.len() > 0u64 { return print_problem(r) }
+    let missing: str = missing_value(c, word)
+    if missing.len() > 0u64 { return print_problem(refused(r.command, "MISSING_VALUE", "--${missing} needs a value.", "Use --${missing} VALUE, or --${missing}=VALUE when the value starts with dashes.")) }
+    if c.state_dirs > 1u64 { return print_problem(refused(r.command, "DUPLICATE_ARGUMENT", "vault-root was given more than once.", "Give each argument once.")) }
+    if c.words.len() > 1u64 { return print_problem(refused(r.command, "UNEXPECTED_TEXT", "Unexpected text: ${c.words[1]}", "Name every value, for example --path FILE.")) }
+    let refusal: Problem = check_policy(r, Policy { allow_upload: saved.allow_upload || c.allow_upload, allow_av: saved.allow_av || c.allow_av, redact_pii: saved.redact_pii && c.redact_pii })
+    if refusal.code.len() > 0u64 {
+        return "{\"reply\":${json_text(problem_json(r.command, refusal))},\"exit_code\":1,\"state_dir\":${json_text(c.state_dir)},\"refused_command\":${json_text(r.command)},\"refused_target\":${json_text(one_field(value_of(r, "provider")))}}"
+    }
+    let out: str = "{\"state_dir\":${json_text(c.state_dir)},\"allow_upload\":${true_or_false(c.allow_upload)},\"allow_av\":${true_or_false(c.allow_av)},\"redact_pii\":${true_or_false(c.redact_pii)},\"command\":${json_text(r.command)},\"arguments\":${values_json(r.values)}}"
+    out
+}

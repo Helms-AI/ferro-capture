@@ -19,6 +19,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import ferro_capture_gtk4 as host  # noqa: E402
+import ferro_capture_state as state  # noqa: E402
 import storage_providers as sp  # noqa: E402
 import hotkeys_and_tray as ht  # noqa: E402
 
@@ -714,12 +715,8 @@ class LinuxCliAndMcpTests(unittest.TestCase):
         engine = host.WaylandCaptureEngine(caps=caps, runner=fake_run)
         return cli.LinuxCliDispatcher(state_dir=state_dir, vault_dir=vault_dir, engine=engine)
 
-    def test_help_llms_under_2kb_and_help_json_schema(self) -> None:
+    def test_help_json_schema(self) -> None:
         import ferro_capture_cli as cli
-
-        llms = cli.build_help_llms()
-        self.assertGreater(len(llms.encode("utf-8")), 100)
-        self.assertLess(len(llms.encode("utf-8")), 2048)
 
         catalog = cli.build_help_json()
         self.assertEqual(catalog["schema_version"], 1)
@@ -792,7 +789,7 @@ class LinuxCliAndMcpTests(unittest.TestCase):
                 if e.id == e_old.id:
                     e.created_at_iso = "2020-01-01T00:00:00+00:00"
                 entries_backdated.append(e)
-            policy = v04.RetentionPolicy(max_age_days=30, protect_pinned_and_tagged=True)
+            policy = v04.RetentionPolicy(max_age_days=30, protect_pinned_and_tagged=True, uploaded_only=False)
             plan = v04.plan_vault_retention(entries_backdated, policy=policy)
             self.assertIn(e_old.id, plan["delete_ids"])
             self.assertIn(e1.id, plan["protected_ids"])
@@ -1059,21 +1056,132 @@ class LinuxCliAndMcpTests(unittest.TestCase):
             ):
                 self.assertEqual(gtk_host.launcher_exec_path(), str(runtime))
 
-    def test_cli_main_help_llms_and_json_stdout(self) -> None:
+    def _fake_front(self, folder: str, script: str) -> Path:
+        program = Path(folder) / "front"
+        program.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+        program.chmod(0o755)
+        return program
+
+    def _main(self, argv: list[str], program: Path) -> tuple[int, str]:
         import ferro_capture_cli as cli
 
-        buf = io.StringIO()
-        with mock.patch("sys.stdout", buf):
-            code = cli.main(["help", "--llms"])
-        self.assertEqual(code, 0)
-        self.assertLess(len(buf.getvalue().encode("utf-8")), 2048)
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            code = cli.main(argv, program)
+        return code, out.getvalue()
 
-        buf2 = io.StringIO()
-        with mock.patch("sys.stdout", buf2):
-            code2 = cli.main(["help", "--json"])
-        self.assertEqual(code2, 0)
-        parsed = json.loads(buf2.getvalue())
-        self.assertEqual(parsed["schema_version"], 1)
+    def test_main_runs_nothing_without_a_readable_front_end(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}):
+            code, out = self._main(["status"], Path(tmp) / "missing")
+            self.assertEqual((code, json.loads(out)["error"]["code"]), (1, "RUNTIME_MISSING"))
+            for reply in ("", "garbage", "null", "{}", '{"command":"status","arguments":{"a":1}}', '{"reply":"x"}'):
+                code, out = self._main(["status"], self._fake_front(tmp, f"printf '%s' '{reply}'"))
+                self.assertEqual((code, json.loads(out)["error"]["code"]), (1, "INVALID_CHECKED_COMMAND"))
+
+    def test_main_prints_replies_audits_refusals_and_rechecks_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._main(["x"], self._fake_front(tmp, """echo '{"reply":"card","exit_code":0}'""")), (0, "card\n"))
+            refused = json.dumps({"reply": "no", "exit_code": 1, "state_dir": tmp, "refused_command": "storage-upload", "refused_target": "box"})
+            self.assertEqual(self._main(["x"], self._fake_front(tmp, f"echo '{refused}'")), (1, "no\n"))
+            self.assertIn("storage-upload", (Path(tmp) / "audit.jsonl").read_text(encoding="utf-8"))
+            mic = json.dumps({"state_dir": tmp, "command": "record-start", "arguments": {"mic": "true"}})
+            code, out = self._main(["x"], self._fake_front(tmp, f"echo '{mic}'"))
+            self.assertEqual((code, json.loads(out)["error"]["code"]), (1, "POLICY_AV_DISABLED"))
+            code, out = self._main(["help", "--json"], self._fake_front(tmp, """echo '{"command":"help","arguments":{}}'"""))
+            self.assertEqual((code, json.loads(out)["schema_version"]), (0, 1))
+
+    def test_checked_relay_lines(self) -> None:
+        import ferro_capture_cli as cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatcher = self._make_cli(tmp)
+            server = cli.LinuxMcpServer(dispatcher)  # type: ignore[arg-type]
+            self.assertEqual(server.handle_checked_line('={"id":1}'), '{"id":1}')
+            self.assertEqual(server.handle_checked_line('!storage-upload\tbox\t{"id":3}'), '{"id":3}')
+            self.assertIn("denied", (Path(tmp) / "state" / "audit.jsonl").read_text(encoding="utf-8"))
+            self.assertIn("-32603", server.handle_checked_line("!broken") or "")
+
+    def test_arguments_linux_would_ignore_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatcher = self._make_cli(tmp)
+            for cmd, args in (("record-start", {"window_id": "4"}), ("record-start", {"camera": "true"}), ("vault-dedupe", {"apply": "true"}), ("capture-display", {"region": "1,2,3,4"})):
+                res = dispatcher.dispatch(cmd, args, allow_av=True)  # type: ignore[attr-defined]
+                self.assertEqual(res["error"]["code"], "UNSUPPORTED_ARGUMENT", cmd)
+
+    def test_retention_keeps_captures_that_were_not_uploaded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatcher = self._make_cli(tmp)
+            vault = dispatcher.vault  # type: ignore[attr-defined]
+            ids = {}
+            for name in ("uploaded", "failed", "never"):
+                file = vault.vault_dir / f"{name}.png"
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(name.encode())
+                ids[name] = vault.add_file(file, kind="image").id
+            vault.set_remote_link(ids["uploaded"], "box", "https://example.com/a")
+            vault.set_remote_link(ids["failed"], "box", None)
+            entries = vault.list_entries()
+            for entry in entries:
+                entry.created_at_iso = "2020-01-01T00:00:00+00:00"
+            vault._save_unlocked(entries)
+            run = lambda **args: dispatcher.dispatch("vault-retention", args)["data"]  # type: ignore[attr-defined]  # noqa: E731
+            preview = run()
+            self.assertEqual((preview["dry_run"], preview["delete_ids"]), (True, [ids["uploaded"]]))
+            self.assertEqual(len(run(max_total_bytes="0")["delete_ids"]), 1)
+
+            def trash(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                Path(command[-1]).unlink()
+                return subprocess.CompletedProcess(command, 0)
+
+            with mock.patch("shutil.which", return_value="gio"), mock.patch("subprocess.run", side_effect=trash):
+                self.assertEqual(run(apply="true")["deleted_count"], 1)
+                self.assertEqual(run(apply="true", uploaded_only="false")["deleted_count"], 2)
+
+    def test_policy_file_must_say_true_exactly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mcp-policy.json"
+            path.write_text('{"allow_upload":"false","allowAv":"false","auto_redact_pii":"false"}', encoding="utf-8")
+            policy = state.McpPolicyStore(path).load()
+            self.assertEqual((policy.allow_upload, policy.allow_av, policy.auto_redact_pii), (False, False, True))
+
+    def test_typed_recording_outlives_the_command_and_stop_waits_for_the_file(self) -> None:
+        recorder = """
+import signal, sys, time
+def finish(*_):
+    time.sleep(0.4)
+    open(sys.argv[1], "w").write("done")
+    sys.exit(0)
+signal.signal(signal.SIGINT, finish)
+open(sys.argv[1] + ".ready", "w").close()
+for _ in range(100):
+    print("frame", file=sys.stderr, flush=True)
+    time.sleep(0.05)
+"""
+        starter = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import ferro_capture_gtk4 as host
+folder, program = Path(sys.argv[2]), Path(sys.argv[3])
+engine = host.WaylandCaptureEngine(pid_file=folder / "recording.json")
+engine._caps = type("Caps", (), {"preferred_video_backend": host.LinuxCaptureBackendKind.X11_FFMPEG, "has_xdg_portal": False})()
+engine.plan_video_recording = lambda output_path, **_: (sys.executable, str(program), str(output_path))
+engine.start_video_recording(folder / "clip.mp4")
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "recorder.py").write_text(recorder, encoding="utf-8")
+            here = str(Path(host.__file__).resolve().parent)
+            subprocess.run([sys.executable, "-B", "-c", starter, here, tmp, str(folder / "recorder.py")], check=True)
+            for _ in range(60):
+                if (folder / "clip.mp4.ready").exists():
+                    break
+                time.sleep(0.05)
+            time.sleep(0.3)
+            engine = host.WaylandCaptureEngine(pid_file=folder / "recording.json")
+            self.assertIsNotNone(engine.active_recording_pid)
+            self.assertIsNotNone(engine.stop_video_recording())
+            self.assertEqual((folder / "clip.mp4").read_text(encoding="utf-8"), "done")
 
 
 if __name__ == "__main__":

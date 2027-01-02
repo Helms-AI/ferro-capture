@@ -1,0 +1,142 @@
+// The MCP arguments that are more than plain text: lists of sources and tags, and the exact values that suggest an edit.
+// Everything reaches the platform as text, so the types are checked here.
+namespace capture;
+
+pub struct Typed { pub value: str, pub problem: str }
+
+priv fn typed_problem(text: str) -> Typed { Typed { value: "", problem: text } }
+priv fn typed(value: str) -> Typed { Typed { value: value, problem: "" } }
+
+pub fn takes_list(name: str) -> bool { name == "sources" || name == "tags" }
+
+// A plain whole number from 1, in at most nine digits.
+pub fn is_positive(text: str) -> bool {
+    if text.len() == 0u64 || text.len() > 9u64 || text.byte(0u64) == 48u8 { return false }
+    let i: u64 = 0u64
+    while i < text.len() {
+        if text.byte(i) < 48u8 || text.byte(i) > 57u8 { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+// "" when the value has the type that this argument needs.
+pub fn exact_type_problem(name: str, value: str, quoted: bool) -> str {
+    if takes_list(name) { return "${name} must be a list." }
+    if name == "revision" && (quoted || !is_positive(value)) { return "revision must be a whole number from 1." }
+    if name == "propose" && (quoted || (value != "true" && value != "false")) { return "propose must be true or false." }
+    ""
+}
+
+priv fn group_at(d: json.Document, path: str) -> json.Group {
+    let i: u64 = 0u64
+    while i < d.groups.len() {
+        if d.groups[i].path == path { return d.groups[i] }
+        i = i + 1u64
+    }
+    json.Group { path: "", list: false, size: 0u64 }
+}
+
+priv fn entry_at(d: json.Document, path: str) -> json.Entry {
+    let i: u64 = 0u64
+    while i < d.entries.len() {
+        if d.entries[i].path == path { return d.entries[i] }
+        i = i + 1u64
+    }
+    json.Entry { path: "", value: "", quoted: false }
+}
+
+// Up to 20 sources, each with an id and a revision and nothing else. The result always has the same key order.
+priv fn sources_text(d: json.Document, path: str) -> Typed {
+    let wanted: str = "sources must list 1 to 20 captures, each with only an id and a revision."
+    let list: json.Group = group_at(d, path)
+    if !list.list || list.size == 0u64 || list.size > 20u64 { return typed_problem(wanted) }
+    let out: str = "["
+    let i: u64 = 0u64
+    while i < list.size {
+        let item: json.Group = group_at(d, "${path}.${i}")
+        let id: json.Entry = entry_at(d, "${path}.${i}.id")
+        let revision: json.Entry = entry_at(d, "${path}.${i}.revision")
+        if item.list || item.size != 2u64 || !id.quoted || id.value.len() == 0u64 || revision.quoted || !is_positive(revision.value) { return typed_problem(wanted) }
+        if i > 0u64 { out.push(",") }
+        out.push("{\"id\":${json_text(id.value)},\"revision\":${revision.value}}")
+        i = i + 1u64
+    }
+    out.push("]")
+    typed(out)
+}
+
+priv fn tags_text(d: json.Document, path: str) -> Typed {
+    let wanted: str = "tags must list 1 to 10 short texts without commas."
+    let list: json.Group = group_at(d, path)
+    if !list.list || list.size == 0u64 || list.size > 10u64 { return typed_problem(wanted) }
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < list.size {
+        let tag: json.Entry = entry_at(d, "${path}.${i}")
+        if !tag.quoted || tag.value.len() == 0u64 || tag.value.find(",") < tag.value.len() { return typed_problem(wanted) }
+        if i > 0u64 { out.push(",") }
+        out.push(tag.value)
+        i = i + 1u64
+    }
+    typed(out)
+}
+
+pub fn list_text(d: json.Document, name: str, path: str) -> Typed {
+    if name == "sources" { return sources_text(d, path) }
+    if name == "tags" { return tags_text(d, path) }
+    typed_problem("Arguments must be text, numbers or booleans, not lists or objects.")
+}
+
+priv fn one_of(list: str, name: str) -> bool {
+    let all: Vec<str> = list.split(",")
+    let i: u64 = 0u64
+    while i < all.len() {
+        if all[i] == name { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+// Agents may only preview cleanup. Removing captures is reviewed in Vault.
+pub fn is_preview_only(tool: str) -> bool { tool == "vault_dedupe" || tool == "vault_retention" }
+
+priv fn is_offered(tool: str, name: str) -> bool {
+    !(is_preview_only(tool) && name == "apply") && !(tool == "vault_semantic_search" && name == "image")
+}
+
+priv fn argument_schema(c: CommandSpec, a: Argument) -> str {
+    let help: str = "\"description\":${json_text(a.help)}"
+    if a.name == "sources" {
+        return "{\"type\":\"array\",${help},\"minItems\":1,\"maxItems\":20,\"items\":{\"type\":\"object\",\"required\":[\"id\",\"revision\"],\"properties\":{\"id\":{\"type\":\"string\"},\"revision\":{\"type\":\"integer\",\"minimum\":1}},\"additionalProperties\":false}}"
+    }
+    if a.name == "tags" { return "{\"type\":\"array\",${help},\"minItems\":1,\"maxItems\":10,\"items\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":40}}" }
+    let vault: bool = starts_with(c.mcp_tool, "vault_")
+    if vault && one_of("revision,cursor,limit,max_distance,max_age_days,max_total_bytes", a.name) { return "{\"type\":\"integer\",${help}}" }
+    if (vault || a.name == "offline") && is_boolean(c, a.name) { return "{\"type\":\"boolean\",${help}}" }
+    "{\"type\":\"string\",${help}}"
+}
+
+priv fn required_arguments(tool: str) -> str {
+    if tool == "vault_tag" { return "[\"id\",\"revision\",\"propose\",\"tags\"]" }
+    if tool == "vault_delete" { return "[\"id\",\"revision\",\"propose\"]" }
+    if tool == "vault_diff" { return "[\"left\",\"right\"]" }
+    if tool == "vault_semantic_search" { return "[\"query\"]" }
+    "[]"
+}
+
+pub fn input_schema(c: CommandSpec) -> str {
+    let out: str = "{\"type\":\"object\",\"properties\":{"
+    let written: u64 = 0u64
+    let i: u64 = 0u64
+    while i < c.arguments.len() {
+        if is_offered(c.mcp_tool, c.arguments[i].name) {
+            if written > 0u64 { out.push(",") }
+            out.push("${json_text(c.arguments[i].name)}:${argument_schema(c, c.arguments[i])}")
+            written = written + 1u64
+        }
+        i = i + 1u64
+    }
+    out.push("},\"required\":${required_arguments(c.mcp_tool)}}")
+    out
+}

@@ -1,0 +1,39 @@
+// Decides whether the saved policy allows a request. Everything private is off unless the file clearly allows it.
+namespace capture;
+
+pub struct Policy { pub allow_upload: bool, pub allow_av: bool, pub redact_pii: bool }
+
+// True when one of the two spellings is present and every occurrence is exactly `wanted`.
+priv fn always(d: json.Document, camel: str, snake: str, wanted: str) -> bool {
+    let seen: bool = false
+    let i: u64 = 0u64
+    while i < d.entries.len() {
+        if d.entries[i].path == camel || d.entries[i].path == snake {
+            if d.entries[i].quoted || d.entries[i].value != wanted { return false }
+            seen = true
+        }
+        i = i + 1u64
+    }
+    seen
+}
+
+// text is the content of mcp-policy.json. Missing or damaged text gives the safe defaults.
+pub fn read_policy(text: str) -> Policy {
+    let d: json.Document = json.parse(text)
+    Policy {
+        allow_upload: always(d, "allowUpload", "allow_upload", "true"),
+        allow_av: always(d, "allowAv", "allow_av", "true"),
+        redact_pii: !always(d, "autoRedactPii", "auto_redact_pii", "false"),
+    }
+}
+
+pub fn check_policy(r: Request, p: Policy) -> Problem {
+    if r.problem.code.len() > 0u64 { return r.problem }
+    if r.effect == "network_upload" && !p.allow_upload {
+        return Problem { code: "POLICY_UPLOAD_DISABLED", message: "Cloud uploads are disabled for CLI/MCP by host policy.", hint: "Enable 'Allow MCP cloud uploads' in Settings -> Advanced & CLI/MCP, or pass --allow-upload for interactive CLI runs.", fix_command: "ferro-capture storage-upload --help --json" }
+    }
+    if r.command == "record-start" && (value_of(r, "mic") == "true" || value_of(r, "camera") == "true") && !p.allow_av {
+        return Problem { code: "POLICY_AV_DISABLED", message: "Microphone and camera capture are disabled for CLI/MCP by host policy.", hint: "Enable 'Allow MCP mic & camera' in Settings -> Advanced & CLI/MCP, or pass --allow-av for interactive CLI runs.", fix_command: "ferro-capture record-start --help --json" }
+    }
+    no_problem()
+}

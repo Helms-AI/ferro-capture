@@ -1,0 +1,139 @@
+namespace capture;
+
+priv fn off() -> Policy { read_policy("") }
+priv fn call(tool: str, arguments: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"${tool}\",\"arguments\":${arguments}}}" }
+priv fn contains_text(text: str, part: str) -> bool { text.find(part) < text.len() }
+
+test "the_server_answers_what_needs_no_platform" {
+    assert relay("{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"method\":\"ping\"}", off()) == "={\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"result\":{}}"
+    let hello: str = relay("{\"id\":1,\"method\":\"initialize\"}", off())
+    assert contains_text(hello, "\"protocolVersion\":\"2024-11-05\"") && contains_text(hello, "\"version\":\"${version()}\"") && contains_text(hello, "\"id\":1,")
+    let tools: json.Document = json.parse(slice_from(relay("{\"id\":1,\"method\":\"tools/list\"}", off()), 1u64))
+    assert tools.valid && json.first(tools, "result.tools.0.name") == "capture_status" && json.first(tools, "result.tools.44.name") == "ai_analyze"
+    assert json.first(tools, "result.tools.5.inputSchema.properties.window_id.type") == "string"
+}
+
+test "notifications_get_no_reply" {
+    assert relay("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", off()) == ""
+    assert relay("{\"id\":null,\"method\":\"tools/call\",\"params\":{\"name\":\"record_start\"}}", off()) == ""
+}
+
+test "protocol_errors_use_json_rpc_codes" {
+    assert contains_text(relay("{oops", off()), "\"id\":null,\"error\":{\"code\":-32700")
+    assert contains_text(relay("{\"id\":1}", off()), "\"id\":1,\"error\":{\"code\":-32600")
+    assert contains_text(relay("[]", off()), "-32600") && contains_text(relay("{\"id\":{\"a\":1},\"method\":\"ping\"}", off()), "-32600")
+    assert contains_text(relay("{\"id\":1,\"method\":\"nope\"}", off()), "-32601")
+    assert contains_text(relay("{\"id\":1,\"method\":\"tools/call\",\"params\":{}}", off()), "-32602")
+    assert contains_text(relay(call("status", "\"text\""), off()), "-32602")
+}
+
+test "only_checked_values_reach_the_platform" {
+    assert relay(call("capture_window", "{\"window-id\":42}"), off()) == "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"capture_window\",\"arguments\":{\"window_id\":\"42\"}}}"
+    assert contains_text(relay(call("vault_retention", "{\"dry_run\":false,\"max_age_days\":null}"), off()), "\"arguments\":{\"apply\":\"true\"}}")
+    assert contains_text(relay(call("redact_scan_pii", "{\"text\":\"a\\nb\\t=!\"}"), off()), "\"text\":\"a\\u000ab\\u0009=!\"")
+}
+
+test "refused_arguments_come_back_as_a_tool_error" {
+    let line: str = relay(call("capture_window", "{\"wat\":1}"), off())
+    let d: json.Document = json.parse(slice_from(line, 1u64))
+    assert line.byte(0u64) == 61u8 && json.first(d, "id") == "7" && json.first(d, "result.isError") == "true"
+    let body: json.Document = json.parse(json.first(d, "result.content.0.text"))
+    assert json.first(body, "ok") == "false" && json.first(body, "schema_version") == "1" && json.first(body, "command") == "capture-window"
+    assert json.first(body, "error.code") == "UNKNOWN_ARGUMENT" && json.first(body, "error.docs_command") == "ferro-capture help --llms"
+    assert contains_text(relay(call("capture_annotate", "{\"annotations\":[{\"x\":1}]}"), off()), "INVALID_ARGUMENT")
+    assert contains_text(relay(call("__record-worker", "{\"mic\":true}"), off()), "UNKNOWN_COMMAND")
+}
+
+test "policy_refusals_are_marked_for_the_audit_log" {
+    let mic: str = relay(call("record_start", "{\"mic\":\" ON \"}"), off())
+    assert mic.find("!record-start\t\t{") == 0u64 && contains_text(mic, "POLICY_AV_DISABLED")
+    let body: json.Document = json.parse(json.first(json.parse(slice_from(mic, 15u64)), "result.content.0.text"))
+    assert json.first(body, "error.fix_command") == "ferro-capture record-start --help --json"
+    let upload: str = relay(call("storage_upload", "{\"id\":\"x\",\"provider\":\"b\\to\\nx\"}"), off())
+    assert upload.find("!storage-upload\tb o x\t{") == 0u64
+    assert relay(call("record_start", "{\"mic\":true}"), read_policy("{\"allowAv\":true}")).byte(0u64) == 123u8
+}
+
+// Two ways to smuggle a second answer to the same question past the check.
+test "repeated_or_dotted_keys_cannot_hide_a_value" {
+    assert contains_text(relay(call("record_start", "{\"mic\":false,\"mic\":true}"), off()), "DUPLICATE_ARGUMENT")
+    assert contains_text(relay("{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"name\":\"record_start\",\"arguments\":{}}}", off()), "-32600")
+    assert contains_text(relay("{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_start\",\"arguments\":{\"fps\":1},\"arguments\":{\"mic\":true}}}", off()), "POLICY_AV_DISABLED")
+    assert !contains_text(relay("{\"id\":1,\"method\":\"tools/call\",\"params.arguments.mic\":true,\"params\":{\"name\":\"record_start\"}}", off()), "mic")
+}
+
+test "an_empty_key_is_not_mistaken_for_another" {
+    assert relay("{\"\":1,\"id\":1,\"method\":\"ping\"}", off()) == "={\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
+    assert relay("{\"\":1,\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"status\"}}", off()).byte(0u64) == 123u8
+}
+
+// A reply or request must stay on one line, or its second line would be read as a new instruction.
+test "every_output_is_one_line" {
+    let lines: Vec<str> = "{\"id\":\"a\\nb\",\"method\":\"ping\"}|{\"id\":\"a\\n=b\",\"method\":\"x\\ny\"}|{\"id\":\"\\n!\",\"method\":\"tools/call\",\"params\":{\"name\":\"a\\n{\"}}|{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ocr_extract\",\"arguments\":{\"path\":\"a\\r\\n=b\"}}}|{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"arguments\":{\"a\\nb\":1}}}".split("|")
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let out: str = relay(lines[i], off())
+        assert out.len() > 0u64 && !contains_text(out, "\n") && !contains_text(out, "\r")
+        i = i + 1u64
+    }
+}
+
+test "vault_reads_accept_a_list_of_sources" {
+    let one: str = "{\"sources\":[{\"id\":\"a\\\"b\",\"revision\":3},{\"revision\":1,\"id\":\"c\"}]}"
+    let sent: json.Document = json.parse(relay(call("vault_get", one), off()))
+    assert json.first(sent, "params.arguments.sources") == "[{\"id\":\"a\\\"b\",\"revision\":3},{\"id\":\"c\",\"revision\":1}]"
+    assert relay(call("ai_analyze", one), off()).byte(0u64) == 123u8
+}
+
+test "unclear_sources_are_refused" {
+    let bad: Vec<str> = "[]|{}|\"[]\"|[1]|[{}]|[{\"id\":\"a\"}]|[{\"revision\":1}]|[{\"id\":\"\",\"revision\":1}]|[{\"id\":1,\"revision\":1}]|[{\"id\":\"a\",\"revision\":\"1\"}]|[{\"id\":\"a\",\"revision\":0}]|[{\"id\":\"a\",\"revision\":1.5}]|[{\"id\":\"a\",\"revision\":true}]|[{\"id\":\"a\",\"revision\":1,\"path\":\"/x\"}]|[{\"id\":\"a\",\"id\":\"b\",\"revision\":1}]|[{\"id\":{\"x\":\"a\"},\"revision\":1}]|[{\"id\":\"a\",\"revision\":1},[]]".split("|")
+    let i: u64 = 0u64
+    while i < bad.len() {
+        assert contains_text(relay(call("vault_get", "{\"sources\":${bad[i]}}"), off()), "INVALID_ARGUMENT")
+        i = i + 1u64
+    }
+    let many: str = "{\"id\":\"a\",\"revision\":1}"
+    i = 0u64
+    while i < 20u64 { many.push(",{\"id\":\"a\",\"revision\":1}"); i = i + 1u64 }
+    assert contains_text(relay(call("vault_get", "{\"sources\":[${many}]}"), off()), "INVALID_ARGUMENT")
+    assert contains_text(relay(call("vault_get", "{\"sources\":[{\"id\":\"a\",\"revision\":1}],\"sources\":[{\"id\":\"b\",\"revision\":1}]}"), off()), "_ARGUMENT")
+    assert contains_text(relay(call("vault_search", "{\"sources\":[{\"id\":\"a\",\"revision\":1}]}"), off()), "_ARGUMENT")
+}
+
+test "suggested_edits_use_exact_types" {
+    let good: str = relay(call("vault_tag", "{\"id\":\"a\",\"revision\":2,\"propose\":true,\"tags\":[\"bug\",\"web page\"]}"), off())
+    let sent: json.Document = json.parse(good)
+    assert json.first(sent, "params.arguments.tags") == "bug,web page" && json.first(sent, "params.arguments.propose") == "true" && json.first(sent, "params.arguments.revision") == "2"
+    let bad: Vec<str> = "\"propose\":\"true\"|\"propose\":1|\"revision\":\"2\"|\"revision\":true|\"revision\":0|\"revision\":-1|\"revision\":1.5|\"tags\":\"bug\"|\"tags\":[]|\"tags\":[1]|\"tags\":[\"a,b\"]|\"tags\":[\"\"]|\"tags\":[[\"a\"]]|\"tags\":{\"0\":\"a\"}|\"tags\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"10\",\"11\"]".split("|")
+    let i: u64 = 0u64
+    while i < bad.len() {
+        assert contains_text(relay(call("vault_tag", "{\"id\":\"a\",${bad[i]}}"), off()), "INVALID_ARGUMENT")
+        i = i + 1u64
+    }
+}
+
+test "the_tool_list_describes_typed_vault_arguments" {
+    let d: json.Document = json.parse(slice_from(relay("{\"id\":1,\"method\":\"tools/list\"}", off()), 1u64))
+    let seen: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 45u64 {
+        let tool: str = json.first(d, "result.tools.${i}.name")
+        let schema: str = "result.tools.${i}.inputSchema"
+        if tool == "vault_get" {
+            assert json.first(d, "${schema}.properties.sources.type") == "array" && json.first(d, "${schema}.properties.sources.items.properties.revision.type") == "integer"
+            seen = seen + 1u64
+        }
+        if tool == "vault_tag" {
+            assert json.first(d, "${schema}.properties.tags.type") == "array" && json.first(d, "${schema}.properties.propose.type") == "boolean"
+            assert json.first(d, "${schema}.required.0") == "id" && json.first(d, "${schema}.properties.tags.items.type") == "string"
+            seen = seen + 1u64
+        }
+        // Agents can only preview cleanup, so the list offers no way to apply it.
+        if tool == "vault_dedupe" || tool == "vault_retention" {
+            assert json.first(d, "${schema}.properties.apply.type") == "" && contains_text(json.first(d, "result.tools.${i}.description"), "side_effects=read_only")
+            seen = seen + 1u64
+        }
+        i = i + 1u64
+    }
+    assert seen == 4u64
+}

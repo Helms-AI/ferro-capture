@@ -1,0 +1,167 @@
+// The MCP server. It stands between the agent and the platform program:
+//
+//     agent -> ferro-capture-shared relay -> platform mcp --checked-input -> agent
+//
+// relay turns each line from the agent into at most one line for the platform:
+//   {...}                       a checked tools/call request to run
+//   ={reply}                    a finished reply to print
+//   !command<TAB>target<TAB>{reply}   a policy refusal to record in the audit log and print
+// The agent's own text never reaches the platform.
+namespace capture;
+
+pub fn slice_from(s: str, start: u64) -> str {
+    let out: str = ""
+    let i: u64 = start
+    while i < s.len() { out.push_byte(s.byte(i)); i = i + 1u64 }
+    out
+}
+
+// find() returns 0 for an empty text, which is not a match.
+pub fn starts_with(s: str, start: str) -> bool { s.len() >= start.len() && s.find(start) == 0u64 }
+
+priv fn reply(id: str, result: str) -> str { "={\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":${result}}" }
+priv fn protocol_error(id: str, code: str, message: str) -> str { "={\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":${code},\"message\":${json_text(message)}}}" }
+
+pub fn problem_json(command: str, p: Problem) -> str {
+    "{\"ok\":false,\"schema_version\":1,\"command\":${json_text(command)},\"error\":{\"code\":${json_text(p.code)},\"message\":${json_text(p.message)},\"hint\":${json_text(p.hint)},\"fix_command\":${json_text(p.fix_command)},\"docs_command\":\"ferro-capture help --llms\"}}"
+}
+
+priv fn tool_error(id: str, command: str, p: Problem) -> str {
+    reply(id, "{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":${json_text(problem_json(command, p))}}]}")
+}
+
+priv fn tools_json() -> str {
+    let all: Vec<CommandSpec> = all_commands()
+    let out: str = "{\"tools\":["
+    let i: u64 = 0u64
+    while i < all.len() {
+        if i > 0u64 { out.push(",") }
+        let effect: str = if is_preview_only(all[i].mcp_tool) { "read_only" } else { effect_id(all[i].effect) }
+        out.push("{\"name\":${json_text(all[i].mcp_tool)},\"description\":${json_text("${all[i].summary} [side_effects=${effect}]")},\"inputSchema\":${input_schema(all[i])}}")
+        i = i + 1u64
+    }
+    out.push("]}")
+    out
+}
+
+priv fn count_path(d: json.Document, path: str) -> u64 {
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < d.entries.len() {
+        if d.entries[i].path == path { n = n + 1u64 }
+        i = i + 1u64
+    }
+    n
+}
+
+priv fn has_child(d: json.Document, path: str) -> bool {
+    let i: u64 = 0u64
+    while i < d.entries.len() {
+        if starts_with(d.entries[i].path, "${path}.") { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+// The request id as JSON, "null" when there is none, or "" when it is not a plain value.
+priv fn id_json(d: json.Document) -> str {
+    if has_child(d, "id") || count_path(d, "id") > 1u64 { return "" }
+    let i: u64 = 0u64
+    while i < d.entries.len() {
+        if d.entries[i].path == "id" { return if d.entries[i].quoted { json_text(d.entries[i].value) } else { d.entries[i].value } }
+        i = i + 1u64
+    }
+    "null"
+}
+
+// Spaces replace control bytes, so the text cannot end its field or its line.
+pub fn one_field(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < s.len() { out.push_byte(if s.byte(i) < 32u8 { 32u8 } else { s.byte(i) }); i = i + 1u64 }
+    out
+}
+
+pub fn values_json(values: Vec<Value>) -> str {
+    let out: str = "{"
+    let i: u64 = 0u64
+    while i < values.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("${json_text(values[i].name)}:${json_text(values[i].value)}")
+        i = i + 1u64
+    }
+    out.push("}")
+    out
+}
+
+priv fn checked_call(id: str, r: Request) -> str {
+    let all: Vec<CommandSpec> = all_commands()
+    let tool: str = ""
+    let i: u64 = 0u64
+    while i < all.len() {
+        if all[i].name == r.command { tool = all[i].mcp_tool }
+        i = i + 1u64
+    }
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"tools/call\",\"params\":{\"name\":${json_text(tool)},\"arguments\":${values_json(r.values)}}}"
+}
+
+priv fn invalid_argument(id: str, tool: str, message: str) -> str {
+    tool_error(id, tool, Problem { code: "INVALID_ARGUMENT", message: message, hint: "Pass structured data as text that contains JSON, unless the tool asks for a list.", fix_command: "ferro-capture help --json" })
+}
+
+priv fn relay_call(id: str, d: json.Document, policy: Policy) -> str {
+    let tool: str = json.first(d, "params.name")
+    if tool.len() == 0u64 || has_child(d, "params.name") { return protocol_error(id, "-32602", "Invalid params: missing tool name") }
+    if count_path(d, "params.arguments") > 0u64 && json.first(d, "params.arguments") != "null" { return protocol_error(id, "-32602", "Invalid params: arguments must be an object") }
+    let prefix: str = "params.arguments."
+    let values: Vec<Value> = Vec.new()
+    let i: u64 = 0u64
+    while i < d.groups.len() {
+        let path: str = d.groups[i].path
+        if starts_with(path, prefix) {
+            let name: str = slice_from(path, prefix.len())
+            // A group inside a list is checked together with that list.
+            if name.find(".") == name.len() {
+                if has_value(values, name) { return invalid_argument(id, tool, "${name} was given more than once.") }
+                let list: Typed = list_text(d, name, path)
+                if list.problem.len() > 0u64 { return invalid_argument(id, tool, list.problem) }
+                values.push(Value { name: name, value: list.value })
+            }
+        }
+        i = i + 1u64
+    }
+    i = 0u64
+    while i < d.entries.len() {
+        let path: str = d.entries[i].path
+        if starts_with(path, prefix) {
+            let name: str = slice_from(path, prefix.len())
+            if name.find(".") == name.len() && (d.entries[i].quoted || d.entries[i].value != "null") {
+                let problem: str = exact_type_problem(name, d.entries[i].value, d.entries[i].quoted)
+                if problem.len() > 0u64 { return invalid_argument(id, tool, problem) }
+                values.push(Value { name: name, value: d.entries[i].value })
+            }
+        }
+        i = i + 1u64
+    }
+    let r: Request = build_request(tool, values)
+    if r.problem.code.len() > 0u64 { return tool_error(id, r.command, r.problem) }
+    let refusal: Problem = check_policy(r, policy)
+    if refusal.code.len() > 0u64 { return "!${r.command}\t${one_field(value_of(r, "provider"))}\t${slice_from(tool_error(id, r.command, refusal), 1u64)}" }
+    checked_call(id, r)
+}
+
+// Returns "" when the agent expects no reply.
+pub fn relay(line: str, policy: Policy) -> str {
+    let d: json.Document = json.parse(line)
+    if !d.valid { return protocol_error("null", "-32700", "Parse error") }
+    let id: str = id_json(d)
+    if id.len() == 0u64 { return protocol_error("null", "-32600", "Invalid Request: id must be one string or number") }
+    if count_path(d, "method") != 1u64 || count_path(d, "params.name") > 1u64 { return protocol_error(id, "-32600", "Invalid Request") }
+    if id == "null" { return "" }
+    let method: str = json.first(d, "method")
+    if method == "initialize" { return reply(id, "{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"ferro-capture\",\"version\":${json_text(version())}},\"capabilities\":{\"tools\":{}}}") }
+    if method == "ping" { return reply(id, "{}") }
+    if method == "tools/list" { return reply(id, tools_json()) }
+    if method == "tools/call" { return relay_call(id, d, policy) }
+    protocol_error(id, "-32601", "Method not found: ${method}")
+}

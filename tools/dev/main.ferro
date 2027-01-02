@@ -23,9 +23,11 @@ Check
   check version              Version lockstep, changelog and Windows runtime
   check syntax               Windows C# and XML syntax
   check runtime              Packaged CLI starts and reports the right version
+  check commands             Platform commands match the shared definition in cli/
+  check relay                Shared MCP relay works with the macOS program
   check mic-policy [--record-screen]
                              Agents cannot turn on a blocked microphone
-  check                      gaps, version, syntax and runtime
+  check                      gaps, version, syntax, runtime, commands and relay
 
 Test
   test [dev|macos|linux|windows]
@@ -34,8 +36,8 @@ Test
 
 Build and package
   build core|macos           Ferro core, or the signed app and CLI
-  build linux                Linux runtime (one Python file)
-  build windows [--out DIR]  Windows runtime (needs dotnet)
+  build linux                Linux programs (needs zig)
+  build windows [--out DIR]  Windows programs (needs dotnet and zig)
   package dmg|linux [--out DIR]
                              Installers, in dist/ by default
   install linux [--set-default-editor]
@@ -140,7 +142,9 @@ priv fn check_all(root: str) -> bool {
     let version: bool = check_version(root)
     let syntax: bool = check_syntax(root)
     let runtime: bool = check_runtime(root)
-    gaps && version && syntax && runtime
+    let commands: bool = check_commands(root)
+    let relay: bool = check_relay(root)
+    gaps && version && syntax && runtime && commands && relay
 }
 
 priv fn test_all(root: str) -> bool {
@@ -180,6 +184,8 @@ pub fn main() -> u8 {
     if command == "check version" { return finish(o, command, check_version(root), "", "") }
     if command == "check syntax" { return finish(o, command, check_syntax(root), "", "") }
     if command == "check runtime" { return finish(o, command, check_runtime(root), "", "") }
+    if command == "check commands" { return finish(o, command, check_commands(root), "", "") }
+    if command == "check relay" { return finish(o, command, check_relay(root), "", "") }
     if command == "check mic-policy" { return finish(o, command, check_mic_policy(root, o.record_screen), "", "") }
     if command == "check" { return finish(o, command, check_all(root), "", "") }
     if command == "test dev" { return finish(o, command, test_dev(root), "", "") }
