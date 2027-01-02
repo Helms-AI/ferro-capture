@@ -17,55 +17,35 @@ public enum CaptureMode: String, Codable, Sendable, CaseIterable, Identifiable {
 
     public var title: String {
         switch self {
-        case .region: return "Region Capture"
-        case .window: return "Smart Window"
-        case .display: return "Fullscreen / Display"
-        case .scroll2d: return "Scrolling 2D Capture"
-        case .video4k: return "Video 4K 60fps"
-        case .gifWebp: return "GIF / Animated WebP"
-        case .replaySave: return "Rolling Replay Buffer"
-        case .ocrDirect: return "Direct OCR & QR"
-        case .rulerEyedropper: return "Ruler & Eyedropper"
+        case .region: return "Area"
+        case .window: return "Window"
+        case .display: return "Whole screen"
+        case .scroll2d: return "Long page"
+        case .video4k: return "Screen recording"
+        case .gifWebp: return "GIF"
+        case .replaySave: return "Replay"
+        case .ocrDirect: return "Copy text"
+        case .rulerEyedropper: return "Measure and pick a color"
         }
     }
 
-    public var categoryTag: String {
+    /// What happens when someone presses the card now.
+    /// - Parameters:
+    ///   - countdown: The seconds before a picture of the whole screen.
+    ///   - replay: The seconds that are being kept, or 0 when replay is off.
+    ///   - preferred: The seconds that replay keeps once it is on.
+    public func detail(countdown: Int, replay: Int, preferred: Int = 60) -> String {
         switch self {
-        case .region, .window, .display: return "Still"
-        case .scroll2d: return "Stitch"
-        case .video4k: return "Video"
-        case .gifWebp: return "Motion"
-        case .replaySave: return "Buffer"
-        case .ocrDirect: return "Offline"
-        case .rulerEyedropper: return "Tool"
-        }
-    }
-
-    public var detail: String {
-        switch self {
-        case .region: return "Free area selection with 8× pixel loupe, live coordinate HUD, and smart edge snapping."
-        case .window: return "Auto-detect windows or UI controls with optional shadow preservation and alpha."
-        case .display: return "Active monitor or all displays with optional desktop-icon auto-hide."
-        case .scroll2d: return "Auto-scroll or manually stitch vertical, horizontal, and panoramic pages."
-        case .video4k: return "Hardware VideoToolbox recording with separate system/mic tracks and cursor telemetry."
-        case .gifWebp: return "Smart palette quantization with GitHub (10 MB), Discord, and Slack presets."
-        case .replaySave: return "OBS-style ring buffer keeping the last 60s ready to save retroactively."
-        case .ocrDirect: return "Extract text or decode QR/barcodes directly to clipboard using Apple Vision."
-        case .rulerEyedropper: return "Measure pixel distances and copy HEX, RGB, HSL, or OKLCH color values."
-        }
-    }
-
-    public var formatHint: String {
-        switch self {
-        case .region: return "PNG / WebP"
-        case .window: return "Alpha OK"
-        case .display: return "Retina 2×"
-        case .scroll2d: return "Vertical / 2D"
-        case .video4k: return "H.264 / HEVC"
-        case .gifWebp: return "GIF / WebP"
-        case .replaySave: return "60s active"
-        case .ocrDirect: return "0 network"
-        case .rulerEyedropper: return "OKLCH ready"
+        case .region: return "Drag over a part of the screen."
+        case .window: return "Click the window you want."
+        case .display: return countdown > 0 ? "Takes the picture after \(countdown) seconds." : "Takes the picture at once."
+        case .scroll2d: return "Joins a page that scrolls into one picture."
+        case .video4k: return "Opens the recorder."
+        case .gifWebp: return "Records an area for 3 seconds."
+        case .replaySave:
+            return replay > 0 ? "On. Press to save the last \(replay) seconds." : "Off. Press to keep the last \(preferred) seconds from now on."
+        case .ocrDirect: return "Drag over text or a QR code to copy it."
+        case .rulerEyedropper: return "Shows distances in pixels, and copies a color as HEX."
         }
     }
 
@@ -422,7 +402,7 @@ public enum HotkeyAction: String, Codable, Sendable, CaseIterable, Identifiable 
         case .captureScroll: return "Scrolling 2D Capture"
         case .repeatLastRegion: return "Repeat Last Region"
         case .selfTimerCapture: return "Self-Timer Capture"
-        case .recordVideo: return "Record Video 4K"
+        case .recordVideo: return "Record Screen"
         case .recordRegionVideo: return "Record Region Video"
         case .recordGif: return "Record GIF / WebP"
         case .saveReplay: return "Save Rolling Replay"

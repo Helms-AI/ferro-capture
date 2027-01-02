@@ -2829,9 +2829,13 @@ public final class CommandDispatcher: @unchecked Sendable {
         }
 
         switch key {
-        case "launchAtLogin":
-            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
-            settings.launchAtLogin = v
+        case "launchAtLogin", "hideDesktopIcons":
+            return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
+                code: "SETTING_BELONGS_TO_MACOS",
+                message: "macOS keeps the setting '\(key)'. A command cannot change it.",
+                hint: "Change it in the FerroCapture app.",
+                fixCommand: "ferro-capture settings-get --json"
+            ))
         case "keepInTray":
             guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
             settings.keepInTray = v
@@ -2905,9 +2909,6 @@ public final class CommandDispatcher: @unchecked Sendable {
                 return badValue("non-negative integer")
             }
             settings.countdownSeconds = v
-        case "hideDesktopIcons":
-            guard let v = BooleanArgument.parse(rawValue) else { return badValue("boolean") }
-            settings.hideDesktopIcons = v
         case "themeId":
             settings.themeId = rawValue
         case "defaultProviderId":

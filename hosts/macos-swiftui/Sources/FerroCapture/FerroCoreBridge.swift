@@ -90,9 +90,13 @@ final class FerroCaptureAppModel {
             syncWebcamBubble()
         }
     }
-    var replaySeconds: Int = 60 { didSet { persistSettingsIfReady() } }
+    @ObservationIgnored private(set) lazy var replay = ReplayKeeper(source: recorder)
+    /// The seconds that are being kept right now, or 0 when replay is off.
+    var replaySeconds: Int { replay.seconds }
+    /// The seconds that replay keeps once it is on.
+    var preferredReplaySeconds: Int { replay.window.rawValue }
     var countdownSeconds: Int = 3 { didSet { persistSettingsIfReady() } }
-    var hideDesktopIcons: Bool = true { didSet { persistSettingsIfReady() } }
+    var hideDesktopIcons: Bool = false { didSet { persistSettingsIfReady() } }
     private var recordingSessionName = ""
     private var finalizingRecording = false
     var isRecording: Bool = false
@@ -148,7 +152,7 @@ final class FerroCaptureAppModel {
     }
 
     // Hotkeys & Tray
-    var launchAtLogin: Bool = true { didSet { persistSettingsIfReady() } }
+    var launchAtLogin: Bool = false { didSet { persistSettingsIfReady() } }
     var keepInTray: Bool = true { didSet { persistSettingsIfReady() } }
     var showTrayShortcuts: Bool = true { didSet { persistSettingsIfReady() } }
     var hotkeys: HotkeyRegistry = HotkeyRegistry(preset: .ferro)
@@ -453,7 +457,16 @@ final class FerroCaptureAppModel {
         }
     }
 
-    init(isolatedVault: LocalVaultStore? = nil) {
+    @ObservationIgnored private let macState: any MacStateReading
+
+    /// Reads the switches that belong to macOS. Someone can change them outside FerroCapture.
+    func refreshMacState() {
+        launchAtLogin = macState.opensAtLogin
+        hideDesktopIcons = macState.hidesDesktopIcons
+    }
+
+    init(isolatedVault: LocalVaultStore? = nil, macState: any MacStateReading = LiveMacState()) {
+        self.macState = macState
         secretStore = isolatedVault == nil ? KeychainSecretStore() : InMemorySecretStore()
         let defaultStateDir = isolatedVault?.rootDirectory ?? StorageProviderCatalog.defaultStateDirectory()
         let appSettingsStore = AppSettingsStore(stateDirectory: defaultStateDir)
@@ -481,13 +494,13 @@ final class FerroCaptureAppModel {
         let orch = OAuthPkceOrchestrator(secretStore: secretStore, connectionStore: connStore)
         self.oauthOrchestrator = orch
         self.uploadService = StorageUploadService(orchestrator: orch, stateDirectory: stateDir)
+        refreshMacState()
         guard isolatedVault == nil else { return }
         self.connectedProviders = orch.connectedProviderIds()
         self.pendingUploadsCount = uploadService.queuedCount()
         self.customClientIdOverride = orch.readCustomOAuthClientId(for: self.storageOverrideProvider) ?? ""
         self.hasStoredCustomClientSecret = orch.readCustomOAuthClientSecret(for: self.storageOverrideProvider) != nil
 
-        self.launchAtLogin = saved.launchAtLogin
         self.keepInTray = saved.keepInTray
         self.showTrayShortcuts = saved.showTrayShortcuts
         self.defaultImageFormat = saved.defaultImageFormat
@@ -511,9 +524,15 @@ final class FerroCaptureAppModel {
         self.systemAudioOn = saved.systemAudioOn
         let micState = MacPermissionsService.currentState(for: .microphone)
         self.micOn = (saved.micOn && micState != .denied && micState != .restricted)
-        self.replaySeconds = saved.replaySeconds
+        replay.prefer(RollingReplayWindow(seconds: saved.replaySeconds > 0 ? saved.replaySeconds : 60))
+        recorder.setReplayStoppedHandler { [weak self] in
+            Task { @MainActor in
+                self?.replay.sourceStopped()
+                self?.statusNotice = "macOS stopped replay. Turn it on again to keep the screen."
+                self?.onTrayStateChanged?()
+            }
+        }
         self.countdownSeconds = saved.countdownSeconds
-        self.hideDesktopIcons = saved.hideDesktopIcons
         if let pid = StorageProviderId(rawValue: saved.defaultProviderId) {
             self.defaultProvider = isProviderComingSoon(pid) ? .local : pid
         }
@@ -653,7 +672,7 @@ final class FerroCaptureAppModel {
         }
 
         let captureSession = workspace.activeSession
-        let windowSec = req.lastSeconds ?? Double(max(30, replaySeconds))
+        let windowSec = req.lastSeconds ?? Double(preferredReplaySeconds)
         let codec = VideoCodec.from(raw: videoCodec)
         do {
             let outURL: URL
@@ -1147,7 +1166,7 @@ final class FerroCaptureAppModel {
             showCursorInVideo: showCursorInVideo,
             systemAudioOn: systemAudioOn,
             micOn: micOn,
-            replaySeconds: replaySeconds,
+            replaySeconds: preferredReplaySeconds,
             countdownSeconds: countdownSeconds,
             hideDesktopIcons: hideDesktopIcons,
             defaultProviderId: defaultProvider.rawValue,
@@ -1819,48 +1838,35 @@ final class FerroCaptureAppModel {
         }
     }
 
+    /// Turns replay on with this length, or off with 0.
     func setReplaySeconds(_ seconds: Int) {
-        if seconds <= 0 {
-            replaySeconds = 0
-            let rec = recorder
-            Task { [weak self] in
-                await rec.stopReplayMonitoring()
-                await MainActor.run {
-                    self?.statusNotice = "Rolling replay buffer disabled"
-                    self?.onTrayStateChanged?()
-                }
+        guard seconds > 0 else {
+            Task {
+                await replay.turnOff()
+                statusNotice = "Replay is off, and what it kept is gone."
+                onTrayStateChanged?()
             }
             return
         }
-        guard ensurePermissions(for: .rollingReplay, actionTitle: "Rolling Replay Buffer") else {
+        guard ensurePermissions(for: .rollingReplay, actionTitle: "Replay") else {
             onTrayStateChanged?()
             return
         }
-        replaySeconds = seconds
-        let window: RollingReplayWindow = seconds <= 30 ? .sec30 : (seconds >= 120 ? .sec120 : .sec60)
-        recorder.setReplayWindow(window)
-        let showCursor = showCursorInVideo
-        let rec = recorder
-        Task { [weak self] in
+        let window = RollingReplayWindow(seconds: seconds)
+        Task {
             do {
-                try await rec.startReplayMonitoring(
-                    config: RecorderConfig(fps: 10, captureSystemAudio: false, captureMic: false, replayWindow: window, showCursor: showCursor)
-                )
-                await MainActor.run {
-                    self?.statusNotice = "Rolling replay monitoring active (\(window.displayName))"
-                    self?.onTrayStateChanged?()
-                }
+                try await replay.turnOn(window, showCursor: showCursorInVideo)
+                statusNotice = "Replay keeps the last \(window.rawValue) seconds from now on."
             } catch {
-                await MainActor.run {
-                    self?.statusNotice = error.localizedDescription
-                    self?.onTrayStateChanged?()
-                }
+                statusNotice = error.localizedDescription
             }
+            persistSettingsIfReady()
+            onTrayStateChanged?()
         }
     }
 
     func captureRegionGifOrExport() {
-        if activeVideoURL != nil {
+        if activeVideoURL != nil, activeScreen == "studio_video" {
             exportVideoStudio(forcedFormat: .smartGif)
             return
         }
@@ -1935,12 +1941,12 @@ final class FerroCaptureAppModel {
 
     func saveRollingReplay() {
         let captureSession = workspace.activeSession
-        let window: RollingReplayWindow = replaySeconds <= 30 ? .sec30 : (replaySeconds >= 120 ? .sec120 : .sec60)
+        let window = replay.window
         recorder.setReplayWindow(window)
         let frames = recorder.replayBuffer.snapshotFrames()
         if frames.isEmpty {
             guard ensurePermissions(for: .rollingReplay, actionTitle: "Rolling Replay Buffer") else { return }
-            statusNotice = "Rolling replay buffer (\(window.displayName) window) armed — 0 frames buffered yet"
+            statusNotice = replay.isOn ? "Replay has just started. Try again in a moment." : "There is nothing to save, because replay is off."
             return
         }
         guard let vault else { return }
@@ -2022,9 +2028,8 @@ final class FerroCaptureAppModel {
         separateAudioTracks = true
         showCursorInVideo = true
         systemAudioOn = true
-        replaySeconds = 60
+        replay.prefer(.sec60)
         countdownSeconds = 3
-        hideDesktopIcons = true
         videoAutoZoom = true
         videoMotionBlur = true
         videoClickRipples = false
@@ -2063,6 +2068,7 @@ final class FerroCaptureAppModel {
             Task { [weak self] in
                 guard let self else { return }
                 defer { self.finalizingRecording = false }
+                defer { Task { await self.replay.recordingEnded(showCursor: self.showCursorInVideo) } }
                 do {
                     let result = try await self.recorder.stopRecording()
                     let entry = try vaultRef?.recordEntry(
@@ -2176,7 +2182,7 @@ final class FerroCaptureAppModel {
         if let vault {
             let resolvedCodec = VideoCodec.from(raw: videoCodec)
             let name = LocalVaultStore.formatFilename(template: filenameTemplate, app: "recording", ext: resolvedCodec.fileExtension)
-            let window: RollingReplayWindow = replaySeconds <= 30 ? .sec30 : (replaySeconds >= 120 ? .sec120 : .sec60)
+            let window = replay.window
             let singleAudioNote = (systemAudioOn && micOn && !separateAudioTracks)
                 ? " (single audio track — separate mic track off)"
                 : ""
@@ -2203,6 +2209,7 @@ final class FerroCaptureAppModel {
                         self?.statusNotice = "Recording \(outURL.lastPathComponent)\(singleAudioNote)"
                     }
                 } catch {
+                    await self?.replay.recordingEnded(showCursor: cfg.showCursor)
                     await MainActor.run {
                         self?.isRecording = false
                         self?.isRecordingPaused = false

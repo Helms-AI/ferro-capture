@@ -273,7 +273,7 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
                 id: "open_main_app",
                 title: "Open FerroCapture",
                 shortcut: nonEmptyShortcut(for: .openMainApp),
-                statusSuffix: isRecording ? "Recording" : (screenRecordingGranted ? "Replay \(replaySeconds)s · Ready" : "Permissions needed")
+                statusSuffix: isRecording ? "Recording" : (!screenRecordingGranted ? "Permissions needed" : (replaySeconds > 0 ? "Replay \(replaySeconds)s · Ready" : "Ready"))
             )
         )
         if !screenRecordingGranted {
@@ -314,10 +314,10 @@ public struct HotkeyRegistry: Codable, Sendable, Equatable {
                 TrayMenuItem(id: "self_timer_capture", title: "Self-Timer Capture", shortcut: "3s / 5s ▸", statusSuffix: needsScreenSuffix),
             ]),
             TrayMenuSection(id: "video", heading: "Video & Motion", items: [
-                TrayMenuItem(id: "record_video", title: "Record Video 4K", shortcut: nonEmptyShortcut(for: .recordVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
+                TrayMenuItem(id: "record_video", title: "Record Screen", shortcut: nonEmptyShortcut(for: .recordVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
                 TrayMenuItem(id: "record_region_video", title: "Record Region Video", shortcut: nonEmptyShortcut(for: .recordRegionVideo), statusSuffix: isRecording ? "Recording" : needsScreenSuffix),
                 TrayMenuItem(id: "record_gif", title: "Record GIF / WebP", shortcut: nonEmptyShortcut(for: .recordGif), statusSuffix: needsScreenSuffix),
-                TrayMenuItem(id: "save_replay", title: "Save Rolling Replay (\(replaySeconds)s)", shortcut: nonEmptyShortcut(for: .saveReplay), statusSuffix: needsScreenSuffix),
+                TrayMenuItem(id: "save_replay", title: replaySeconds > 0 ? "Save Rolling Replay (\(replaySeconds)s)" : "Save Rolling Replay", shortcut: nonEmptyShortcut(for: .saveReplay), statusSuffix: needsScreenSuffix ?? (replaySeconds > 0 ? nil : "Off")),
                 TrayMenuItem(id: "pause_resume_record", title: "Pause / Resume Recording", shortcut: nonEmptyShortcut(for: .pauseResumeRecord)),
                 TrayMenuItem(id: "presenter_draw", title: "Presenter Draw & Laser", shortcut: nonEmptyShortcut(for: .presenterDraw)),
             ]),
