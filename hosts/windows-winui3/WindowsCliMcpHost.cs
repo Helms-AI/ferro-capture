@@ -1340,7 +1340,7 @@ public static class WindowsCliMcpHost
         var frontEnd = new SharedFrontEnd(sharedProgram ?? SharedFrontEnd.DefaultProgramPath);
         if (!frontEnd.IsInstalled)
         {
-            return await FailAsync(output, "RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-capture-dev build windows.");
+            return await FailAsync(output, "RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-kit build --platform windows-x86_64.");
         }
 
         var defaultFolder = stateDirectory ?? WindowsAppPaths.GetDefaultStateDirectory();

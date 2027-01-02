@@ -24,6 +24,6 @@ Native Windows 11 WinUI 3 host pairing with the pure-Ferro **`ferro-capture-core
 
 - Portable .NET unit tests (Linux/Windows): `dotnet test hosts/windows-winui3/Tests/FerroCapture.Windows.Tests.csproj`
 - Full portable check (tests, CLI build and run, shipped runtime version): `ferro-capture-dev test windows`. CI runs it on every PR.
-- Rebuild the shipped runtime after changing the Windows CLI or the version: `ferro-capture-dev build windows`
+- Build the shipped runtime: `ferro-kit build --platform windows-x86_64`. It is not committed.
 - Completeness ratchet: `ferro-capture-dev check gaps` (`0`)
 - Native WinUI 3 MSIX build (`dotnet build -p:Platform=x64`): requires Windows 10/11 SDK with Windows App SDK workload. CI does not compile this app yet; it only checks XML and C# syntax.

@@ -36,5 +36,5 @@ fi
 if [ "$OS" = "Linux" ] && [ -x "$SCRIPT_DIR/ferro-capture-linux-x86_64" ]; then
   exec "$SCRIPT_DIR/ferro-capture-linux-x86_64" "$@"
 fi
-echo '{"ok":false,"schema_version":1,"error":{"code":"RUNTIME_MISSING","message":"No compatible ferro-capture runtime binary found.","hint":"Reinstall the plugin, or run ferro-capture-dev build macos","docs_command":"ferro-capture help --llms"}}' >&2
+echo '{"ok":false,"schema_version":1,"error":{"code":"RUNTIME_MISSING","message":"No compatible ferro-capture runtime binary found.","hint":"Reinstall the plugin, or run ferro-kit build","docs_command":"ferro-capture help --llms"}}' >&2
 exit 1

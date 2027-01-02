@@ -1049,7 +1049,7 @@ def main(argv: Optional[list[str]] = None, program: Optional[Path] = None) -> in
     # There is no way around the front end: without it, nothing else runs.
     front = SharedFrontEnd(program if program is not None else default_program())
     if not front.is_installed:
-        return _fail("RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-capture-dev build linux.")
+        return _fail("RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-kit build --platform linux-x86_64.")
     home = str(Path.home())
     if "mcp" in tokens:
         # "mcp" may also be a value, such as `vault-search --query mcp`, so the front end decides.

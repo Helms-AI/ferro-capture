@@ -14,6 +14,10 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Changed
 
+- FerroCapture builds and releases with `ferro-kit`, like every other Ferro product. Built programs are no longer committed.
+- A preview runs beside the normal app, with its own captures, settings and saved sign-ins.
+- The plugin includes a program for Linux on ARM.
+- Every program reports its version with `--version`.
 - Vault reads through MCP require a time-limited selection. Every local client of the same server can read the approved excerpts for up to 30 minutes. Editing a source or revoking access invalidates the selection. Existing automations that relied on unrestricted Vault reads need a grant.
 - macOS migrates the legacy catalog to SQLite on first open and retains the JSON file as a backup. Use the updated app and CLI together. Older versions cannot see new writes.
 

@@ -41,6 +41,12 @@
     { "path": "hosts/windows-winui3/BuildIdentity.cs", "language": "csharp", "namespace": "FerroCapture.Windows" }
   ],
   "version_files": [
+    "README.md",
+    "docs/PLAN.md",
+    "hosts/linux-gtk4-wayland/README.md",
+    "hosts/macos-swiftui/Info.plist",
+    "hosts/windows-winui3/Package.appxmanifest",
+    "hosts/windows-winui3/README.md",
     "hosts/linux-gtk4-wayland/meson.build",
     "hosts/windows-winui3/Cli/FerroCapture.Windows.Cli.csproj",
     "hosts/windows-winui3/FerroCapture.csproj",

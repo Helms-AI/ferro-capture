@@ -30,100 +30,23 @@ priv fn stage_linux(root: str, stage_dir: str) -> bool {
         && sh("cp${sources} ${q(join(root, "hosts/linux-gtk4-wayland/README.md"))} ${q(share)}")
         && sh("cp ${q(join(root, "branding/ferro-capture-icon-512.png"))} ${q(join(icons, "ferro-capture.png"))}")
         && sh("cp ${q(join(packaging, "ferro-capture.desktop"))} ${q(apps)} && cp ${q(join(packaging, "ferro-capture"))} ${q(join(stage_dir, "bin"))} && cp ${q(join(packaging, "install.sh"))} ${q(stage_dir)}")
-        && sh("cp ${q(join(root, linux_front("x86_64")))} ${q(join(root, linux_front("aarch64")))} ${q(share)} && chmod 755 ${q(share)}/ferro-capture-shared-*")
         && add_local_front(root, share)
         && check_llms_help("Packaged Linux CLI", "PYTHONDONTWRITEBYTECODE=1 ${q(join(stage_dir, "bin/ferro-capture"))}", current_version(root))
-        && sh("rm -f ${q(join(share, "ferro-capture-shared"))}")
 }
 
-pub fn linux_runtime() -> str { "plugin/runtime/ferro-capture-linux-x86_64" }
-
-pub fn linux_front(arch: str) -> str { "plugin/runtime/ferro-capture-shared-linux-${arch}" }
-
-pub fn check_linux_fronts(root: str) -> bool {
-    let elf: str = ""
-    elf.push_byte(127u8)
-    elf.push("ELF")
-    check_front_file(root, linux_front("x86_64"), elf, "build linux") && check_front_file(root, linux_front("aarch64"), elf, "build linux")
-}
-
-// Static, so one file runs on every Linux distribution for that processor.
-priv fn build_linux_front(root: str, work: str, arch: str) -> bool {
-    let linker: str = zig()
-    if linker.len() == 0u64 { return fail_with("zig is required to link the Linux front end (pip install ziglang, or set FERRO_ZIG)") }
-    write(join(work, "sources.c"), "__attribute__((used, retain)) static const char sources[] = \"cli-sources:${front_digest(root)}\";\n")
-        && sh("${q(ferro_bin())} build --target linux-${arch} ${q(join(root, "cli"))} -o ${q(join(work, "${arch}.o"))}")
-        && sh("cd ${q(work)} && ${linker} cc -target ${arch}-linux-musl -static -s ${arch}.o sources.c -o ${arch}")
-        && sh("cp ${q(join(work, arch))} ${q(join(root, linux_front(arch)))} && chmod 755 ${q(join(root, linux_front(arch)))}")
-}
-
-// Builds the platform program and a shared front end for each processor type. Works on any OS.
-pub fn build_linux(root: str) -> bool {
-    let work: str = make_temp_dir()
-    let ok: bool = build_linux_front(root, work, "x86_64") && build_linux_front(root, work, "aarch64") && build_linux_platform(root)
-    drop_temp_dir(work)
-    ok
-}
-
-// A copy of the committed runtime, away from the repository, with a front end for this machine. Empty on failure.
+// The Linux program as the plugin ships it, away from the repository, with a front end for this machine. Empty on failure.
 pub fn linux_cli(root: str, work: str) -> str {
-    let copy: str = join(work, "ferro-capture")
-    if !sh("cp ${q(join(root, linux_runtime()))} ${q(copy)}") || !add_local_front(root, work) { return "" }
-    "PYTHONDONTWRITEBYTECODE=1 python3 ${q(copy)}"
+    let program: str = join(work, "ferro-capture")
+    if !have("python3") || !sh("sh ${q(join(root, "hosts/linux-gtk4-wayland/packaging/build-runtime.sh"))} ${q(program)}") || !add_local_front(root, work) { return "" }
+    "PYTHONDONTWRITEBYTECODE=1 python3 ${q(program)}"
 }
 
-// Packs every host module into one file that python3 can run directly.
-// Fixed timestamps and modes keep the file unchanged when the sources are unchanged.
-priv fn build_linux_platform(root: str) -> bool {
-    let work: str = make_temp_dir()
-    let modules: Vec<str> = linux_modules(root)
-    let sources: str = ""
-    let i: u64 = 0u64
-    while i < modules.len() { sources.push(" ${q(join(root, modules[i]))}"); i = i + 1u64 }
-    let stage: str = join(work, "app")
-    let built: str = join(work, "runtime")
-    let target: str = join(root, linux_runtime())
-    let ok: bool = sh("mkdir ${q(stage)} && cp${sources} ${q(stage)}")
-        && write(join(stage, "__main__.py"), "from ferro_capture_cli import main\n\nraise SystemExit(main())\n")
-        && sh("export TZ=UTC; chmod 644 ${q(stage)}/*.py && touch -t 202001010000 ${q(stage)}/*.py && python3 -m zipapp ${q(stage)} -p '/usr/bin/env python3' -o ${q(built)}")
-        && add_local_front(root, work)
-        && check_llms_help("Linux runtime", q(built), current_version(root))
-        && sh("cp ${q(built)} ${q(target)} && chmod 755 ${q(target)}")
-    drop_temp_dir(work)
-    if ok { say("Built ${target}") }
-    ok
-}
-
-// The runtime is committed, so it must hold the current modules, and it must run without the repository.
+// It must hold every module, so it runs without the repository.
 pub fn check_linux_runtime(root: str) -> bool {
-    if !have("unzip") || !have("python3") { return fail_with("unzip and python3 are required to check the Linux runtime") }
-    let runtime: str = join(root, linux_runtime())
-    let modules: Vec<str> = linux_modules(root)
-    let packed: u64 = number_at(output("unzip -Z1 ${q(runtime)} 2>/dev/null | grep -c '[.]py$'"), 0u64)
-    let current: bool = packed == modules.len() + 1u64
-    let i: u64 = 0u64
-    while i < modules.len() {
-        let file: str = q(join(root, modules[i]))
-        if !sh_quiet("unzip -p ${q(runtime)} \"$(basename ${file})\" | cmp -s - ${file}") { current = false }
-        i = i + 1u64
-    }
-    if !check_linux_fronts(root) { return false }
-    if !current { return fail_with("${linux_runtime()} does not match its sources. Run: ferro-capture-dev build linux") }
     let work: str = make_temp_dir()
     let program: str = linux_cli(root, work)
     let ok: bool = program.len() > 0u64 && check_llms_help("Linux runtime", "cd / && ${program}", current_version(root)) && check_relay_through("Linux", program, work)
     drop_temp_dir(work)
-    ok
-}
-
-pub fn package_linux(root: str, out_dir: str) -> bool {
-    let name: str = "ferro-capture-${current_version(root)}-linux-${output("uname -m")}"
-    let work: str = make_temp_dir()
-    let archive: str = join(out_dir, "${name}.tar.gz")
-    let ok: bool = stage_linux(root, join(work, name))
-        && sh("mkdir -p ${q(out_dir)} && COPYFILE_DISABLE=1 tar -czf ${q(archive)} -C ${q(work)} ${q(name)}")
-    drop_temp_dir(work)
-    if ok { say("Built ${archive}") }
     ok
 }
 

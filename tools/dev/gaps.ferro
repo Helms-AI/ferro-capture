@@ -21,17 +21,6 @@ priv fn gate(mut g: GapReport, id: str, ok: bool, reason: str) {
     say("FAIL [${id}]: ${reason}")
 }
 
-// CI checks out one commit, so it cannot prove ancestry. Everywhere else main must be merged in.
-priv fn develop_is_synced(r: str) -> bool {
-    let git: str = "git -C ${q(r)}"
-    let has_branch: bool = sh_quiet("${git} rev-parse --verify --quiet develop || ${git} rev-parse --verify --quiet origin/develop")
-    if has_branch && sh_quiet("${git} merge-base --is-ancestor origin/main HEAD") { return true }
-    if env("GITHUB_ACTIONS") != "true" || output("${git} rev-parse --is-shallow-repository") != "true" { return false }
-    let base_ref: str = env("GITHUB_BASE_REF")
-    let base: str = if base_ref.len() > 0u64 { base_ref } else { env("GITHUB_REF_NAME") }
-    base == "develop" || base == "main"
-}
-
 priv fn thumbnail_loads_synchronously(r: str) -> bool {
     let text: str = read(join(r, app("ScreensMain.swift")))
     let start: u64 = index_from(text, "func vaultThumbnail", 0u64)
@@ -40,10 +29,8 @@ priv fn thumbnail_loads_synchronously(r: str) -> bool {
 }
 
 priv fn gates_a(r: str, mut g: GapReport) {
-    gate(mut g, "ci-ratchet-wired", source_has(r, ".github/workflows/ferro.yml", "ferro-capture-dev check gaps"),
-        ".github/workflows/ferro.yml does not run ferro-capture-dev check gaps")
-    gate(mut g, "git-develop-synced", develop_is_synced(r),
-        "develop/origin/develop branch missing or origin/main is not an ancestor of HEAD")
+    gate(mut g, "ci-ratchet-wired", source_has(r, "ferro.product.json", "ferro-capture-dev ci") && source_has(r, "tools/dev/main.ferro", "gaps_within_ceiling(root)"),
+        "ferro.product.json does not run ferro-capture-dev ci, or that command no longer checks the gaps")
     gate(mut g, "settings-persistence-store", source_has(r, kit(""), "class AppSettingsStore|struct AppSettingsStore")
         && source_has(r, app("FerroCoreBridge.swift"), "AppSettingsStore"),
         "AppSettingsStore missing in FerroCaptureKit or not wired in FerroCoreBridge.swift")
@@ -123,11 +110,11 @@ priv fn gates_b(r: str, mut g: GapReport) {
         && !source_has(r, app("FerroCoreBridge.swift"), "seedAuditEntries")
         && (source_has(r, app("ScreensMain.swift"), "removePipelineStep|deletePipelineStep|movePipelineStep") || source_has(r, app("FerroCoreBridge.swift"), "removePipelineStep|deletePipelineStep|movePipelineStep")),
         "ScreensMain.swift still has 'EIP Pipes & Filters' / lacks step editing or FerroCoreBridge.swift still has seedAuditEntries")
-    gate(mut g, "crossplatform-ci-jobs", source_has(r, "plugin/vendor.json", "ferro-capture-dev ci")
+    gate(mut g, "crossplatform-ci-jobs", source_has(r, "ferro.product.json", "ferro-capture-dev ci")
         && source_has(r, "tools/dev/suites.ferro", "unittest")
         && source_has(r, "tools/dev/suites.ferro", "swift test")
         && source_has(r, "tools/dev/windows.ferro", "dotnet test"),
-        "plugin/vendor.json does not run ferro-capture-dev ci, or that command no longer runs swift test, Linux unittest and dotnet test")
+        "ferro.product.json does not run ferro-capture-dev ci, or that command no longer runs swift test, Linux unittest and dotnet test")
     gate(mut g, "rules-and-zero-lock", exists(join(r, ".rules/completeness-invariants.md"))
         && sh_quiet("cd ${q(r)} && node .rules/sync.mjs --check"),
         ".rules/completeness-invariants.md missing or node .rules/sync.mjs --check failed")

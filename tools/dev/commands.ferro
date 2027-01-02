@@ -115,12 +115,10 @@ pub fn check_commands(root: str) -> bool {
     let program: str = linux_cli(root, work)
     let linux: bool = program.len() > 0u64 && check_platform_commands(root, "linux", "${program} help --json")
     drop_temp_dir(work)
-    let runtime: str = join(root, "plugin/runtime/ferro-capture-macos-arm64")
-    if output("uname -s") != "Darwin" || !exists(runtime) {
-        say("SKIPPED: macOS command comparison (run ferro-capture-dev build macos on a Mac first)")
-        return linux
-    }
-    check_platform_commands(root, "macos", "${q(runtime)} help --json") && linux
+    if output("uname -s") != "Darwin" { say("SKIPPED: macOS command comparison (needs a Mac)"); return linux }
+    let folder: str = mac_plugin(root)
+    if folder.len() == 0u64 { return false }
+    check_platform_commands(root, "macos", "${q(join(folder, "ferro-capture-macos-arm64"))} help --json") && linux
 }
 
 test "facts_cover_names_arguments_and_policies" {

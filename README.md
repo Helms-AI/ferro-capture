@@ -97,21 +97,27 @@ FERRO_CAPTURE_CORE_BIN=.build/ferro-capture-core \
 - [Interactive Mockups & Review Guide](docs/MOCKUPS.md)
 - [Performance & Verification Ledger](docs/PERFORMANCE_LEDGER.md)
 
-## Developer CLI
+## Build and test
 
-Every build, test, check, packaging and release task is a command in `ferro-capture-dev`. You need Ferro `0.5.2`.
+[ferro-kit](https://github.com/Helms-AI/ferro-kit) builds, versions, previews and packages every program. `ferro.product.json` lists them. You need Ferro `0.5.2`, Zig for Linux and Windows, and .NET for Windows.
+
+```sh
+ferro-kit build                        # the Mac app and plugin, in dist/
+ferro-kit build --name "Capture Scan"  # a preview that runs beside the normal app, with its own captures
+ferro-kit build --platform all         # Linux and Windows programs too
+ferro-kit test                         # everything CI runs
+```
+
+Built programs are not committed. CI builds, signs and releases them.
+
+macOS asks for Screen Recording access again after each unsigned rebuild. To keep the access, sign with a stable certificate: `ferro-kit sign --identity "<certificate name>"`.
+
+`ferro-capture-dev` runs the checks that only this repository has:
 
 ```sh
 mkdir -p .build && ferro build tools/dev -o .build/ferro-capture-dev
 .build/ferro-capture-dev --help
-.build/ferro-capture-dev ci        # everything CI runs
 ```
-
-Results go to stdout and progress goes to stderr. Add `--json` for a machine-readable result.
-
-## Release Signing (macOS)
-
-For local development or distribution builds, set `FERRO_CODESIGN_IDENTITY` to a stable local certificate or `Developer ID Application: <Org> (<TeamID>)` when running `ferro-capture-dev build macos` so macOS TCC permissions (Screen Recording, Accessibility, Microphone, Camera) remain valid across rebuilds. CI defaults to ad-hoc signing (`-`).
 
 ## Status
 
