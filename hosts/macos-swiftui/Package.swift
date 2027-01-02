@@ -12,6 +12,9 @@ let package = Package(
         .library(name: "FerroCaptureKit", targets: ["FerroCaptureKit"]),
         .library(name: "FerroCaptureAcp", targets: ["FerroCaptureAcp"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/Helms-AI/ferro-ui.git", revision: "6d0cbfaad745e9bbac114901aa4e89e773e94456"),
+    ],
     targets: [
         .target(
             name: "FerroCaptureKit"
@@ -26,7 +29,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "FerroCapture",
-            dependencies: ["FerroCaptureKit", "FerroCaptureAcp"],
+            dependencies: [
+                "FerroCaptureKit", "FerroCaptureAcp",
+                .product(name: "FerroUIWindow", package: "ferro-ui"),
+            ],
             resources: [
                 .process("Resources"),
             ]
