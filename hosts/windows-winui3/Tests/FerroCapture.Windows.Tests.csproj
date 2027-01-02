@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\BuildIdentity.cs" Link="Src\BuildIdentity.cs" />
     <Compile Include="..\FerroCoreBridge.cs" Link="Src\FerroCoreBridge.cs" />
     <Compile Include="..\HotkeyAndTrayHost.cs" Link="Src\HotkeyAndTrayHost.cs" />
     <Compile Include="..\StorageProviderClient.cs" Link="Src\StorageProviderClient.cs" />

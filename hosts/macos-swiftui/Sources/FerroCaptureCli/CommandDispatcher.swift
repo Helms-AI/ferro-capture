@@ -276,7 +276,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             let currentHotkeys = refreshHotkeys()
             let recording = currentRecordingStatus().isRecording
             let dto = StatusDTO(
-                version: "0.6.0",
+                version: BuildIdentity.version,
                 coreBinary: "ferro-capture-core",
                 vaultCount: harness == "CLI" ? vault.allEntries().count
                     : (try? VaultGrantStore(rootDirectory: vault.rootDirectory).current(catalog: vault)?.sources.count) ?? 0,
@@ -1833,7 +1833,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             indexRecordingInVault(result)
             return CliEnvelope.success(command: cmd, encodable: result)
         } catch let localError {
-            let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.helms.ferrocapture")
+            let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: BuildIdentity.bundleID)
             if !runningApps.isEmpty {
                 let ipcResult = Self.sendReplaySaveIpc(
                     outputPath: outURL.path,
@@ -2095,7 +2095,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             return CliEnvelope.failure(command: cmd, error: CliErrorDetail(
                 code: "FILE_MISSING",
                 message: "Capture file for '\(entry.fileName)' does not exist on disk.",
-                hint: "Verify the file still exists in ~/Pictures/FerroCapture.",
+                hint: "Verify the file still exists in ~/Pictures/\(BuildIdentity.dataFolder).",
                 fixCommand: "ferro-capture vault-get --id \(id) --json"
             ))
         }

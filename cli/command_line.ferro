@@ -78,6 +78,9 @@ priv fn from_home(path: str, home: str) -> str {
 }
 
 // Where the macOS app keeps its Vault and permissions: the folder chosen in Settings, or the usual one.
+// Where a build keeps its captures until someone picks another folder. A preview has its own.
+pub fn usual_folder(home: str, data_folder: str) -> str { "${home}/Pictures/${data_folder}" }
+
 pub fn chosen_folder(settings: str, usual: str, home: str) -> str {
     let chosen: str = from_home(json.first(json.parse(settings), "localVaultPath"), home)
     if is_absolute(chosen) { chosen } else { usual }

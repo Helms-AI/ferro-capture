@@ -224,7 +224,7 @@ public sealed class CredentialLockerSecretStore : ISecretStore
 
     public string ResourceName { get; }
 
-    public CredentialLockerSecretStore(string resourceName = "ai.helms.ferro-capture.oauth")
+    public CredentialLockerSecretStore(string resourceName = BuildIdentity.IsPreview ? BuildIdentity.DataFolder + ".oauth" : "ai.helms.ferro-capture.oauth")
     {
         ResourceName = resourceName;
     }
@@ -346,7 +346,7 @@ public static class StorageProviderCatalog
             Id: "local",
             Code: "FS",
             DisplayName: "Local Folder",
-            DefaultDestination: @"%USERPROFILE%\Pictures\FerroCapture",
+            DefaultDestination: @"%USERPROFILE%\Pictures\" + BuildIdentity.DataFolder,
             Note: "Offline SQLite vault with filename templates & retention rules.",
             AuthKind: StorageAuthKind.None,
             EnabledByDefault: true,
@@ -513,7 +513,7 @@ public sealed class StorageProviderClient
         _http = httpClient ?? new HttpClient();
         _localDirectory = localDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-            "FerroCapture");
+            BuildIdentity.DataFolder);
     }
 
     public Uri? BeginPkceSignIn(

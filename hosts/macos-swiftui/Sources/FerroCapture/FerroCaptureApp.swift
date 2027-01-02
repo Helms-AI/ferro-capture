@@ -40,7 +40,7 @@ struct FerroCaptureApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("FerroCapture") {
+        WindowGroup(BuildIdentity.name) {
             FerroCaptureRootShell(model: model)
                 .environment(\.uiTheme, model.theme)
                 .preferredColorScheme(model.theme.isDark ? .dark : .light)

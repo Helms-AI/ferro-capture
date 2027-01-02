@@ -666,7 +666,7 @@ public enum WebcamCorner: String, Sendable, Equatable {
 // MARK: - Cross-Process Rolling Replay Save IPC Contract
 
 public enum ReplaySaveIpcContract {
-    public static let notificationName = Notification.Name("ai.helms.ferrocapture.saveReplay")
+    public static let notificationName = Notification.Name("\(BuildIdentity.bundleID).saveReplay")
 }
 
 public struct ReplaySaveIpcRequest: Codable, Sendable, Equatable {

@@ -110,7 +110,7 @@ public sealed record CliEnvelope(
 
 public static class WindowsAiNativeHelp
 {
-    public const string Version = "0.6.0";
+    public const string Version = BuildIdentity.Version;
 
     /// <summary>
     /// All 37 canonical CLI/MCP verbs matching macOS <c>AiNativeHelp.swift</c> (35) plus

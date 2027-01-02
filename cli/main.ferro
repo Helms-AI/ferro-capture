@@ -3,7 +3,7 @@
 //   help --json                                      the command definition
 //   plan STATE_DIR HOME ARGS                         check a typed command (see command_line.ferro)
 //   route HOME ARGS                                  how the launcher should start (see command_line.ferro)
-//   folder STATE_DIR HOME                            the Vault folder chosen in the macOS app, or STATE_DIR
+//   folder HOME                                      the Vault folder chosen in the macOS app, or this build's own folder
 //   relay --state-dir DIR [--allow-upload] [--allow-av]   check MCP requests on stdin (see mcp.ferro)
 namespace capture;
 
@@ -77,10 +77,10 @@ priv fn run_with_home(verb: str) -> u8 {
 }
 
 priv fn run_folder() -> u8 {
-    if std.sys.Env.raw_argc().to_u64() != 4u64 || !is_absolute(std.sys.Env.raw_arg(2u64)) || !is_absolute(std.sys.Env.raw_arg(3u64)) { std.sys.Stdio.write_err("folder needs two full folder paths\n"); return 2u8 }
-    let usual: str = std.sys.Env.raw_arg(2u64)
+    if std.sys.Env.raw_argc().to_u64() != 3u64 || !is_absolute(std.sys.Env.raw_arg(2u64)) { std.sys.Stdio.write_err("folder needs one full folder path\n"); return 2u8 }
+    let usual: str = usual_folder(std.sys.Env.raw_arg(2u64), build_data_folder())
     let file: str = "${usual}/settings.json"
-    std.sys.Stdio.write_out("${chosen_folder(if std.sys.Fs.exists(file) { std.sys.Fs.read_str(file) } else { "" }, usual, std.sys.Env.raw_arg(3u64))}\n")
+    std.sys.Stdio.write_out("${chosen_folder(if std.sys.Fs.exists(file) { std.sys.Fs.read_str(file) } else { "" }, usual, std.sys.Env.raw_arg(2u64))}\n")
     0u8
 }
 

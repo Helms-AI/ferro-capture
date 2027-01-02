@@ -76,3 +76,8 @@ test "a_moved_vault_keeps_its_own_permissions" {
     assert chosen_folder("{\"localVaultPath\":\"/other/vault\"}", "/usual", "/home/me") == "/other/vault"
     assert chosen_folder("{\"localVaultPath\":\"~/vault\"}", "/usual", "/home/me") == "/home/me/vault"
 }
+
+test "each_build_has_its_own_folder" {
+    assert usual_folder("/home/me", "FerroCapture") == "/home/me/Pictures/FerroCapture"
+    assert usual_folder("/home/me", "ai.helms.ferrocapture.preview.scan") == "/home/me/Pictures/ai.helms.ferrocapture.preview.scan"
+}

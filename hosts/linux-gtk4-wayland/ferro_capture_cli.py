@@ -32,9 +32,9 @@ import ferro_capture_state as state  # noqa: E402
 import ferro_capture_v04 as v04  # noqa: E402
 import hotkeys_and_tray as ht  # noqa: E402
 import storage_providers as sp  # noqa: E402
+from ferro_capture_identity import VERSION  # noqa: E402
 from shared_front_end import CheckedCommand, SharedFrontEnd, default_program, read_checked_command  # noqa: E402
 
-VERSION = "0.6.0"
 
 
 @dataclass(frozen=True)
