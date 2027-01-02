@@ -1,6 +1,7 @@
 // The shared ferro-capture front end. plugin/runtime/ferro-capture starts it on macOS, and the Windows program starts it itself.
 //
 //   help --json                                      the command definition
+//   --version                                        the version of this build
 //   plan STATE_DIR HOME ARGS                         check a typed command (see command_line.ferro)
 //   route HOME ARGS                                  how the launcher should start (see command_line.ferro)
 //   folder HOME                                      the Vault folder chosen in the macOS app, or this build's own folder
@@ -86,6 +87,7 @@ priv fn run_folder() -> u8 {
 
 pub fn main() -> u8 {
     let verb: str = if std.sys.Env.raw_argc().to_u64() > 1u64 { std.sys.Env.raw_arg(1u64) } else { "help" }
+    if verb == "--version" { std.sys.Stdio.write_out("ferro-capture-shared ${version()}\n"); return 0u8 }
     if verb == "relay" { return run_relay() }
     if verb == "folder" { return run_folder() }
     if verb == "plan" || verb == "route" { return run_with_home(verb) }

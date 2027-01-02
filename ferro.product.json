@@ -36,6 +36,7 @@
   "identity_files": [
     { "path": "hosts/macos-swiftui/Sources/FerroCaptureKit/BuildIdentity.swift", "language": "swift" },
     { "path": "cli/build_identity.ferro", "language": "ferro", "namespace": "capture" },
+    { "path": "src/build_identity.ferro", "language": "ferro", "namespace": "ferrocapture" },
     { "path": "hosts/linux-gtk4-wayland/ferro_capture_identity.py", "language": "python" },
     { "path": "hosts/windows-winui3/BuildIdentity.cs", "language": "csharp", "namespace": "FerroCapture.Windows" }
   ],
