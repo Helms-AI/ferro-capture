@@ -1137,6 +1137,45 @@ class LinuxCliAndMcpTests(unittest.TestCase):
             policy = state.McpPolicyStore(path).load()
             self.assertEqual((policy.allow_upload, policy.allow_av, policy.auto_redact_pii), (False, False, True))
 
+    def test_typed_recording_outlives_the_command_and_stop_waits_for_the_file(self) -> None:
+        recorder = """
+import signal, sys, time
+def finish(*_):
+    time.sleep(0.4)
+    open(sys.argv[1], "w").write("done")
+    sys.exit(0)
+signal.signal(signal.SIGINT, finish)
+open(sys.argv[1] + ".ready", "w").close()
+for _ in range(100):
+    print("frame", file=sys.stderr, flush=True)
+    time.sleep(0.05)
+"""
+        starter = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import ferro_capture_gtk4 as host
+folder, program = Path(sys.argv[2]), Path(sys.argv[3])
+engine = host.WaylandCaptureEngine(pid_file=folder / "recording.json")
+engine._caps = type("Caps", (), {"preferred_video_backend": host.LinuxCaptureBackendKind.X11_FFMPEG, "has_xdg_portal": False})()
+engine.plan_video_recording = lambda output_path, **_: (sys.executable, str(program), str(output_path))
+engine.start_video_recording(folder / "clip.mp4")
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "recorder.py").write_text(recorder, encoding="utf-8")
+            here = str(Path(host.__file__).resolve().parent)
+            subprocess.run([sys.executable, "-B", "-c", starter, here, tmp, str(folder / "recorder.py")], check=True)
+            for _ in range(60):
+                if (folder / "clip.mp4.ready").exists():
+                    break
+                time.sleep(0.05)
+            time.sleep(0.3)
+            engine = host.WaylandCaptureEngine(pid_file=folder / "recording.json")
+            self.assertIsNotNone(engine.active_recording_pid)
+            self.assertIsNotNone(engine.stop_video_recording())
+            self.assertEqual((folder / "clip.mp4").read_text(encoding="utf-8"), "done")
+
 
 if __name__ == "__main__":
     unittest.main()
