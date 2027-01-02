@@ -13,7 +13,8 @@
         "<FERRO_UI_ROOT>/src/ui/extensions.ferro",
         "<FERRO_UI_ROOT>/src/ui/mvu.ferro",
         "<FERRO_UI_ROOT>/src/ui/icons.ferro",
-        "<FERRO_UI_ROOT>/src/ui/renderers.ferro"
+        "<FERRO_UI_ROOT>/src/ui/renderers.ferro",
+        "src/build_identity.ferro"
       ],
       "link_flags": []
     },
@@ -29,7 +30,8 @@
         "<FERRO_UI_ROOT>/src/ui/extensions.ferro",
         "<FERRO_UI_ROOT>/src/ui/mvu.ferro",
         "<FERRO_UI_ROOT>/src/ui/icons.ferro",
-        "<FERRO_UI_ROOT>/src/ui/renderers.ferro"
+        "<FERRO_UI_ROOT>/src/ui/renderers.ferro",
+        "src/build_identity.ferro"
       ],
       "link_flags": []
     },
@@ -45,7 +47,8 @@
         "<FERRO_UI_ROOT>/src/ui/extensions.ferro",
         "<FERRO_UI_ROOT>/src/ui/mvu.ferro",
         "<FERRO_UI_ROOT>/src/ui/icons.ferro",
-        "<FERRO_UI_ROOT>/src/ui/renderers.ferro"
+        "<FERRO_UI_ROOT>/src/ui/renderers.ferro",
+        "src/build_identity.ferro"
       ],
       "link_flags": []
     }

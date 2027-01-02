@@ -132,8 +132,13 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
 public final class KeychainSecretStore: SecretStore, Sendable {
     public let service: String
 
-    public init(service: String = "ai.helms.ferro-capture.oauth") {
+    public init(service: String = KeychainSecretStore.service()) {
         self.service = service
+    }
+
+    /// The normal app keeps its first name, so saved sign-ins stay valid. A preview never reads them.
+    public static func service(bundleID: String = BuildIdentity.bundleID, isPreview: Bool = BuildIdentity.isPreview) -> String {
+        isPreview ? "\(bundleID).oauth" : "ai.helms.ferro-capture.oauth"
     }
 
     public func save(secret: String, forAccount account: String) throws {
@@ -495,7 +500,7 @@ public enum StorageProviderCatalog {
                 id: .local,
                 code: "FS",
                 displayName: "Local Folder",
-                defaultDestination: "~/Pictures/FerroCapture",
+                defaultDestination: "~/Pictures/\(BuildIdentity.dataFolder)",
                 note: "Offline SQLite vault with filename templates & retention rules.",
                 authKind: .none,
                 supportsShareLink: false
@@ -664,14 +669,14 @@ public enum StorageProviderCatalog {
         return provider.defaultClientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    public static func icloudDriveDirectory() -> URL {
+    public static func icloudDriveDirectory(dataFolder: String = BuildIdentity.dataFolder) -> URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/FerroCapture", isDirectory: true)
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/\(dataFolder)", isDirectory: true)
     }
 
-    public static func defaultStateDirectory() -> URL {
+    public static func defaultStateDirectory(dataFolder: String = BuildIdentity.dataFolder) -> URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Pictures/FerroCapture", isDirectory: true)
+            .appendingPathComponent("Pictures/\(dataFolder)", isDirectory: true)
     }
 }
 

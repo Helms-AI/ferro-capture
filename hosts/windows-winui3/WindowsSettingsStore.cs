@@ -169,7 +169,7 @@ public static class WindowsAppPaths
         {
             baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ferro-capture");
         }
-        return Path.Combine(baseDir, "FerroCapture");
+        return Path.Combine(baseDir, BuildIdentity.DataFolder);
     }
 
     public static string GetDefaultCapturesDirectory()
@@ -179,7 +179,7 @@ public static class WindowsAppPaths
         {
             pictures = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Pictures");
         }
-        return Path.Combine(pictures, "FerroCapture");
+        return Path.Combine(pictures, BuildIdentity.DataFolder);
     }
 }
 

@@ -52,8 +52,8 @@ priv fn check_hidden_flag(server: str, work: str) -> bool {
 
 // The launcher that users and agents start, or "" when this machine cannot run the macOS program.
 priv fn mac_launcher(root: str) -> str {
-    if output("uname -s") != "Darwin" || !exists(join(root, "plugin/runtime/ferro-capture-macos-arm64")) { return "" }
-    q(join(root, "plugin/runtime/ferro-capture"))
+    let folder: str = mac_plugin(root)
+    if folder.len() == 0u64 { "" } else { q(join(folder, "ferro-capture")) }
 }
 
 priv fn check_typed_commands(launcher: str, work: str) -> bool {
@@ -75,7 +75,7 @@ priv fn check_typed_commands(launcher: str, work: str) -> bool {
 // Runs the real launcher, which puts the shared front end before the macOS program.
 pub fn check_relay(root: str) -> bool {
     let launcher: str = mac_launcher(root)
-    if launcher.len() == 0u64 { say("SKIPPED: relay check (run ferro-capture-dev build macos on a Mac first)"); return true }
+    if launcher.len() == 0u64 { say("SKIPPED: relay check (needs a Mac with Swift)"); return true }
     let work: str = make_temp_dir()
     let input: str = join(work, "relay.jsonl")
     let text: str = call_line(1u64, "capture_status", "{\"scope\":\"vault\"}")

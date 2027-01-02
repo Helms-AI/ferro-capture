@@ -419,7 +419,7 @@ public enum MacPermissionsService {
         if !trimmed.isEmpty {
             targetId = trimmed
         } else if resolveDraggableAppBundleURL() != nil {
-            targetId = "ai.helms.ferrocapture"
+            targetId = BuildIdentity.bundleID
         } else {
             return false
         }

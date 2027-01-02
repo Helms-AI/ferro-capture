@@ -110,7 +110,7 @@ public sealed record CliEnvelope(
 
 public static class WindowsAiNativeHelp
 {
-    public const string Version = "0.6.0";
+    public const string Version = BuildIdentity.Version;
 
     /// <summary>
     /// All 37 canonical CLI/MCP verbs matching macOS <c>AiNativeHelp.swift</c> (35) plus
@@ -1340,7 +1340,7 @@ public static class WindowsCliMcpHost
         var frontEnd = new SharedFrontEnd(sharedProgram ?? SharedFrontEnd.DefaultProgramPath);
         if (!frontEnd.IsInstalled)
         {
-            return await FailAsync(output, "RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-capture-dev build windows.");
+            return await FailAsync(output, "RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-kit build --platform windows-x86_64.");
         }
 
         var defaultFolder = stateDirectory ?? WindowsAppPaths.GetDefaultStateDirectory();

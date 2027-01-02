@@ -1,3 +1,4 @@
+import FerroCaptureKit
 import Foundation
 
 public struct HelpCommandSpec: Codable, Sendable {
@@ -365,7 +366,7 @@ public enum AiNativeHelp {
         let payload = RootHelpPayload(
             schemaVersion: 1,
             tool: "ferro-capture",
-            version: "0.6.0",
+            version: BuildIdentity.version,
             coreBinary: "ferro-capture-core",
             externalCompiler: "ferro (read-only Helms-AI/ferro)",
             platform: "macos-arm64",
@@ -398,7 +399,7 @@ public enum AiNativeHelp {
     }
 
     private static let cachedLlmsCard: String = """
-    # ferro-capture CLI & MCP (v0.6.0)
+    # ferro-capture CLI & MCP (v\(BuildIdentity.version))
     Local-first screen capture, recording, Vision OCR, PII redaction, 9 OAuth providers, 26 hotkeys, 45 1:1 CLI/MCP verbs.
     Core binary: `ferro-capture-core` (distinct from external `ferro` compiler).
 

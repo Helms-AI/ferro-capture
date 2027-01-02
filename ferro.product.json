@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "profile": "plugin",
+  "name": "FerroCapture",
+  "slug": "ferro-capture",
+  "bundle_id": "ai.helms.ferrocapture",
+  "data_folder": "FerroCapture",
+  "plugin": "plugin",
+  "platforms": { "macos-arm64": "ready", "linux-x86_64": "ready", "linux-aarch64": "ready", "windows-x86_64": "ready" },
+  "app": {
+    "executable": "FerroCapture",
+    "package": "hosts/macos-swiftui",
+    "icon": "branding/AppIcon.icns",
+    "info": "hosts/macos-swiftui/Info.plist",
+    "entitlements": "hosts/macos-swiftui/FerroCapture.entitlements",
+    "minimum_macos": "14.0",
+    "resources": ["FerroCapture_FerroCapture.bundle", "ferro-ui_FerroUIThemeKit.bundle"],
+    "credentials": [
+      { "key": "FerroOAuthApps.google.clientId", "variable": "FERRO_OAUTH_GOOGLE_CLIENT_ID" },
+      { "key": "FerroOAuthApps.google.clientSecret", "variable": "FERRO_OAUTH_GOOGLE_CLIENT_SECRET" },
+      { "key": "FerroOAuthApps.onedrive.clientId", "variable": "FERRO_OAUTH_ONEDRIVE_CLIENT_ID" },
+      { "key": "FerroOAuthApps.onedrive.clientSecret", "variable": "FERRO_OAUTH_ONEDRIVE_CLIENT_SECRET" },
+      { "key": "FerroOAuthApps.dropbox.clientId", "variable": "FERRO_OAUTH_DROPBOX_CLIENT_ID" },
+      { "key": "FerroOAuthApps.dropbox.clientSecret", "variable": "FERRO_OAUTH_DROPBOX_CLIENT_SECRET" },
+      { "key": "FerroOAuthApps.box.clientId", "variable": "FERRO_OAUTH_BOX_CLIENT_ID" },
+      { "key": "FerroOAuthApps.box.clientSecret", "variable": "FERRO_OAUTH_BOX_CLIENT_SECRET" }
+    ]
+  },
+  "programs": [
+    { "name": "ferro-capture", "kind": "swift", "package": "hosts/macos-swiftui", "platforms": ["macos-arm64"], "in_plugin": true, "entitlements": "hosts/macos-swiftui/FerroCapture.entitlements", "smoke": ["help", "--json"] },
+    { "name": "ferro-capture", "kind": "command", "platforms": ["linux-x86_64", "linux-aarch64"], "in_plugin": true, "build": ["sh", "hosts/linux-gtk4-wayland/packaging/build-runtime.sh", "{out}"], "smoke": ["help", "--json"] },
+    { "name": "ferro-capture", "kind": "command", "platforms": ["windows-x86_64"], "in_plugin": true, "build": ["sh", "hosts/windows-winui3/Cli/build-runtime.sh", "{out}"], "smoke": ["help", "--json"] },
+    { "name": "ferro-capture-shared", "kind": "ferro", "source": "cli", "in_plugin": true, "smoke": ["help"] },
+    { "name": "ferro-capture-core", "kind": "command", "platforms": ["macos-arm64"], "in_app": true, "build": ["sh", "src/build-core.sh", "{platform}", "{out}"] }
+  ],
+  "identity_files": [
+    { "path": "hosts/macos-swiftui/Sources/FerroCaptureKit/BuildIdentity.swift", "language": "swift" },
+    { "path": "cli/build_identity.ferro", "language": "ferro", "namespace": "capture" },
+    { "path": "src/build_identity.ferro", "language": "ferro", "namespace": "ferrocapture" },
+    { "path": "hosts/linux-gtk4-wayland/ferro_capture_identity.py", "language": "python" },
+    { "path": "hosts/windows-winui3/BuildIdentity.cs", "language": "csharp", "namespace": "FerroCapture.Windows" }
+  ],
+  "version_files": [
+    "README.md",
+    "docs/PLAN.md",
+    "hosts/linux-gtk4-wayland/README.md",
+    "hosts/macos-swiftui/Info.plist",
+    "hosts/windows-winui3/Package.appxmanifest",
+    "hosts/windows-winui3/README.md",
+    "hosts/linux-gtk4-wayland/meson.build",
+    "hosts/windows-winui3/Cli/FerroCapture.Windows.Cli.csproj",
+    "hosts/windows-winui3/FerroCapture.csproj",
+    "plugin/.antigravity-plugin/plugin.json",
+    "plugin/.claude-plugin/plugin.json",
+    "plugin/.codex-plugin/plugin.json",
+    "plugin/.cursor-plugin/plugin.json",
+    "plugin/plugin.json"
+  ],
+  "siblings": ["Helms-AI/ferro-ui@v0.4.0"],
+  "tests": [["sh", "-c", "mkdir -p .build && \"${FERRO_BIN:-ferro}\" build tools/dev -o .build/ferro-capture-dev && .build/ferro-capture-dev ci"]]
+}

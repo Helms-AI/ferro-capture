@@ -25,6 +25,8 @@ from threading import Lock
 from typing import Any, Callable, Iterator, Optional, TypedDict
 from urllib.parse import quote
 
+from ferro_capture_identity import DATA_FOLDER, IS_PREVIEW
+
 
 RunFn = Callable[..., subprocess.CompletedProcess[str]]
 WhichFn = Callable[[str], Optional[str]]
@@ -57,11 +59,11 @@ DESKTOP_ENTRY_NAME = "ferro-capture.desktop"
 def default_state_dir() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
     base = Path(xdg) if xdg else (Path.home() / ".config")
-    return base / "ferro-capture"
+    return base / (DATA_FOLDER if IS_PREVIEW else "ferro-capture")
 
 
 def default_vault_dir() -> Path:
-    return Path.home() / "Pictures" / "FerroCapture"
+    return Path.home() / "Pictures" / DATA_FOLDER
 
 
 def default_applications_dir() -> Path:

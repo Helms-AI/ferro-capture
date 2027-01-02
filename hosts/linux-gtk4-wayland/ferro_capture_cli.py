@@ -32,9 +32,9 @@ import ferro_capture_state as state  # noqa: E402
 import ferro_capture_v04 as v04  # noqa: E402
 import hotkeys_and_tray as ht  # noqa: E402
 import storage_providers as sp  # noqa: E402
+from ferro_capture_identity import VERSION  # noqa: E402
 from shared_front_end import CheckedCommand, SharedFrontEnd, default_program, read_checked_command  # noqa: E402
 
-VERSION = "0.6.0"
 
 
 @dataclass(frozen=True)
@@ -1049,7 +1049,7 @@ def main(argv: Optional[list[str]] = None, program: Optional[Path] = None) -> in
     # There is no way around the front end: without it, nothing else runs.
     front = SharedFrontEnd(program if program is not None else default_program())
     if not front.is_installed:
-        return _fail("RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-capture-dev build linux.")
+        return _fail("RUNTIME_MISSING", "The shared ferro-capture program is missing.", "Reinstall the plugin, or run ferro-kit build --platform linux-x86_64.")
     home = str(Path.home())
     if "mcp" in tokens:
         # "mcp" may also be a value, such as `vault-search --query mcp`, so the front end decides.
