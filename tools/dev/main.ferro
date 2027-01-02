@@ -31,6 +31,7 @@ Test
   ci                         Everything CI runs: all suites and all checks
 
 Install
+  install                    Build this command and put it in ~/.local/bin. Replaces it only if it changed
   install linux [--set-default-editor]
                              Install for the current user
 
@@ -166,6 +167,11 @@ pub fn main() -> u8 {
     if command == "test windows" { return finish(o, command, test_windows(root), "", "") }
     if command == "test" { return finish(o, command, test_all(root), "", "") }
     if command == "ci" { return finish(o, command, run_ci(root), "", "") }
+    if command == "install" {
+        let result: str = install_tool(root)
+        let text: str = if result.len() > 0u64 { "ferro-capture-dev: ${result}" } else { "" }
+        return finish(o, command, result.len() > 0u64, text, ",\"result\":${json_text(result)}")
+    }
     if command == "install linux" { return finish(o, command, install_linux(root, o.set_default_editor), "", "") }
     wrong_usage(o, "unknown command '${command}'")
 }
