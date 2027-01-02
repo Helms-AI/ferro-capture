@@ -47,12 +47,12 @@ struct MacPermissionsPanelContent: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(blockedContext != nil ? "Permissions Required" : "macOS Privacy & Security")
-                        .font(theme.displayFont(15))
+                        .ferroHeading(15)
                         .foregroundStyle(theme.textPrimary)
                     Text("Capture & recording stay locked until required permissions are granted.")
                         .font(theme.sansFont(12))
                         .foregroundStyle(theme.textMuted)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 10)
                 FerroStatusLabel(
@@ -70,7 +70,7 @@ struct MacPermissionsPanelContent: View {
             if let ctx = blockedContext {
                 HStack(spacing: 10) {
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(theme.iconFont(12, weight: .semibold))
                         .foregroundStyle(theme.warning)
                     Text(ctx.decision.message)
                         .font(theme.sansFont(12))
@@ -86,7 +86,7 @@ struct MacPermissionsPanelContent: View {
                 .padding(.horizontal, theme.spaceMd)
                 .padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.warningSoft))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.warning, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.warning, lineWidth: theme.borderWidth))
             }
 
             // Full-chip Drag-and-Drop Setup Card
@@ -124,8 +124,7 @@ struct MacPermissionsPanelContent: View {
                         FerroActionButton(title: "Relaunch FerroCapture", height: 28, isPrimary: true) {
                             model.relaunchAppBundle()
                         }
-                        .disabled(model.draggableAppBundleURL == nil)
-                        .opacity(model.draggableAppBundleURL == nil ? 0.5 : 1.0)
+                        .ferroDisabled(model.draggableAppBundleURL == nil)
                         FerroActionButton(title: "Open Screen Recording", height: 28) {
                             model.openMacPermissionSettings(.screenRecording)
                         }
@@ -155,7 +154,7 @@ struct MacPermissionsPanelContent: View {
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
 
             // All 5 macOS Permissions List
             VStack(spacing: 0) {
@@ -166,12 +165,12 @@ struct MacPermissionsPanelContent: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: theme.radiusMd).fill(theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
 
             // Code-Signing Stability Footer
             HStack(spacing: 10) {
                 Image(systemName: model.codeSigningInfo.isTccStableAcrossRebuilds ? "checkmark.seal" : "exclamationmark.shield")
-                    .font(.system(size: 12))
+                    .font(theme.iconFont(12))
                     .foregroundStyle(model.codeSigningInfo.isTccStableAcrossRebuilds ? theme.success : theme.textMuted)
                 Text(
                     model.codeSigningInfo.kind == .adHoc && !model.isScreenRecordingGranted
@@ -223,12 +222,12 @@ struct MacPermissionsPanelContent: View {
         return HStack(spacing: theme.spaceMd) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(perm.title)
-                    .font(theme.sansFont(12.5, weight: .medium))
+                    .font(theme.labelFont(12.5, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
                 Text(perm.purpose)
                     .font(theme.sansFont(11))
                     .foregroundStyle(theme.textMuted)
-                    .lineLimit(1)
+                    .ferroOneLine()
             }
             Spacer(minLength: 8)
             FerroStatusLabel(text: badgeText, color: badgeColor)

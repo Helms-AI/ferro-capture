@@ -16,9 +16,12 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 - Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.
 - **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
 - **Installed themes change more than colors on macOS** — A theme now sets corners, spacing, motion, body and code fonts, status fills, focus rings and terminal colors. A theme with square corners makes buttons, fields and cards square. Spacing stops at twice the default so that content fits the window. Annotations and captured media keep their own look.
+- **Theme style files on macOS** — A theme can come with a style file, and FerroCapture follows it: floating panels, shadows, corners, borders, hover, pressed and selected colors, links, text sizes and weights, headings, line spacing, icon weight, faded controls, movement and text comparisons. Without a style file, nothing changes. Large values stop where the smallest window could no longer hold them, and floating panels keep their text sizes.
+- On macOS, **Settings > Appearance** says why a theme's style file is not in use. The theme itself keeps working.
 
 ### Changed
 
+- On macOS, the AI prompt and the search boxes for shortcuts and captures keep a thin gray outline while you type. They no longer get the colored focus ring.
 - On macOS, Settings, the shortcuts and the menu bar use the names of the Capture screen, such as **Area** and **Long page**. **Save Profile** is gone, because each change is saved at once.
 - On macOS, three video and AI settings say what they really do: **Smooth zooming**, **Blur movement** and **Let AI suggest changes**.
 - On macOS, the Pipelines screen describes each pipeline in one sentence. The controls for its steps appear when you choose **Edit**.

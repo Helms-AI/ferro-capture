@@ -13,7 +13,7 @@ struct VaultNameSheet: View {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let occupied = !session && state.saved.contains(where: { $0.name == value })
         VStack(alignment: .leading, spacing: 14) {
-            Text(session ? "Start a capture session" : "Save this view").font(theme.displayFont(16))
+            Text(session ? "Start a capture session" : "Save this view").ferroHeading(16)
             TextField(session ? "Session name" : "View name", text: $name, prompt: Text(session ? "Checkout review" : "Weekly review"))
             Text(occupied ? "Choose a different name." : session ? "New captures join this session until you end it or quit." : "This view will remember the current search and filters.")
                 .foregroundStyle(theme.textSecondary)
@@ -29,7 +29,7 @@ struct VaultNameSheet: View {
                     dismiss()
                 }.disabled(value.isEmpty || occupied)
             }
-        }.padding(theme.spaceXl).frame(width: 410).foregroundStyle(theme.textPrimary).background(theme.surface)
+        }.padding(theme.spaceXl).frame(width: 410).foregroundStyle(theme.textPrimary).background(theme.overlayFill(theme.surface))
     }
 }
 
@@ -81,7 +81,7 @@ struct VaultMetadataSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spaceMd) {
-            Text("Organize \(sources.count == 1 ? "capture" : "\(sources.count) captures")").font(theme.displayFont(16))
+            Text("Organize \(sources.count == 1 ? "capture" : "\(sources.count) captures")").ferroHeading(16)
             if sources.count == 1 {
                 TextField("Title", text: $title, prompt: Text("Display title"))
                 Text("Notes")
@@ -111,7 +111,7 @@ struct VaultMetadataSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 FerroActionButton(title: "Save changes", height: 30, isPrimary: true, action: save)
             }
-        }.padding(theme.spaceXl).frame(width: 440).foregroundStyle(theme.textPrimary).background(theme.surface)
+        }.padding(theme.spaceXl).frame(width: 440).foregroundStyle(theme.textPrimary).background(theme.overlayFill(theme.surface))
     }
 }
 
@@ -124,7 +124,7 @@ struct VaultCleanup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spaceMd) {
             HStack {
-                Text("Review cleanup").font(theme.displayFont(17))
+                Text("Review cleanup").ferroHeading(17)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -159,7 +159,7 @@ struct VaultCleanup: View {
             }
             if !model.workspace.message.isEmpty { Text(model.workspace.message).foregroundStyle(theme.textSecondary) }
         }
-        .padding(22).frame(width: 620, height: 520).foregroundStyle(theme.textPrimary).background(theme.surface)
+        .padding(22).frame(width: 620, height: 520).foregroundStyle(theme.textPrimary).background(theme.overlayFill(theme.surface))
         .confirmationDialog("Move this capture to Trash?", isPresented: Binding(
             get: { confirm != nil }, set: { if !$0 { confirm = nil } }
         ), presenting: confirm) { entry in
@@ -218,7 +218,7 @@ struct VaultDraftsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Saved drafts").font(theme.displayFont(17))
+                Text("Saved drafts").ferroHeading(17)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -252,7 +252,7 @@ struct VaultDraftsSheet: View {
             }
             if !message.isEmpty { Text(message).foregroundStyle(theme.warning) }
         }
-        .padding(22).frame(width: 540, height: 480).foregroundStyle(theme.textPrimary).background(theme.surface)
+        .padding(22).frame(width: 540, height: 480).foregroundStyle(theme.textPrimary).background(theme.overlayFill(theme.surface))
         .onAppear { if let vault = model.vault { drafts = SelectionDraft.list(in: vault.rootDirectory) } }
         .confirmationDialog("Move this draft to Trash?", isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }

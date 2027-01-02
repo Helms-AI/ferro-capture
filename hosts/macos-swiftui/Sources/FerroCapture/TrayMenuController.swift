@@ -355,7 +355,7 @@ final class TrayMenuController: NSObject {
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = pulseSeconds
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            context.timingFunction = model?.theme.choices.curve?.timingFunction ?? CAMediaTimingFunction(name: .easeOut)
             button.animator().alphaValue = 1.0
         }
 

@@ -92,37 +92,37 @@ struct VaultLibrary: View {
                 Text(title).lineLimit(2).truncationMode(.middle)
                 Spacer(minLength: 0)
             }
-            .font(theme.sansFont(12.5, weight: active ? .semibold : .regular))
-            .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
+            .font(active ? theme.labelFont(12.5, weight: .semibold) : theme.sansFont(12.5))
+            .foregroundStyle(active ? theme.selectedText(theme.textPrimary) : theme.textSecondary)
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(active ? theme.elevated : .clear))
+            .background(FerroControlFill(active ? theme.selectedFill(theme.elevated) : .clear, radius: theme.radiusSm, keepsColor: active))
             .overlay(alignment: .leading) { if active { Rectangle().fill(theme.accent).frame(width: 3) } }
             .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.ferroButton()
     }
 
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Library").font(theme.displayFont(14)).padding(theme.spaceSm)
+                Text("Library").ferroHeading(14).padding(theme.spaceSm)
                 ForEach(VaultKind.allCases, id: \.self) { kind in
                     route(kind.rawValue, icon: kind.icon, active: state.filter.kind == kind && state.filter.session == nil) {
                         state.filter = VaultFilter(kind: kind)
                     }
                 }
                 if !state.saved.isEmpty {
-                    Text("Saved views").font(theme.displayFont(14)).padding(theme.spaceSm)
+                    Text("Saved views").ferroHeading(14).padding(theme.spaceSm)
                     ForEach(state.saved) { view in
                         route(view.name, icon: "magnifyingglass", active: state.filter == view.filter) { state.filter = view.filter }
                             .contextMenu { Button("Remove saved view") { state.saveViews(in: root, views: state.saved.filter { $0.id != view.id }) } }
                     }
                 }
                 HStack {
-                    Text("Sessions").font(theme.displayFont(14))
+                    Text("Sessions").ferroHeading(14)
                     Spacer()
                     Button { sheet = .session } label: { Image(systemName: "plus") }
-                        .buttonStyle(.plain).help("Name the next captures").accessibilityLabel("New capture session")
+                        .ferroButton().help("Name the next captures").accessibilityLabel("New capture session")
                 }.padding(theme.spaceSm)
                 ForEach(state.sessions) { session in
                     route(sessionLabel(session), icon: "folder", active: state.filter.session == session.id) {
@@ -149,7 +149,7 @@ struct VaultLibrary: View {
     private func toolbar(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: theme.spaceMd) {
             HStack(spacing: 10) {
-                Text(title).font(theme.displayFont(16)).lineLimit(1).truncationMode(.middle)
+                Text(title).ferroHeading(16).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 if state.isSearching { ProgressView().controlSize(.small) }
                 else { Text("\(state.results.count) \(state.results.count == 1 ? "result" : "results")").foregroundStyle(theme.textSecondary) }
@@ -183,12 +183,12 @@ struct VaultLibrary: View {
                         .textFieldStyle(.plain).focused($focus, equals: .search).onSubmit { focus = .results; state.move(by: 1) }
                     if !state.filter.query.isEmpty {
                         Button { state.filter.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).accessibilityLabel("Clear search")
+                            .ferroButton().accessibilityLabel("Clear search")
                     }
                 }
                 .padding(.horizontal, 10).frame(height: 32)
                 .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).stroke(focus == .search ? theme.focusRing : theme.borderStrong, lineWidth: focus == .search ? 1.5 : 1))
+                .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).stroke(focus == .search ? FieldOutline(kind: .prompt, isFocused: true, theme: theme).color : theme.borderStrong))
                 if !wide {
                     Menu("Views") {
                         ForEach(VaultKind.allCases, id: \.self) { kind in
@@ -265,13 +265,13 @@ struct VaultLibrary: View {
         } else if model.vaultEntries.isEmpty {
             VStack(spacing: theme.spaceMd) {
                 Image(systemName: "photo.on.rectangle.angled").font(.largeTitle).foregroundStyle(theme.textSecondary)
-                Text("Your captures will appear here").font(theme.displayFont(16))
+                Text("Your captures will appear here").ferroHeading(16)
                 Text("Take a screenshot or add existing images and recordings.").foregroundStyle(theme.textSecondary)
                 FerroActionButton(title: "Import captures…") { model.importVaultFiles() }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if state.results.isEmpty && !state.isSearching {
             VStack(spacing: theme.spaceMd) {
-                Text("No matches").font(theme.displayFont(16))
+                Text("No matches").ferroHeading(16)
                 FerroActionButton(title: "Clear search and filters") { state.filter = VaultFilter() }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
