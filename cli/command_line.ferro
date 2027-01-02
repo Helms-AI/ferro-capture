@@ -1,6 +1,6 @@
 // Typed commands. plan() turns the command line into one JSON document for the platform program:
 //
-//     ferro-capture-shared plan "$HOME" ARGS | platform run-checked
+//     ferro-capture-shared plan STATE_DIR "$HOME" ARGS | platform run-checked
 //
 //   {"state_dir","allow_upload","allow_av","redact_pii","command","arguments"}   run this checked command
 //   {"command":"help","arguments":{}}                                            list commands and what this platform can do
@@ -19,6 +19,15 @@ priv fn until(s: str, end: u64) -> str {
 }
 
 priv fn is_option(s: str) -> bool { s.len() >= 2u64 && s.byte(0u64) == 45u8 && s.byte(1u64) == 45u8 }
+
+// A Unix path, or a Windows drive or network path.
+pub fn is_absolute(s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    if s.byte(0u64) == 47u8 { return true }
+    if s.len() < 3u64 { return false }
+    let slash: bool = s.byte(2u64) == 92u8 || s.byte(2u64) == 47u8
+    (s.byte(1u64) == 58u8 && slash) || (s.byte(0u64) == 92u8 && s.byte(1u64) == 92u8)
+}
 
 priv fn read_command_line(args: Vec<str>, home: str) -> CommandLine {
     let c: CommandLine = CommandLine { words: Vec.new(), values: Vec.new(), bare: Vec.new(), state_dir: "", state_dirs: 0u64, allow_upload: false, allow_av: false, redact_pii: true, help: false, llms: false }
@@ -43,7 +52,7 @@ priv fn read_command_line(args: Vec<str>, home: str) -> CommandLine {
             else { c.bare.push(name) }
             if name == "vault-root" {
                 c.state_dirs = c.state_dirs + 1u64
-                c.state_dir = if starts_with(value, "~/") { "${home}${slice_from(value, 1u64)}" } else if value == "~" { home } else { value }
+                c.state_dir = if starts_with(value, "~/") || starts_with(value, "~\\") { "${home}${slice_from(value, 1u64)}" } else if value == "~" { home } else { value }
             } else { c.values.push(Value { name: name, value: value }) }
         }
     }

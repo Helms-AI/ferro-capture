@@ -2,7 +2,7 @@
 namespace dev;
 
 priv fn release_files() -> Vec<str> {
-    "ferro-capture,ferro-capture-linux-x86_64,ferro-capture-macos-arm64,ferro-capture-shared-macos-arm64,ferro-capture-windows-x86_64.exe".split(",")
+    "ferro-capture,ferro-capture-linux-x86_64,ferro-capture-macos-arm64,ferro-capture-shared-linux-aarch64,ferro-capture-shared-linux-x86_64,ferro-capture-shared-macos-arm64,ferro-capture-shared-windows-x86_64.exe,ferro-capture-windows-x86_64.exe".split(",")
 }
 
 pub fn release_notes(root: str) -> str { changelog_section(read(join(root, "CHANGELOG.md")), current_version(root)) }

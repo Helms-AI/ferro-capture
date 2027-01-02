@@ -304,10 +304,10 @@ class McpPolicyStore:
         if not isinstance(raw, dict):
             return McpPolicyConfig()
         return McpPolicyConfig(
-            auto_redact_pii=bool(raw.get("auto_redact_pii", raw.get("autoRedactPii", True))),
+            auto_redact_pii=raw.get("auto_redact_pii", raw.get("autoRedactPii")) is not False,
             pulse_tray_on_activity=bool(raw.get("pulse_tray_on_activity", raw.get("pulseTrayOnActivity", True))),
-            allow_upload=bool(raw.get("allow_upload", raw.get("allowUpload", False))),
-            allow_av=bool(raw.get("allow_av", raw.get("allowAv", False))),
+            allow_upload=raw.get("allow_upload", raw.get("allowUpload")) is True,
+            allow_av=raw.get("allow_av", raw.get("allowAv")) is True,
         )
 
     def save(self, policy: McpPolicyConfig) -> None:

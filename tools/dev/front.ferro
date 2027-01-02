@@ -1,0 +1,61 @@
+// The shared front end (cli/) as shipped for Windows and Linux. The files are committed, and CI checks that they are current.
+namespace dev;
+
+// SHA-256 of every shared front end source. The build stores it in the program, so a stale copy is found without rebuilding.
+pub fn front_digest(root: str) -> str {
+    output("cd ${q(join(root, "cli"))} && ls *.ferro | grep -v _test.ferro | LC_ALL=C sort | xargs cat | if command -v shasum >/dev/null; then shasum -a 256; else sha256sum; fi | cut -d ' ' -f 1")
+}
+
+pub fn front_problem(exe: str, magic: str, digest: str) -> str {
+    if !matches_at(exe, 0u64, magic) { return "is not a program for this platform" }
+    if exe.len() > 524288u64 { return "is ${exe.len()} bytes (limit 524288)" }
+    if digest.len() != 64u64 || !has(exe, "cli-sources:${digest}") { return "was not built from the current cli/ sources" }
+    ""
+}
+
+pub fn check_front_file(root: str, file: str, magic: str, build: str) -> bool {
+    let problem: str = front_problem(read(join(root, file)), magic, front_digest(root))
+    if problem.len() > 0u64 { return fail_with("${file} ${problem}. Run: ferro-capture-dev ${build}") }
+    say("${file}: matches cli/")
+    true
+}
+
+// Zig links Windows and Linux programs on any OS. Install it from ziglang.org, or with: pip install ziglang
+pub fn zig() -> str {
+    let chosen: str = env("FERRO_ZIG")
+    if chosen.len() > 0u64 { return chosen }
+    if have("zig") { return "zig" }
+    if sh_quiet("python3 -m ziglang version") { "python3 -m ziglang" } else { "" }
+}
+
+// Puts a copy that runs on this machine where the platform program looks for it.
+pub fn add_local_front(root: str, folder: str) -> bool {
+    if output("uname -s") == "Linux" {
+        let name: str = "ferro-capture-shared-linux-${output("uname -m")}"
+        return sh("cp ${q(join(root, "plugin/runtime/${name}"))} ${q(folder)}")
+    }
+    sh("${q(ferro_bin())} build ${q(join(root, "cli"))} -o ${q(join(folder, "ferro-capture-shared"))}")
+}
+
+// Checks policy and arguments through the real program, for typed commands and for agents.
+pub fn check_relay_through(platform: str, cli: str, work: str) -> bool {
+    let vault: str = join(work, "vault")
+    let run: str = "cd ${q(work)} && ${cli} --vault-root ${q(vault)}"
+    if !has(output("${run} storage-upload --id x --provider box || true"), "POLICY_UPLOAD_DISABLED") { return fail_with("the ${platform} CLI did not refuse an upload") }
+    if !has(output("${run} status --wat 1 || true"), "UNKNOWN_ARGUMENT") { return fail_with("the ${platform} CLI does not use the shared rules") }
+    let call: str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_start\",\"arguments\":{\"mic\":\"on\"}}}"
+    let list: str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"
+    let replies: str = output("cd ${q(work)} && printf '%s\\n' ${q(call)} ${q(list)} | ${cli} mcp --vault-root ${q(vault)}")
+    if !has(replies, "POLICY_AV_DISABLED") || !has(replies, "capture_status") { return fail_with("the ${platform} MCP server did not refuse the microphone or list its tools") }
+    let audit: str = read(join(vault, "audit.jsonl"))
+    if !has(audit, "storage-upload") || !has(audit, "record-start") { return fail_with("the ${platform} host did not record the refusals") }
+    say("${platform} CLI and MCP: shared rules and policy hold")
+    true
+}
+
+test "stale_or_wrong_front_ends_are_found" {
+    let digest: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    assert front_problem("MZ${front_manifest(digest)}", "MZ", digest).len() == 0u64
+    assert has(front_problem("MZ", "MZ", digest), "current cli/") && has(front_problem("MZ cli-sources:", "MZ", ""), "current cli/")
+    assert has(front_problem("ELF", "MZ", digest), "not a program")
+}
