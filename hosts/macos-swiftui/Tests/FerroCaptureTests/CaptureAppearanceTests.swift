@@ -10,6 +10,18 @@ final class CaptureAppearanceTests: XCTestCase {
         return try Data(contentsOf: url)
     }
 
+    func testAFontListUsesTheFirstFontThisMacHas() {
+        let installed: Set<String> = ["Syne", "Menlo"]
+        func family(_ list: String) -> String? { FontList.family(in: list, isInstalled: installed.contains) }
+        XCTAssertEqual(family("\"Syne\", -apple-system, sans-serif"), "Syne")
+        XCTAssertEqual(family("'Missing Sans', Menlo, monospace"), "Menlo")
+        XCTAssertEqual(family("Syne"), "Syne")
+        XCTAssertNil(family("-apple-system, BlinkMacSystemFont, Menlo"), "the system font comes first")
+        XCTAssertNil(family("\"Missing Mono\", ui-monospace, Menlo"), "the system monospaced font comes first")
+        XCTAssertNil(family("Missing Sans"))
+        XCTAssertNil(family(""))
+    }
+
     @MainActor
     func testOfficialCatalogMatchesTheEngine() async throws {
         let expected = ["ferro", "ferro-light", "obsidian", "paper", "cobalt", "cobalt-light", "high-contrast"]
@@ -31,8 +43,8 @@ final class CaptureAppearanceTests: XCTestCase {
             XCTAssertEqual(preset.accent, Color(ferroHex: snapshot.tokens.accent))
             XCTAssertEqual(preset.radiusSm, CGFloat(snapshot.tokens.radiusSm))
             XCTAssertEqual(preset.buttonRadius, CGFloat(snapshot.tokens.atomButtonRadiusPx))
-            XCTAssertEqual(preset.displayFont(16), .custom(snapshot.tokens.fontDisplay, size: 16))
-            XCTAssertEqual(preset.monoFont(13), .custom(snapshot.tokens.fontMono, size: 13))
+            XCTAssertEqual(preset.displayFont(16), .custom("Syne", size: 16))
+            XCTAssertEqual(preset.monoFont(13), .custom("IBM Plex Mono", size: 13))
             XCTAssertTrue(appearance.select(preset.id))
             XCTAssertNil(appearance.lastError)
             let active = try FerroThemeResolver.shared.resolve(preferences: preferences, system: .current)

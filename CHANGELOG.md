@@ -9,6 +9,10 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 - **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
 
+### Fixed
+
+- The macOS app shows each theme's own fonts. It read the theme's list of fonts as the name of one font, so the wordmark and headings used a fallback font.
+
 ## [0.6.0] - 2027-01-01
 
 ### Changed

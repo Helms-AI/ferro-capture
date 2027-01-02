@@ -6,16 +6,38 @@ import SwiftUI
 // MARK: - Bundled OFL Font Registration
 
 enum ThemeFonts {
-    nonisolated(unsafe) private static var registered = false
-
-    static func registerBundledFonts() {
-        guard !registered else { return }
-        registered = true
+    private static let registration: Void = {
         for name in ["Syne-Bold", "IBMPlexMono-Regular"] {
             if let url = Bundle.module.url(forResource: name, withExtension: "ttf") {
                 CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             }
         }
+    }()
+
+    /// Registers the fonts once, however often it is called.
+    static func registerBundledFonts() { registration }
+}
+
+/// Themes name their fonts as a web font list, such as `"Syne", -apple-system, sans-serif`.
+enum FontList {
+    private static let systemNames: Set<String> = [
+        "-apple-system", "blinkmacsystemfont", "system-ui", "sans-serif", "ui-sans-serif", "ui-monospace", "monospace",
+    ]
+
+    /// The first font in the list that this Mac has. Nil means the system font.
+    static func family(in list: String, isInstalled: (String) -> Bool = hasFont) -> String? {
+        for entry in list.split(separator: ",") {
+            let name = entry.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'")))
+            if systemNames.contains(name.lowercased()) { return nil }
+            if !name.isEmpty, isInstalled(name) { return name }
+        }
+        return nil
+    }
+
+    private static func hasFont(_ name: String) -> Bool {
+        ThemeFonts.registerBundledFonts()
+        return NSFont(name: name, size: 12) != nil
+            || !(NSFontManager.shared.availableMembers(ofFontFamily: name) ?? []).isEmpty
     }
 }
 
@@ -83,8 +105,8 @@ struct UiThemeStyle: Sendable, Equatable {
         badgeRadius = CGFloat(tokens?.atomBadgeRadiusPx ?? 4)
         spaceSm = CGFloat(tokens?.spaceSm ?? 8)
         spaceMd = CGFloat(tokens?.spaceMd ?? 12)
-        displayFamily = tokens?.fontDisplay
-        monoFamily = tokens?.fontMono
+        displayFamily = tokens.flatMap { FontList.family(in: $0.fontDisplay) }
+        monoFamily = tokens.flatMap { FontList.family(in: $0.fontMono) }
         func duration(_ milliseconds: Int?) -> Double? {
             guard let milliseconds, milliseconds > 0, snapshot?.reducedMotion == false else { return nil }
             return Double(milliseconds) / 1_000
