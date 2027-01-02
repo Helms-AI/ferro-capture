@@ -7,21 +7,28 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Added
 
-- On macOS, a rule can run a pipeline on each picture from a certain app or window. You choose the pipeline, and the screen says where it uploads to. Rules from earlier versions never ran, so they start turned off.
-- On macOS, FerroCapture can collect the pictures in a folder, and each new one that arrives. It remembers your choice.
-- The develop build of this product can start with a copy of your data.
-- Fixed: video export no longer crashes on macOS 15 when the app is built with Xcode 26.3.
-- Select captures in order, inspect their text, edit titles, notes and sessions, protect keepers and prepare a redacted Markdown brief on macOS, Linux and Windows.
-- On macOS, browse in list or grid view, save drafts with their sources, save filters, compare chosen screenshots, search timestamped recording captions and review cleanup candidates. Open a saved capture from the Quick Shelf or ask AI about it directly.
-- Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.
-- **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
-- **Installed themes change more than colors on macOS** — A theme now sets corners, spacing, motion, body and code fonts, status fills, focus rings and terminal colors. A theme with square corners makes buttons, fields and cards square. Spacing stops at twice the default so that content fits the window. Annotations and captured media keep their own look.
 - **Theme style files on macOS** — A theme can come with a style file, and FerroCapture follows it: floating panels, shadows, corners, borders, hover, pressed and selected colors, links, text sizes and weights, headings, line spacing, icon weight, faded controls, movement and text comparisons. Without a style file, nothing changes. Large values stop where the smallest window could no longer hold them, and floating panels keep their text sizes.
 - On macOS, **Settings > Appearance** says why a theme's style file is not in use. The theme itself keeps working.
 
 ### Changed
 
 - On macOS, the AI prompt and the search boxes for shortcuts and captures keep a thin gray outline while you type. They no longer get the colored focus ring.
+
+## [0.7.0] - 2027-01-02
+
+### Added
+
+- On macOS, a rule can run a pipeline on each picture from a certain app or window. You choose the pipeline, and the screen says where it uploads to. Rules from earlier versions never ran, so they start turned off.
+- On macOS, FerroCapture can collect the pictures in a folder, and each new one that arrives. It remembers your choice.
+- The develop build of this product can start with a copy of your data.
+- Select captures in order, inspect their text, edit titles, notes and sessions, protect keepers and prepare a redacted Markdown brief on macOS, Linux and Windows.
+- On macOS, browse in list or grid view, save drafts with their sources, save filters, compare chosen screenshots, search timestamped recording captions and review cleanup candidates. Open a saved capture from the Quick Shelf or ask AI about it directly.
+- Check the macOS MCP server against the active library and review proposed tags and removals inside Vault.
+- **Shared appearance on macOS** — FerroCapture follows the shared Ferro theme, including installed themes. Existing local choices stay in place. Choose **Follow shared appearance** in Settings → Appearance to switch back.
+- **Installed themes change more than colors on macOS** — A theme now sets corners, spacing, motion, body and code fonts, status fills, focus rings and terminal colors. A theme with square corners makes buttons, fields and cards square. Spacing stops at twice the default so that content fits the window. Annotations and captured media keep their own look.
+
+### Changed
+
 - On macOS, Settings, the shortcuts and the menu bar use the names of the Capture screen, such as **Area** and **Long page**. **Save Profile** is gone, because each change is saved at once.
 - On macOS, three video and AI settings say what they really do: **Smooth zooming**, **Blur movement** and **Let AI suggest changes**.
 - On macOS, the Pipelines screen describes each pipeline in one sentence. The controls for its steps appear when you choose **Edit**.
@@ -38,6 +45,7 @@ This project follows [Semantic Versioning](https://semver.org/) and GitFlow (`de
 
 ### Fixed
 
+- On macOS 15, video export no longer crashes on macOS 15 when the app is built with Xcode 26.3.
 - On macOS, **Settings > Capture and audio > Copy as** works. It copies a picture as a Markdown link, a table or its text. The choice was saved but never used. Keys, tokens and email addresses are masked in the text.
 - On macOS, the settings show install commands for Claude Code and Codex that exist. Cursor and Antigravity get the server settings instead.
 - On macOS, notifications stay out of pictures, recordings, replay and GIFs when **Leave out of captures** is on for them. They used to show in all of these, although the switch was on.
